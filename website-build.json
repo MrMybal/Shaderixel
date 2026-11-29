@@ -1,0 +1,253 @@
+{
+  "release": "v0.1.0-alpha.20261128",
+  "locales": [
+    "en",
+    "fr"
+  ],
+  "media": {
+    "layers": {
+      "en": {
+        "file": "layers-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/layers-en.ee4877d19f38.webp"
+      },
+      "fr": {
+        "file": "layers-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/layers-fr.e827f4063b3c.webp"
+      }
+    },
+    "image-graph": {
+      "en": {
+        "file": "image-graph-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/image-graph-en.3b45824f7aa1.webp"
+      },
+      "fr": {
+        "file": "image-graph-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/image-graph-fr.f75ca4182973.webp"
+      }
+    },
+    "effect-lab": {
+      "en": {
+        "file": "effect-lab-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/effect-lab-en.ad97c33b91a8.webp"
+      },
+      "fr": {
+        "file": "effect-lab-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/effect-lab-fr.9fb974defbbd.webp"
+      }
+    },
+    "shader": {
+      "en": {
+        "file": "shader-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/shader-en.3e09f6331249.webp"
+      },
+      "fr": {
+        "file": "shader-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/shader-fr.d0fd165a32ee.webp"
+      }
+    },
+    "paint3d": {
+      "en": {
+        "file": "paint3d-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/paint3d-en.9b60371f7ea7.webp"
+      },
+      "fr": {
+        "file": "paint3d-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/paint3d-fr.ef4c5b8211b8.webp"
+      }
+    },
+    "render": {
+      "en": {
+        "file": "render-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/render-en.bd03f894fda9.webp"
+      },
+      "fr": {
+        "file": "render-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/render-fr.229eb0af0c14.webp"
+      }
+    },
+    "material": {
+      "en": {
+        "file": "material-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/material-en.aff7e06ba2ae.webp"
+      },
+      "fr": {
+        "file": "material-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/material-fr.d065e9ac64f1.webp"
+      }
+    },
+    "shapes": {
+      "en": {
+        "file": "shapes-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/shapes-en.fc22932cd3ee.webp"
+      },
+      "fr": {
+        "file": "shapes-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/shapes-fr.d52f04b12c11.webp"
+      }
+    },
+    "precision": {
+      "en": {
+        "file": "precision-en.webp",
+        "width": 614,
+        "height": 660,
+        "src": "assets/precision-en.464b9b056dc8.webp"
+      },
+      "fr": {
+        "file": "precision-fr.webp",
+        "width": 614,
+        "height": 660,
+        "src": "assets/precision-fr.d901a529a359.webp"
+      }
+    },
+    "curves": {
+      "en": {
+        "file": "curves-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/curves-en.86d8a7d62317.webp"
+      },
+      "fr": {
+        "file": "curves-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/curves-fr.5dfe5faceedb.webp"
+      }
+    },
+    "raw": {
+      "en": {
+        "file": "raw-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/raw-en.d57520997545.webp"
+      },
+      "fr": {
+        "file": "raw-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/raw-fr.66d6c01aa036.webp"
+      }
+    },
+    "animation": {
+      "en": {
+        "file": "animation-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/animation-en.5c2bcad167fb.webp"
+      },
+      "fr": {
+        "file": "animation-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/animation-fr.ea591df32db7.webp"
+      }
+    },
+    "actions": {
+      "en": {
+        "file": "actions-en.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/actions-en.2ea3bd7cf761.webp"
+      },
+      "fr": {
+        "file": "actions-fr.webp",
+        "width": 2544,
+        "height": 1401,
+        "src": "assets/actions-fr.6da96a8beae6.webp"
+      }
+    },
+    "ui-toolkit": {
+      "en": {
+        "file": "ui-toolkit.webp",
+        "width": 1200,
+        "height": 900,
+        "src": "assets/ui-toolkit.4f52257355fd.webp"
+      },
+      "fr": {
+        "file": "ui-toolkit.webp",
+        "width": 1200,
+        "height": 900,
+        "src": "assets/ui-toolkit.4f52257355fd.webp"
+      }
+    },
+    "uv-library": {
+      "en": {
+        "file": "uv-library.webp",
+        "width": 960,
+        "height": 660,
+        "src": "assets/uv-library.ad3248163d1f.webp"
+      },
+      "fr": {
+        "file": "uv-library.webp",
+        "width": 960,
+        "height": 660,
+        "src": "assets/uv-library.ad3248163d1f.webp"
+      }
+    }
+  },
+  "assets": {
+    "layers-en.ee4877d19f38.webp": "ee4877d19f38bfb3079e1b95e8e28a961bf64b2c14298f82b0334ef624abfb60",
+    "layers-fr.e827f4063b3c.webp": "e827f4063b3ccc641470a863bfbd95720c8f5279fb0ead60708d4d2308d467de",
+    "image-graph-en.3b45824f7aa1.webp": "3b45824f7aa165f0ca03c2c670317ffabde37096f6949bdb174dd5a56a8b374d",
+    "image-graph-fr.f75ca4182973.webp": "f75ca4182973cbbaf9152380d2577579500fbafdb266c767812a24b281412e98",
+    "effect-lab-en.ad97c33b91a8.webp": "ad97c33b91a8e2be9bb492fe8a3dc68e8fa092493f4c9170de666a6254d23322",
+    "effect-lab-fr.9fb974defbbd.webp": "9fb974defbbd7cb862b038543ac64b950bc1012651f820767b3793b5733e9034",
+    "shader-en.3e09f6331249.webp": "3e09f633124947b8f47078c49d024f13b7083e2e4bb2c0bdcbc495b274419520",
+    "shader-fr.d0fd165a32ee.webp": "d0fd165a32eee568dca15e5eb781c234fd0e2e7c0c08ae914b2c27c53bb1c094",
+    "paint3d-en.9b60371f7ea7.webp": "9b60371f7ea7d0bfb99781a1ba713c744000a04cc32a99dc5d16272c7453845d",
+    "paint3d-fr.ef4c5b8211b8.webp": "ef4c5b8211b877113f2bf97ab8dca85c1c105e054bd1f1c761195448cffece39",
+    "render-en.bd03f894fda9.webp": "bd03f894fda9376eb3cf2e43919fb32c0c7dffec2fc0fd6652d79e8445251528",
+    "render-fr.229eb0af0c14.webp": "229eb0af0c147d169f60ea758fcabe4a13f0c5d1aa857eec31cabe3076fb1d06",
+    "material-en.aff7e06ba2ae.webp": "aff7e06ba2aedaf99df7c5ff6571a79196534b0d303d2dccb3e765f2eb0142c9",
+    "material-fr.d065e9ac64f1.webp": "d065e9ac64f1b9a072135ae116ffbbb10236194d0d28b965b1c408fd824296bf",
+    "shapes-en.fc22932cd3ee.webp": "fc22932cd3ee06cdeda22c264b074cd689131d944d21b01da5fdd014214b1fb3",
+    "shapes-fr.d52f04b12c11.webp": "d52f04b12c1162ff5b91221df1d38aa76c8f5cbe3f4c0b5353c42e67bd2d5420",
+    "precision-en.464b9b056dc8.webp": "464b9b056dc89e674a864bfc2b6ac09ce26acfa4cf0254b084e4653c434354da",
+    "precision-fr.d901a529a359.webp": "d901a529a359ae164c96ef064ac31d8916feba4d94b6abb0fe373a07ae6fc09b",
+    "curves-en.86d8a7d62317.webp": "86d8a7d62317d825e28a3c58c61fe5795efc3fd8c65fde13c20c415eb601f594",
+    "curves-fr.5dfe5faceedb.webp": "5dfe5faceedbc5984e52474e3aeb0315ee1d8d823a57883ce44f96f559cab583",
+    "raw-en.d57520997545.webp": "d57520997545e67739ae11ae49ab4e11e95b88ab463e8d132d6ef867e50592ff",
+    "raw-fr.66d6c01aa036.webp": "66d6c01aa0363980816596b119acf022ae903607d36f7e471a169823bc4e1efc",
+    "animation-en.5c2bcad167fb.webp": "5c2bcad167fb78daf5fbe74837f7e8a4735cc606b3701bfcb56afb761879e45a",
+    "animation-fr.ea591df32db7.webp": "ea591df32db7cafa69c44526a5fd0c74b57153b0ce7bdc2745e7d1004668eed6",
+    "actions-en.2ea3bd7cf761.webp": "2ea3bd7cf761bbe5758616011cc2686416f4d503f25e5f1707c6a36ac8fae284",
+    "actions-fr.6da96a8beae6.webp": "6da96a8beae679cad72fb39dd2c76b6eb87ae375e272a05fb6b9a070a830cad6",
+    "ui-toolkit.4f52257355fd.webp": "4f52257355fdcc769189f9c81d45abe14f41de2ad2ceabf2cd053434c438c3dd",
+    "uv-library.ad3248163d1f.webp": "ad3248163d1f90061e9c4f0249fcfca4741b2f3df94ef9c0bc2816daac2a2416",
+    "logo.48b812e311af.webp": "48b812e311af94d131eb13fe2e3add8ed9ef52373a2c76d8b380cf56aebbcaaf",
+    "site.101c36983df4.css": "101c36983df41bbdaffd16e547aaadcbf4507676a093890c2b2409e63b3ad43b",
+    "site.3c0acfa769df.js": "3c0acfa769dfde1bbbbc4f6b61a4b3e1231bb4e500c4fea42c7ba86ade6e7991",
+    "content.f05cac21810f.js": "f05cac21810f837ff0626d3a48b38bbd7795846b7472787983283b8140a551f2"
+  }
+}
