@@ -3,7 +3,7 @@
   "schema_version": 1,
   "app": {
     "id": "mrmybal.shaderixel",
-    "name": "Shaderixel Alpha",
+    "name": "Shaderixel",
     "file_name": "Shaderixel",
     "publisher": "MrMybal",
     "description": {
@@ -38,7 +38,7 @@
     ],
     "default_scope": "user",
     "default_dir": {
-      "user": "{programs}/Shaderixel Alpha CyInstaller"
+      "user": "{programs}/{app.name}"
     },
     "allow_custom_dir": true,
     "launch_after_install": true

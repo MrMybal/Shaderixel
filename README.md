@@ -132,10 +132,15 @@ Native Linux x64 packages target Ubuntu 24.04 or a compatible distribution. No m
    administrator rights, and adds the main Start menu shortcut; ShaderixelVk.exe is also included.
 3. Start Shaderixel and open an image or one of the supplied examples.
 
-The installer defaults to `%LOCALAPPDATA%\Programs\Shaderixel Alpha CyInstaller`, with an
+The installer defaults to `%LOCALAPPDATA%\Programs\Shaderixel`, with an
 optional desktop shortcut. Runtime libraries, effects, graph functions, examples,
 offline documentation and license notices are included. Its interface starts in
 English, with French also available.
+
+You can choose another writable installation folder in the wizard; Program Files
+is not required. Existing installations keep their recorded location. See the
+[supported folder change procedure](docs/CYINSTALLER.md#installation-location)
+before moving an installed copy; do not rename its folder manually.
 
 Alternatively, [download the portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-portable.zip),
 extract the complete archive into a writable folder and run either executable.

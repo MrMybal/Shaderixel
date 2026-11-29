@@ -6,7 +6,7 @@ section: Start here
 order: 0
 previous:
 next: workspace
-revision: a2d58e69fc1ab566
+revision: 8a4bb6c95387d8ea
 ---
 
 Shaderixel is a GPU image editor for painting, compositing and texture work. Start with editable layers, connect complete image operations in the main graph, or build the per-pixel calculation of an effect in the separate effect editor. Paint 3D extends the workflow to materials on a mesh.
@@ -23,9 +23,9 @@ Search at the top finds pages and matching sections; Ctrl+K opens the search dia
 
 ## Install and launch {#install-and-launch}
 
-Use the Windows x64 installer or extract the complete portable ZIP into a writable folder. Shaderixel.exe requires Windows 10 version 2004 or later and a D3D12-capable GPU; ShaderixelVk.exe uses a compatible Vulkan driver. The per-user installer includes runtime libraries and needs no administrator rights. Native Linux x64 packages include an offline .run, a Debian/Ubuntu .deb and a managed portable ZIP, targeting Ubuntu 24.04 or a compatible system with a Vulkan driver.
+Use the Windows x64 installer or extract the complete portable ZIP into a writable folder. Shaderixel.exe requires Windows 10 version 2004 or later and a D3D12-capable GPU; ShaderixelVk.exe uses a compatible Vulkan driver. The per-user installer includes runtime libraries and needs no administrator rights. It proposes %LOCALAPPDATA%/Programs/Shaderixel on Windows or $HOME/.local/opt/Shaderixel for a Linux .run; you can choose another writable folder. Existing managed installations keep their recorded path. To change that path, back up personal files outside the program, uninstall while retaining configuration/data, then reinstall in an empty destination. Do not rename an installed folder or edit its receipt. The native .deb keeps /opt/mrmybal.shaderixel. Native Linux x64 packages include an offline .run, a Debian/Ubuntu .deb and a managed portable ZIP, targeting Ubuntu 24.04 or a compatible system with a Vulkan driver.
 
-Help > Check for updates uses the installed CyInstaller engine for checking, verification, installation and rollback. Managed portable copies keep their updater and UserData folders locally and update directly. To move from an older Inno Setup or unmanaged portable installation, use a fresh setup/extraction in a separate empty directory and explicitly import existing preferences. GitHub mode verifies HTTPS downloads and SHA-256; this distribution does not use Ed25519 signatures. Keep editable projects and linked assets separately from the installed application.
+Help > Check for updates uses the installed CyInstaller engine for checking, verification, installation and rollback. Managed portable copies keep their updater and UserData folders locally and update directly. To move from an older Inno Setup or unmanaged portable installation, back up personal data first. If the intended destination is occupied, use the verified old uninstaller and check the destination is available before the new setup. A first portable extraction uses a separate empty directory and an explicit preference import. GitHub mode verifies HTTPS downloads and SHA-256; this distribution does not use Ed25519 signatures. Keep editable projects and linked assets separately from the installed application.
 
 ## First image in five minutes {#first-image-in-five-minutes}
 

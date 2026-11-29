@@ -41,6 +41,8 @@ def copy_readme(destination):
             text = text.replace('](docs/ASSISTANT_MCP.fr.md)', '](Assistant-MCP.fr.md)')
             text = text.replace('](docs/CYINSTALLER.fr.md)', '](CyInstaller.fr.md)')
             text = text.replace('](docs/CYINSTALLER.md)', '](CyInstaller.md)')
+            text = text.replace('](docs/CYINSTALLER.fr.md#', '](CyInstaller.fr.md#')
+            text = text.replace('](docs/CYINSTALLER.md#', '](CyInstaller.md#')
             # Repository-only build/design references stay usable from both OS packages.
             source_url = 'https://github.com/MrMybal/Shaderixel/blob/v' + (ROOT / 'VERSION').read_text(encoding='ascii').strip() + '/'
             def repository_link(match):

@@ -9,6 +9,35 @@ Les versions du moteur et de l’application sont indépendantes.
 
 ## Premier basculement
 
+<a id="installation-location"></a>
+
+### Emplacement et copies existantes
+
+Le nom du produit, des raccourcis et de la désinstallation Windows est
+**Shaderixel**. Une nouvelle installation personnelle propose
+`%LOCALAPPDATA%\Programs\Shaderixel` sous Windows et
+`$HOME/.local/opt/Shaderixel` pour le `.run` Linux. Le dossier parent reste le
+même. L’assistant autorise un autre emplacement accessible en écriture (`--dir`
+en mode silencieux) ; Program Files n’est pas imposé. Une première installation
+refuse un dossier occupé. Le `.deb` conserve son chemin de paquet natif
+`/opt/mrmybal.shaderixel`.
+
+Cette correction de paquetage garde la version 0.1.0-alpha.20261128 et les
+binaires applicatifs validés. Une installation gérée existante conserve son
+chemin enregistré, y compris un ancien dossier `Shaderixel Alpha CyInstaller` :
+changer le défaut ne la déplace pas. La recherche normale ne signale pas une
+nouvelle version applicative pour cette réédition de même version.
+
+Pour changer l’emplacement installé, fermez Shaderixel et son updater, puis
+sauvegardez réglages, bibliothèques, projets et fichiers personnels hors des deux
+dossiers de programme. Utilisez le désinstalleur normal de cette installation en
+conservant configuration et données (CLI : `_cyinstall/cyinstall uninstall --yes`, avec `.exe` sous Windows). Vérifiez que la destination est
+vide, puis lancez le setup hors ligne corrigé dans ce dossier, avec le même
+périmètre personnel. Rouvrez vos projets et vérifiez les préférences avant de
+retirer la sauvegarde. Ne renommez pas les dossiers installés, ne modifiez ni
+reçus ni registre et n’inventez pas un suffixe pour éviter une cible occupée.
+Les portables gardent leur déplacement pris en charge du dossier complet.
+
 Le manifeste contient explicitement `"signing": {"mode":"github"}`. La confiance
 repose sur le dépôt GitHub configuré, HTTPS et les empreintes SHA-256. Cette
 distribution n’utilise ni signature Ed25519 ni clé privée de signature. Il ne
@@ -16,10 +45,13 @@ s’agit pas non plus d’une signature Authenticode : Windows peut afficher son
 avertissement habituel d’éditeur inconnu.
 
 Les anciennes releases publiques utilisent Inno Setup ou un ZIP non géré. Fermez
-l’ancienne copie, sauvegardez projets et bibliothèques, puis utilisez le nouveau
-setup hors ligne ou extrayez le portable géré dans un **autre dossier vide**.
-Gardez ancienne copie et sauvegarde jusqu’à vérification des documents et
-préférences. Aucun ancien désinstalleur n’est lancé automatiquement.
+l’ancienne copie et sauvegardez projets et bibliothèques hors du programme.
+Si elle occupe la destination voulue, utilisez son désinstalleur vérifié en
+préservant les données personnelles, puis confirmez que la cible est disponible
+avant le nouveau setup. Vous pouvez aussi extraire un portable géré dans un
+dossier vide distinct. Gardez la sauvegarde et l’ancien installeur de confiance
+jusqu’à vérification des documents et préférences. Aucun ancien désinstalleur
+n’est lancé automatiquement.
 
 Les builds locaux d’intégration CyInstaller Ed25519 n’ont pas été publiés comme
 release publique de cette application. Si vous en avez installé un manuellement,

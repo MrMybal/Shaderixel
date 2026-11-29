@@ -6,7 +6,7 @@ section: Bien démarrer
 order: 0
 previous:
 next: workspace
-sourceRevision: a2d58e69fc1ab566
+sourceRevision: 8a4bb6c95387d8ea
 ---
 
 Shaderixel est un éditeur d’images sur GPU pour peindre, composer et créer des textures. Commencez avec des calques modifiables, reliez des opérations sur des images complètes dans le graphe principal ou construisez le calcul par pixel d’un effet dans l’éditeur d’effets distinct. Paint 3D prolonge ce travail vers les matériaux sur un maillage.
@@ -23,9 +23,9 @@ La recherche en haut trouve les pages et les sections correspondantes ; Ctrl+K o
 
 ## Installer et démarrer {#install-and-launch}
 
-Utilisez l’installateur Windows x64 ou extrayez le ZIP portable complet dans un dossier accessible en écriture. Shaderixel.exe exige Windows 10 version 2004 ou ultérieure et un GPU D3D12 ; ShaderixelVk.exe utilise un pilote Vulkan compatible. L’installation par utilisateur contient les bibliothèques nécessaires et n’exige pas de droits administrateur. Les paquets Linux x64 natifs comprennent un .run hors ligne, un .deb Debian/Ubuntu et un ZIP portable géré, pour Ubuntu 24.04 ou un système compatible avec pilote Vulkan.
+Utilisez l’installateur Windows x64 ou extrayez le ZIP portable complet dans un dossier accessible en écriture. Shaderixel.exe exige Windows 10 version 2004 ou ultérieure et un GPU D3D12 ; ShaderixelVk.exe utilise un pilote Vulkan compatible. L’installation par utilisateur contient les bibliothèques nécessaires et n’exige pas de droits administrateur. Elle propose %LOCALAPPDATA%/Programs/Shaderixel sous Windows ou $HOME/.local/opt/Shaderixel pour un .run Linux ; vous pouvez choisir un autre dossier accessible en écriture. Une installation gérée conserve son chemin enregistré. Pour le changer, sauvegardez les fichiers personnels hors du programme, désinstallez en conservant configuration/données, puis réinstallez dans une destination vide. Ne renommez pas un dossier installé et ne modifiez pas son reçu. Le .deb natif garde /opt/mrmybal.shaderixel. Les paquets Linux x64 natifs comprennent un .run hors ligne, un .deb Debian/Ubuntu et un ZIP portable géré, pour Ubuntu 24.04 ou un système compatible avec pilote Vulkan.
 
-Aide > Rechercher des mises à jour utilise le moteur CyInstaller installé pour la recherche, la vérification, l’installation et le retour arrière. Les copies portables gérées conservent updater et dossiers UserData localement et se mettent à jour directement. Pour migrer depuis Inno Setup ou un ancien portable non géré, utilisez une nouvelle installation/extraction dans un dossier vide distinct et importez explicitement les préférences. Le mode GitHub vérifie les téléchargements HTTPS et les SHA-256 ; cette distribution n’utilise pas de signature Ed25519. Gardez vos projets modifiables et leurs ressources liées séparément de l’application installée.
+Aide > Rechercher des mises à jour utilise le moteur CyInstaller installé pour la recherche, la vérification, l’installation et le retour arrière. Les copies portables gérées conservent updater et dossiers UserData localement et se mettent à jour directement. Pour migrer depuis Inno Setup ou un ancien portable non géré, sauvegardez d’abord les données personnelles. Si la destination voulue est occupée, utilisez l’ancien désinstalleur vérifié et confirmez que la cible est disponible avant le nouveau setup. Une première extraction portable utilise un dossier vide distinct et un import explicite des préférences. Le mode GitHub vérifie les téléchargements HTTPS et les SHA-256 ; cette distribution n’utilise pas de signature Ed25519. Gardez vos projets modifiables et leurs ressources liées séparément de l’application installée.
 
 ## Une première image en cinq minutes {#first-image-in-five-minutes}
 

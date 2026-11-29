@@ -167,7 +167,7 @@ def main():
     check('uninstall removes executables and keeps requested personal data',
           not (target/'Shaderixel').exists() and config.is_file() and personal.is_file() and saved.is_file() and unmanaged.is_file())
     # Exercise the actual graphical wizard, using CyInstaller's documented capture autopilot.
-    gui_target = sandbox/'home/.local/opt/Shaderixel Alpha CyInstaller'
+    gui_target = sandbox/'home/.local/opt/Shaderixel'
     captures = root/'installer-captures'
     run(setup, '--capture-dir', captures, '--lang', 'fr')
     check('graphical installer completes and renders its wizard',

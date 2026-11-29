@@ -6,6 +6,7 @@
 - Native Linux x64 packages: offline .run setup, Debian/Ubuntu .deb and a complete managed portable ZIP.
 - Autonomous Windows/Linux portable updates with per-copy data, relocation support and rollback.
 ### Changed
+- Packaging reissue (2026-11-29): use the real Shaderixel name for installation folders, shortcuts and uninstall labels; retain custom destinations and the validated application binaries.
 - All supported update paths use the published CyInstaller 0.1.0 engine from each installation or portable copy.
 - Explicit GitHub verification mode: HTTPS and SHA-256; no Ed25519 signature or signing key is used by this distribution.
 - Complete English/French CyDoc 0.2.0 documentation, practical learning paths and accessible graph/diagram reading.

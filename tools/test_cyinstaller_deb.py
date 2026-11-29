@@ -1,7 +1,7 @@
 """Isolated actual .deb lifecycle; run as root under Xvfb in the test WSL.
 Refuses any existing Shaderixel package or /opt directory. Keeps user data.
 """
-import argparse,hashlib,json,os,pwd,shutil,signal,subprocess,sys,tempfile
+import argparse,hashlib,json,os,pwd,shutil,signal,subprocess,sys,tempfile,time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent/'mcp'))
 from test_shaderixel_mcp import Mcp,wait_for
@@ -10,6 +10,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     for name in ('release','baseline-release','output'):p.add_argument('--'+name,required=True,type=Path)
     p.add_argument('--private-network-fixture',action='store_true',help=argparse.SUPPRESS)
+    p.add_argument('--same-version-repackage',action='store_true',help='Repair a packaging reissue using its verified GitHub package, without inventing a binary version')
     p.add_argument('--user',default='cyberalien');a=p.parse_args()
     assert sys.platform=='linux' and os.geteuid()==0 and os.environ.get('DISPLAY')
     if not a.private_network_fixture:
@@ -30,8 +31,13 @@ def main():
     fixtures=root/'releases/MrMybal/Shaderixel';fixtures.mkdir(parents=True)
     version=json.loads((a.release/'update.json').read_text())['version']
     previous=json.loads((a.baseline_release/'update.json').read_text())['version']
+    assert (version==previous)==a.same_version_repackage
+    baseline=root/'baseline.deb'
+    shutil.copy2(a.baseline_release/f'Shaderixel-{previous}-linux-x64.deb',baseline)
     for source,ver in ((a.release,version),(a.baseline_release,previous)):
-        target=fixtures/('v'+ver);target.mkdir()
+        target=fixtures/('v'+ver)
+        if target.exists():continue
+        target.mkdir()
         for name in ('update.json','cyinstaller.json','cyinstall-linux-x64.zip',f'Shaderixel-{ver}-linux-x64.deb'):
             shutil.copy2(source/name,target/name)
     env=dict(os.environ,HOME=str(admin),CYI_RELEASES_DIR=str(root/'releases'),
@@ -57,7 +63,12 @@ def main():
         checks.append(name);print('PASS: '+name,flush=True)
         a.output.write_text(json.dumps({'root':str(root),'checks':checks},indent=2)+'\n')
     def run(exe,*args,expected=(0,)):
-        r=subprocess.run([str(exe),*map(str,args)],env=env,capture_output=True,text=True,timeout=900)
+        deadline=time.monotonic()+240
+        while True:
+            r=subprocess.run([str(exe),*map(str,args)],env=env,capture_output=True,text=True,timeout=900)
+            if r.returncode in expected or 'Could not get lock /var/lib/dpkg/lock-frontend' not in r.stdout or time.monotonic()>=deadline:break
+            print('Waiting for another package operation to release APT; no lock or process is changed.',flush=True)
+            time.sleep(3)
         with (root/'commands.jsonl').open('a') as log:log.write(json.dumps({'argv':[str(exe),*map(str,args)],'code':r.returncode,'stdout':r.stdout,'stderr':r.stderr})+'\n')
         assert r.returncode in expected,(args,r.returncode,r.stdout[-5000:],r.stderr[-3000:])
         return r
@@ -84,7 +95,7 @@ def main():
     fixture=GitHubFixture(root,root/'releases','MrMybal/Shaderixel')
     try:
         owns=True
-        run('apt-get',*apt,'--no-remove','install',fixtures/('v'+previous)/f'Shaderixel-{previous}-linux-x64.deb')
+        run('apt-get',*apt,'--no-remove','install',baseline)
         check('APT installs actual baseline .deb without a publisher repository',actual_version()==previous and not publisher.exists())
         receipt=json.loads((install/'_cyinstall/app-install.json').read_text())
         assert receipt['package']['type']=='deb' and receipt['package']['name']==APP
@@ -95,21 +106,31 @@ def main():
         original=hashlib.sha256(personal.read_bytes()).hexdigest()
         check('unprivileged actual app saves a user-owned document and XDG settings',
               personal.stat().st_uid==user.pw_uid and settings.stat().st_uid==user.pw_uid)
-        engine('check',expected=(100,102))
+        engine('check',expected=(0,) if a.same_version_repackage else (100,102))
         package=fixtures/('v'+version)/f'Shaderixel-{version}-linux-x64.deb';raw=package.read_bytes()
         try:
-            package.write_bytes(raw+b'altered package');engine('update','--download-only',expected=(4,))
+            package.write_bytes(raw+b'altered package')
+            if a.same_version_repackage:engine('repair','--full',expected=(4,))
+            else:engine('update','--download-only',expected=(4,))
         finally:package.write_bytes(raw)
         check('Debian update rejects an altered package by SHA-256')
-        engine('update','--download-only',expected=(102,));engine('update','--apply')
+        if a.same_version_repackage:engine('repair','--full')
+        else:engine('update','--download-only',expected=(102,));engine('update','--apply')
         check('local engine installs the verified GitHub .deb through APT',actual_version()==version)
+        if a.same_version_repackage:
+            check('same-version packaging repair keeps native package location and corrects product labels',
+                  install==Path('/opt/mrmybal.shaderixel') and
+                  json.loads((install/'_cyinstall/cyinstaller.json').read_text())['app']['name']=='Shaderixel' and
+                  'Name=Shaderixel\n' in (Path('/usr/share/applications')/(APP+'.desktop')).read_text())
         proc,client=launch();tool(client,'document_open',path=str(personal));info=tool(client,'document_info');stop(proc)
         check('normal user reopens the same document and keeps update preferences after package upgrade',
               info['width']==72 and info['height']==48 and hashlib.sha256(personal.read_bytes()).hexdigest()==original
               and not json.loads(settings.read_text())['updates']['checkAtStartup'])
-        engine('confirm');engine('rollback','--yes')
-        check('engine rollback restores the previous .deb and keeps user data',
-              actual_version()==previous and hashlib.sha256(personal.read_bytes()).hexdigest()==original)
+        engine('confirm')
+        if not a.same_version_repackage:
+            engine('rollback','--yes')
+            check('engine rollback restores the previous .deb and keeps user data',
+                  actual_version()==previous and hashlib.sha256(personal.read_bytes()).hexdigest()==original)
         engine('verify');run('apt-get',*apt,'remove',APP);owns=False
         check('APT uninstall preserves user-owned settings and project without adding a publisher repository',
               settings.is_file() and personal.is_file() and not publisher.exists() and not (install/'Shaderixel').exists())

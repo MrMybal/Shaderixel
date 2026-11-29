@@ -1,4 +1,4 @@
-"""Compatibility entry point: all new installers are signed CyInstaller releases."""
+"""Compatibility entry point: new installers use the explicit GitHub verification policy."""
 from build_cyinstaller import main
 
 if __name__ == '__main__':

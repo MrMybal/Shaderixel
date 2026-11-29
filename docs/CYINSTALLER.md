@@ -9,16 +9,45 @@ Application and engine versions are independent.
 
 ## First migration
 
+<a id="installation-location"></a>
+
+### Installation location and existing copies
+
+The product name, shortcuts and Windows uninstall label are **Shaderixel**.
+New user installations default to `%LOCALAPPDATA%\Programs\Shaderixel` on Windows
+and `$HOME/.local/opt/Shaderixel` for the Linux `.run`. The parent directory is
+unchanged. The wizard permits another writable destination (`--dir` for silent
+setup); Program Files is not required. A first install refuses an occupied folder.
+The native `.deb` keeps its package-owned `/opt/mrmybal.shaderixel` location.
+
+This packaging correction retains application version 0.1.0-alpha.20261128 and
+the validated application binaries. An existing managed installation keeps its
+recorded path, including an earlier `Shaderixel Alpha CyInstaller` directory;
+changing the default does not relocate it. The normal version check does not
+advertise a newer application version for this same-version reissue.
+
+To change an installed location, close Shaderixel and its updater, then back up
+settings, user libraries, projects and any personal files outside both program
+folders. Use that installation's normal uninstaller, retaining configuration and
+data (CLI: `_cyinstall/cyinstall uninstall --yes`, with `.exe`
+on Windows). Check the intended destination is empty, then run the corrected
+offline setup there with the same user scope. Reopen projects and check preferences
+before removing the backup. Do not rename installed directories, edit receipts or
+registry entries, or invent another suffix to avoid an occupied target. Portable
+copies retain their separate supported whole-folder move behavior.
+
 The released manifest explicitly contains `"signing": {"mode":"github"}`.
 The configured GitHub repository, HTTPS and SHA-256 provide verification. This
 distribution has no Ed25519 signature or private signing key. This is also not
 an Authenticode signature: Windows may show its normal unknown-publisher prompt.
 
 The earlier public releases use Inno Setup or an unmanaged ZIP. Close the old
-copy, back up projects and libraries, then install the new offline setup or
-extract the managed portable ZIP into a **different empty directory**. Keep the
-old copy and backup until documents and preferences are checked. No old
-uninstaller is launched automatically.
+copy and back up projects and libraries outside its program folder. If it occupies
+the intended destination, run its verified uninstaller while preserving personal
+data and confirm that destination is available before starting the new setup.
+Alternatively extract a managed portable ZIP into a separate empty folder.
+Keep the backup and trusted previous installer until documents and preferences
+are checked. No old uninstaller is launched automatically.
 
 Local Ed25519 CyInstaller test/integration builds were never published as this
 application's public release. If one was installed manually, its adopted trust
