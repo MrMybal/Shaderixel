@@ -1,10 +1,10 @@
 #pragma once
 #include "core/Json.h"
-#include <atomic>
-#include <functional>
+#include "core/AppPaths.h"
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <optional>
-#include <stop_token>
 #include <thread>
 
 #ifndef SX_APP_VERSION
@@ -13,36 +13,41 @@
 namespace sx::updates {
 inline constexpr const char* Version = SX_APP_VERSION;
 inline constexpr const char* ReleasesUrl = "https://github.com/MrMybal/Shaderixel/releases";
-struct Release {
-    std::string version, notes, url, filename, sha256;
-    u64 size = 0;
-};
-enum class Phase { Idle, Checking, Current, Available, Downloading, Ready, Error };
+enum class Phase { Idle, Checking, Current, Available, Ready, NeedsSetup, Rollback, Error };
 struct Snapshot {
     Phase phase = Phase::Idle;
-    Release release;
-    std::string error, installer;
-    u64 received = 0;
+    std::string version, notes, severity, error;
+    bool cached = false, offline = false, windowOpen = false, busy = false;
+    std::optional<bool> autoCheck, prereleases;
 };
-std::optional<int> CompareVersions(std::string a, std::string b);
-std::optional<Release> SelectRelease(const Json& releases, const std::string& current, bool includePrereleases);
-bool AllowedUrl(const std::string& url);
-bool VerifyFile(const std::string& path, const Release& release);
-// Both functions run on a worker. No installation is ever automatic.
-std::optional<Release> Check(const std::string& current, bool includePrereleases, std::stop_token stop = {});
-std::string Download(const Release& release, const std::string& directory, std::stop_token stop = {},
-                     std::function<void(u64)> progress = {});
+struct EngineResult { int code = -1; Json result; std::string diagnostic; };
+EngineResult ParseEngineResult(int code, const std::vector<std::string>& lines);
 class Client {
 public:
+    explicit Client(std::filesystem::path root = ApplicationDirectory());
     ~Client();
     Snapshot Get() const;
-    void CheckNow(bool includePrereleases);
-    void DownloadNow(const std::string& directory);
+    bool Managed() const { return paths.managed; }
+    void Startup();
+    void ConfirmStartup();
+    void CheckNow(bool automatic = false);
+    void SetPreferences(std::optional<bool> autoCheck, std::optional<bool> prereleases, bool migrate = false);
+    bool OpenWindow(bool rollback = false);
     void Cancel();
 private:
+    enum class Task { Startup, Confirm, Check, AutoCheck, Preferences, Migrate };
+    struct Work { Task task; std::optional<bool> autoCheck, prereleases; };
+    InstallationPaths paths;
     mutable std::mutex mutex;
+    std::condition_variable_any wake;
     Snapshot state;
+    std::deque<Work> queue;
     std::jthread worker;
-    bool Busy() const;
+    void* windowProcess = nullptr;
+    bool startupFailed = false;
+    EngineResult Run(const std::vector<std::string>& args, std::stop_token stop);
+    void ReadPreferences(std::stop_token stop);
+    void Enqueue(Work work);
+    void Loop(std::stop_token stop);
 };
 }

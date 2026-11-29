@@ -3,12 +3,13 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
 
-from test_shaderixel_mcp import Mcp, make_png, phase_fixture, provider, wait_for
+from test_shaderixel_mcp import SUFFIX, Mcp, make_png, phase_fixture, provider, wait_for
 
 
 def check(build, backend):
@@ -24,7 +25,7 @@ def check(build, backend):
                 path = state / f'instance-{process.pid}.json'
                 wait_for(path.is_file)
                 client = Mcp(json.loads(path.read_text(encoding='utf-8')))
-                cli = build / 'ShaderixelCli.exe'
+                cli = build / ('ShaderixelCli' + SUFFIX)
 
                 def run(*args, value=None, error=None):
                     data = json.dumps(value) if value is not None else None
@@ -53,14 +54,32 @@ def check(build, backend):
                 assert {'shaderixel.ui_capture', 'shaderixel.paint3d_stroke',
                         'shaderixel.particles_configure', 'shaderixel.paint3d_export'} <= names, names
                 wait_for(lambda: tool_ready('document_info', {}))
+                assert {'exemple.etoile', 'palette.extraire'} <= names, names
+                run('invoke', 'exemple.etoile', '-', value={'x': 64, 'y': 64, 'radius': 12})
+                run('invoke', 'palette.extraire', '-', value={'count': 3})
+                print(backend + ': plugins C++ natifs, étoile et extraction de palette', flush=True)
                 invoke('action_run', {'command': 'canvas_size', 'arguments': {'w': 192, 'h': 128, 'relative': False}})
                 assert invoke('document_info')['width'] == 192
                 assert invoke('actions_list')['commands']
-                wait_for((profile / 'shaderixel_search.json').is_file, timeout=60)
+                config = profile if os.name == 'nt' else profile / 'config/Shaderixel'
+                wait_for((config / 'shaderixel_search.json').is_file, timeout=60)
                 snapshot = wait_for(lambda: (v if not (v := invoke('ui_state'))['indexing'] and v['controls'] else None))
                 assert snapshot['width'] > 0 and snapshot['height'] > 0 and snapshot['panels']
                 invoke('ui_input', {'actions': [{'action': 'key', 'key': 'z', 'ctrl': True}]})
                 assert invoke('document_info')['width'] == 128
+                def click_script_menu(label):
+                    menu = invoke('ui_state', {'query': label})
+                    if menu['indexing']:
+                        return None
+                    button = next((item for item in menu['controls'] if item['label'] == label and not item['disabled']), None)
+                    if button is None:
+                        return None
+                    return tool_ready('ui_input', {'actions': [{'action': 'click', 'id': button['id'], 'frame': menu['frame']}]})
+                for label in ('Plugins', 'Exemple script', 'Ajouter un calque bleu'):
+                    wait_for(lambda label=label: click_script_menu(label))
+                wait_for(lambda: any(layer['name'] == 'Calque coloré (script)'
+                                     for layer in invoke('document_info')['layers']))
+                print(backend + ': commande du plugin Python et appels métier depuis son processus', flush=True)
                 def click_file_menu():
                     menu = invoke('ui_state', {'query': 'Fichier'})
                     if menu['indexing']:
@@ -139,7 +158,7 @@ def check(build, backend):
                 print(backend + ': caméra, brosse multicanal, export PBR différent, saisie et rejeu des particules', flush=True)
             finally:
                 if process.poll() is None:
-                    process.terminate()
+                    process.terminate() if os.name == "nt" else process.kill()
                     process.wait(timeout=20)
 
 

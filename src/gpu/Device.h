@@ -12,7 +12,7 @@
 #include "core/Common.h"
 
 #ifdef SX_VULKAN
-#include <windows.h>
+#include "platform/Native.h"
 #include <volk.h>
 #else
 #include <d3d12.h>

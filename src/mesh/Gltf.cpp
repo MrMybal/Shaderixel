@@ -154,7 +154,7 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     }
 
     out = MeshData{};
-    out.name = Narrow(Utf8Path(path).stem().wstring());
+    out.name = PathUtf8(Utf8Path(path).stem());
     for (auto& m : g.doc["materials"].Elements()) {
         MeshMaterialInfo info;
         info.name = m["name"].S("");
@@ -174,7 +174,7 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
                     size_t comma = uri.find(',');
                     info.baseColorData = net::Base64Decode(comma == std::string::npos ? "" : uri.substr(comma + 1));
                 } else if (!uri.empty()) {
-                    info.baseColorPath = Narrow((dir / Utf8Path(uri)).wstring());
+                    info.baseColorPath = PathUtf8((dir / Utf8Path(uri)));
                 } else if (img.Has("bufferView")) {
                     const Json& bv = g.doc["bufferViews"].At(img["bufferView"].I());
                     size_t b = (size_t)bv["buffer"].I(), off = (size_t)bv["byteOffset"].I(0), len = (size_t)bv["byteLength"].I(0);
@@ -261,7 +261,7 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
 }
 
 bool LoadMesh(const std::string& path, MeshData& out, std::string* error) {
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
     if (ext == ".gltf" || ext == ".glb") return LoadGltf(path, out, error);
     if (ext == ".fbx") return LoadFbx(path, out, error);

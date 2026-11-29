@@ -8,7 +8,9 @@
 #include <memory>
 
 #ifdef SX_LIBRAW
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <libraw/libraw.h>
 #endif
 
@@ -42,12 +44,17 @@ std::string RawInfo::Summary() const {
 
 namespace {
 
+#ifdef _WIN32
 std::wstring WidePath(const std::string& utf8) {
     int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
     std::wstring w(n > 0 ? n - 1 : 0, L'\0');
     if (n > 1) MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, w.data(), n);
     return w;
 }
+
+#else
+const std::string& WidePath(const std::string& utf8) { return utf8; }
+#endif
 
 void FillInfo(const LibRaw& rp, RawInfo& info) {
     const auto& d = rp.imgdata;

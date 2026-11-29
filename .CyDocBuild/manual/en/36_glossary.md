@@ -3,7 +3,7 @@ id: glossary
 title: Glossary and workflow map
 description: The handbook covers the editor's current user workflows and links to the generated shipped effect/function reference.
 section: Reference
-order: 35
+order: 320
 revision: fa315b3fba00d769
 ---
 

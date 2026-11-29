@@ -1,4 +1,8 @@
 #include "codecs.h"
+#include "core/Common.h"
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -6,7 +10,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -15,6 +21,7 @@
 // =============================================================================================
 // Oodle
 
+#ifdef _WIN32
 namespace {
 
 // OodleLZ_Decompress (oodle2.h, SDK 2.9) — 14 paramètres
@@ -119,6 +126,22 @@ bool OodleDecompress(const uint8_t* src, size_t srcSize, uint8_t* dst, size_t ra
                          0 /*Verbosity_None*/, nullptr, 0, nullptr, nullptr, nullptr, 0, 3 /*Unthreaded*/);
     return r == intptr_t(rawSize);
 }
+
+#else
+namespace {
+using OodleFn=intptr_t(*)(const void*,intptr_t,void*,intptr_t,int,int,int,void*,intptr_t,void*,void*,void*,intptr_t,int);
+std::once_flag oodleOnce;OodleFn oodle=nullptr;std::wstring oodlePath;
+void LoadOodleLinux(){
+    // Proprietary Oodle is supplied explicitly by its licensed owner; never downloaded.
+    const char* path=getenv("CY_OODLE_LIBRARY");if(!path||!*path)return;
+    auto lib=dlopen(path,RTLD_NOW|RTLD_LOCAL);if(!lib)return;
+    oodle=reinterpret_cast<OodleFn>(dlsym(lib,"OodleLZ_Decompress"));
+    if(oodle)oodlePath=sx::Widen(path);else dlclose(lib);
+}
+}
+bool OodleAvailable(std::wstring* path){std::call_once(oodleOnce,LoadOodleLinux);if(path)*path=oodlePath;return oodle!=nullptr;}
+bool OodleDecompress(const uint8_t* src,size_t size,uint8_t* dest,size_t raw){return OodleAvailable()&&oodle(src,size,dest,raw,1,0,0,nullptr,0,nullptr,nullptr,nullptr,0,3)==intptr_t(raw);}
+#endif
 
 // =============================================================================================
 // LZ4 (format de bloc)

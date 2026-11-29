@@ -5,7 +5,7 @@ description: This directory covers every panel in Window > Panels and the applic
 section: Handbook
 order: 43
 parent: workspace
-revision: 0c5d1a28c8ce267a
+revision: dd31927e109de59a
 ---
 
 This directory covers every panel in Window > Panels and the application's directly named user dialogs. Each entry explains its role and links to the corresponding workflow. F1 follows the focused panel, with more specific references for selected tools, nodes, brushes and action steps.
@@ -293,7 +293,7 @@ Geometry-derived maps, optional high-poly source, cage, rays, padding and output
 
 [Open the workflow guide](doc:uv-baker)
 
-## UV automatiques (xatlas) {#uv-automatiques-xatlas}
+## Automatic UVs (xatlas) {#uv-automatiques-xatlas}
 
 Unwrap and pack islands, preview and apply with an editable source saved first.
 
@@ -349,7 +349,7 @@ Panorama, layer alignment, automatic blending and HDR source/options dialog.
 
 ## Software updates {#software-updates}
 
-Startup checking, alpha channel preference, verified download and installer launch.
+Startup checking and prerelease preferences, with Open CyInstaller for download, verification, installation and rollback. Legacy or development copies need the offline setup.
 
 [Open the workflow guide](doc:settings)
 
@@ -424,3 +424,9 @@ Selection modification such as feather, grow/shrink or border. Check the active 
 Name the current panel workspace for later reuse; it stores layout rather than document pixels.
 
 [Open the workflow guide](doc:workspace)
+
+## CyModelHub unavailable {#cymodelhub-unavailable}
+
+The local model catalogue could not be reached. Install or repair CyModelHub using its official setup link; an optional service path is available in AI settings.
+
+[Open the AI setup guide](doc:ai)

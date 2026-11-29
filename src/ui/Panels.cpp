@@ -997,7 +997,7 @@ void App::ColorPickerBody() {
         ImGui::SetNextItemWidth(std::min(fh * 3.6f, ImGui::GetContentRegionAvail().x));
         if (ImGui::InputText("##hex", hex, sizeof(hex), ImGuiInputTextFlags_CharsHexadecimal | ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_EnterReturnsTrue)) {
             unsigned v = 0;
-            if (sscanf_s(hex, "%x", &v) == 1) {
+            if (sscanf(hex, "%x", &v) == 1) {
                 c = {((v >> 16) & 255) / 255.0f, ((v >> 8) & 255) / 255.0f, (v & 255) / 255.0f, 1};
                 PushRecentColor(c);
             }
@@ -1245,7 +1245,7 @@ void App::DrawBrush() {
         ImGui::TextWrapped("Clic : nouveau calque de texte. Le texte se modifie dans Propriétés ; outil Déplacement pour le placer.");
         ImGui::SliderFloat("Taille", &textDefaults.size, 4, 1000, "%.0f px", ImGuiSliderFlags_Logarithmic);
         ImGui::Combo("Alignement", &textDefaults.align, "Gauche\0Centre\0Droite\0");
-        std::string fname = textDefaults.font.empty() ? "segoeui" : Narrow(Utf8Path(textDefaults.font).stem().wstring());
+        std::string fname = textDefaults.font.empty() ? "segoeui" : PathUtf8(Utf8Path(textDefaults.font).stem());
         if (ImGui::BeginCombo("Police", fname.c_str(), ImGuiComboFlags_HeightLarge)) {
             ImGui::InputTextWithHint("##ff", "Filtrer...", fontFilter, sizeof(fontFilter));
             for (auto& f : SystemFonts()) {
@@ -1456,6 +1456,7 @@ void App::DrawBrush() {
         ImGui::Checkbox("Pression -> taille", &b.pressureSize);
         ImGui::Checkbox("Pression -> flux", &b.pressureOpacity);
         {
+#ifdef _WIN32
             // Driver API: Windows Ink (default) or Wintab (Wacom-style drivers with Windows Ink disabled).
             int api = (int)platform::GetTabletApi();
             if (ImGui::Combo("Pilote", &api, "Windows Ink\0Wintab\0")) {
@@ -1463,6 +1464,9 @@ void App::DrawBrush() {
                 SaveAiSettings();
             }
             ui::HelpTooltip("Windows Ink : pilote standard de Windows.\nWintab : pilotes Wacom / Huion / XP-Pen avec « Windows Ink » désactivé.");
+#else
+            ImGui::TextDisabled("Linux : souris (pression et inclinaison du stylet indisponibles)");
+#endif
             if (ImGui::SliderFloat("Courbe de pression", &penPressureGamma, 0.3f, 3.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {}
             if (ImGui::IsItemDeactivatedAfterEdit()) SaveAiSettings();
             ui::HelpTooltip("< 1 : plus sensible (peu de force suffit), > 1 : plus ferme.");

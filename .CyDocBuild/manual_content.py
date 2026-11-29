@@ -61,7 +61,7 @@ def pages(language='en'):
         if not body.startswith('---\n'):
             raise ValueError(f'{path.name}: expected CyDoc frontmatter')
         metadata, content = body[4:].split('\n---\n',1)
-        fields=dict(line.split(': ',1) for line in metadata.splitlines() if ': ' in line)
+        fields={key:value.lstrip() for key,value in (line.split(':',1) for line in metadata.splitlines() if ':' in line)}
         result.append(dict(id=path.stem[3:], title=fields['title'], kind='Handbook', body=content.strip(),metadata=fields))
 
     effects = {}

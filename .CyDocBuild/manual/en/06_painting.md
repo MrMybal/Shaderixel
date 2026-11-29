@@ -5,6 +5,8 @@ description: Select an unlocked pixel target, choose Brush (B), and adjust size,
 section: Handbook
 order: 5
 parent: layers
+previous: layers
+next: tutorials
 revision: 95ef2bfcca26c7b8
 ---
 

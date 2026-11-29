@@ -3,7 +3,7 @@ id: paint3d
 title: Paint 3D, materials and baking
 description: Create a Paint 3D project from File.
 section: Create / 3D painting
-order: 13
+order: 120
 revision: 4a383d092b35cc7d
 ---
 

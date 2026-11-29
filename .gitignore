@@ -15,3 +15,5 @@ shaders/brushes/user_*.slang
 __pycache__/
 Documentation/
 tools/cydoc/
+publisher.key
+*-signing-keys/

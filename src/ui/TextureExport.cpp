@@ -158,7 +158,7 @@ bool WriteMap(const std::string& path, const std::vector<float>& pixels, int w, 
             return false;
         }
     }
-    bool ok = EncodeMap(Narrow(tmp.wstring()), pixels, w, h, depth, err);
+    bool ok = EncodeMap(PathUtf8(tmp), pixels, w, h, depth, err);
     if (ok) {
         std::filesystem::rename(tmp, dest, ec);
         if (ec) { err = ec.message(); ok = false; }
@@ -233,7 +233,7 @@ void App::StartTextureExport(DocView& v, std::function<void(TexExportResult)> co
         job.partChannels = {allChannels};
         std::erase_if(job.atlasChannels, [allChannels](const auto& region){ return region.second == allChannels; });
     }
-    const std::string base = o.name.empty() ? (d.path.empty() ? std::string("Texture") : Narrow(Utf8Path(d.path).stem().wstring())) : o.name;
+    const std::string base = o.name.empty() ? (d.path.empty() ? std::string("Texture") : PathUtf8(Utf8Path(d.path).stem())) : o.name;
     // Built-in separate maps are optional when their channel is disabled, including emissive in packed templates.
     std::vector<std::vector<bool>> enabledMaps;
     for (u32 channels : job.partChannels) {
@@ -249,7 +249,7 @@ void App::StartTextureExport(DocView& v, std::function<void(TexExportResult)> co
     if (!error.empty()) return fail(error, "InvalidParameters");
     if (!overwrite) for (const auto& output : job.outputs) {
         const auto path = Utf8Path(o.folder) / Utf8Path(output.filename);
-        if (std::filesystem::exists(path)) return fail("Un fichier existe : " + Narrow(path.wstring()), "ConfirmationRequired");
+        if (std::filesystem::exists(path)) return fail("Un fichier existe : " + PathUtf8(path), "ConfirmationRequired");
     }
     v.renderer.EvaluateComplete(d, *ctx);
     std::set<C> needed;
@@ -562,7 +562,7 @@ void App::DrawTextureExportDialog() {
     ImGui::SameLine();
     if (ImGui::Button("...")) {
         std::string f = platform::SaveFileDialog(hwnd, L"Dossier des textures (nom au choix)\0*.png\0", L"png");
-        if (!f.empty()) E.folder = Narrow(Utf8Path(f).parent_path().wstring());
+        if (!f.empty()) E.folder = PathUtf8(Utf8Path(f).parent_path());
     }
     ImGui::SameLine();
     ImGui::TextUnformatted("Dossier");

@@ -14,6 +14,7 @@
 #include "doc/EffectGraph.h"
 #include "ai/Bridge.h"
 #include "ai/Comfy.h"
+#include "ai/ModelHub.h"
 #include "render/MeshPaint.h"
 #include "mesh/UvUnwrap.h"
 #include "mesh/MeshBake.h"
@@ -346,6 +347,7 @@ struct EffectEditorState {
 };
 
 struct AssistantUi;
+struct ModelHubUi;
 
 // Rendered content of the active layer (filters included) / of everything below it.
 gpu::Texture* ActiveLayerContent(DocView& v, u64& hash);
@@ -1432,10 +1434,12 @@ private:
         DocView* view = nullptr;
         gpu::ReadbackPtr rb;
         std::future<int> proc;
+        std::shared_ptr<modelhub::Result> model;
         std::string in, out;
         int w = 0, h = 0;
     } subjectJob;
     std::future<int> subjectInstall;
+    std::shared_ptr<modelhub::Result> subjectInstallResult;
     bool subjectInstallPrompt = false;
     void StartSelectSubject(DocView& v, bool sky);
     void UpdateSelectSubject();
@@ -2296,10 +2300,10 @@ private:
     updates::Client updateClient;
     bool updateCheckAtStartup = true, updateIncludePrereleases = true;
     bool showUpdates = false, updateNotified = false, updateCheckRequested = false;
-    std::string pendingUpdateInstaller, updateInstallError;
+    std::string updatedFrom;
+    bool updateStartupConfirmed = false, updateRecoveryLaunched = false;
     void InitUpdates();
     void DrawUpdates();
-    void InstallReadyUpdate();
 
     gpu::TexturePtr logoTex;  // embedded logo (resource 2), loaded on the first frame
     bool logoTried = false;
@@ -2525,6 +2529,13 @@ private:
     AiSettings aiSettings;
     std::string settingsPath;
     std::shared_ptr<AssistantUi> assistant;
+    std::shared_ptr<ModelHubUi> modelHubUi;
+    std::stop_source modelHubStop;
+    bool modelHubNoticePending = false;
+    void DrawModelHub();
+    void UpdateModelHub();
+    void DrawModelHubNotice();
+    void ReportModelHub(const modelhub::Result& result);
     std::vector<std::future<std::function<void()>>> aiJobs;
     std::string genPrompt;
     int genSize = 0;

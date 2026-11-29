@@ -462,7 +462,7 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
     if (!r.ok) return fail("données de canaux invalides");
 
     auto doc = std::make_unique<Document>((u32)W, (u32)H, depth == 32 ? Precision::Float32 : Precision::Half16, DocMode::Layers,
-                                          Narrow(Utf8Path(path).filename().wstring()));
+                                          PathUtf8(Utf8Path(path).filename()));
     DocState& st = doc->S();
     std::vector<Id> groupStack;
     struct PixelJob { Id surface; const PsdLayer* src; };

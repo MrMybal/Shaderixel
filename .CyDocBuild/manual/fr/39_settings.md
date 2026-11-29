@@ -5,7 +5,7 @@ description: Shaderixel distingue réglages du document, préférences de l’ap
 section: Manuel
 order: 38
 parent: workspace
-sourceRevision: 238818a8c222359e
+sourceRevision: cfdb93054b9a71d3
 ---
 
 Shaderixel distingue réglages du document, préférences de l’application et ressources de bibliothèque. Enregistrer un projet ne copie pas toutes les préférences ni ses ressources externes.
@@ -36,23 +36,25 @@ Si le champ de clé demande une variable d’environnement, saisissez son nom et
 
 ## Fichiers conservés et bibliothèques utilisateur {#saved-files-and-user-libraries}
 
-- shaderixel_settings.json près de l’exécutable conserve préférences d’interface, tablette, mises à jour, historique et IA. L’écriture passe par un fichier temporaire avant remplacement.
-- shaderixel_layout_v12.ini près de l’exécutable conserve les panneaux ; les espaces nommés sont sous layouts/.
-- shaderixel.log près de l’exécutable contient les diagnostics de l’exécution.
-- Functions, Templates, SmartMaterials et Plugins utilisateur sont dans leurs sous-dossiers de %LOCALAPPDATA%\Shaderixel\. Les ressources livrées sont près de l’exécutable.
-- Les téléchargements de mises à jour utilisent %LOCALAPPDATA%\Shaderixel\Updates.
+- shaderixel_settings.json conserve les préférences d’interface, de tablette, d’historique et d’IA dans le dossier de configuration actif. L’écriture passe par un fichier temporaire avant remplacement.
+- shaderixel_layout_v12.ini et layouts/ dans ce dossier conservent disposition et espaces de travail nommés.
+- shaderixel.log se trouve dans le dossier de journaux actif. Utilisez celui de l’installation que vous diagnostiquez.
+- Une installation CyInstaller utilise les chemins de configuration, données, cache et journaux inscrits dans son reçu. Le setup Windows standard utilise %APPDATA%\Shaderixel pour la configuration, %LOCALAPPDATA%\Shaderixel pour les données, puis %LOCALAPPDATA%\ShaderixelCache et %LOCALAPPDATA%\ShaderixelLogs pour le cache et les journaux. Les dossiers Functions, Templates, SmartMaterials et Plugins utilisateur sont sous les données.
+- Une copie de développement ou ancienne copie portable Windows garde configuration et journaux près de l’exécutable, avec les données sous %LOCALAPPDATA%\Shaderixel. Une compilation Linux native de développement utilise les dossiers XDG de configuration, données, cache et état.
+- Les copies portables gérées résolvent configuration, données, cache et journaux sous UserData/ dans leur propre dossier, même après déplacement. Une installation .deb conserve les dossiers XDG habituels par utilisateur.
+- CyInstaller gère son cache de téléchargement et ses préférences de mise à jour ; l’ancien dossier Updates de Shaderixel ne décrit plus le parcours d’installation actuel.
 
 Avant transfert ou réinitialisation, fermez l’application et copiez les fichiers en lieu sûr. Préservez séparément les bibliothèques. Renommez un fichier de réglages/disposition sauvegardé pour repartir à neuf puis restaurez le nécessaire. Réinitialiser les panneaux ne répare pas un graphe ni une ressource absente.
 
 ## États de mise à jour {#update-states}
 
-1. Ouvrez Aide > Rechercher des mises à jour. Vérifier au démarrage et Inclure les versions alpha et préliminaires sont des préférences persistantes.
-2. Vérifier maintenant contacte le canal GitHub public configuré. Un résultat à jour diffère d’une erreur réseau ou de vérification.
-3. Télécharger récupère l’installateur adapté et le vérifie. Annuler le téléchargement arrête le transfert sans installer un fichier partiel.
-4. Installateur vérifié et prêt active Installer et redémarrer. Shaderixel vérifie à nouveau puis suit le dialogue habituel enregistrer/fermer/annuler des documents.
-5. Terminez l’installation et rouvrez l’application. Vérifiez la version dans À propos. Annuler la fermeture d’un travail modifié garde l’éditeur ouvert.
+1. Ouvrez Aide > Rechercher des mises à jour. Le panneau propose la recherche au démarrage et les préférences de préversion.
+2. Rechercher maintenant demande au moteur CyInstaller installé de consulter le canal configuré. Un résultat à jour se distingue d’une erreur de connexion ou de signature.
+3. Choisissez Ouvrir CyInstaller pour poursuivre dans sa fenêtre de mise à jour. Le moteur gère téléchargement, vérification, installation et retour arrière ; choisir Plus tard permet de continuer à travailler.
+4. Lorsque CyInstaller demande la fermeture, enregistrez normalement les documents ouverts. Le dialogue enregistrer/abandonner/annuler reste disponible ; Annuler garde l’éditeur ouvert.
+5. Terminez l’installation et vérifiez la version dans À propos. Si une récupération du démarrage est nécessaire, suivez la fenêtre de récupération CyInstaller.
 
-La vérification au démarrage n’installe pas sans interaction. Hors ligne, la version actuelle reste utilisable et la vérification peut être relancée. Les tout premiers installateurs sans mise à jour nécessitent un premier remplacement manuel.
+Chaque copie portable gérée utilise son moteur _cyinstall/ et se met à jour indépendamment. Le mode de vérification GitHub utilise le dépôt public configuré, HTTPS et SHA-256, sans signature Ed25519. Une ancienne installation Inno Setup ou un portable non géré demande une nouvelle installation/extraction dans un dossier vide distinct et une migration explicite des préférences. Une installation CyInstaller déjà fondée sur Ed25519/racine refuse la mise à jour ordinaire vers le mode GitHub ; conservez ses données et utilisez une installation neuve distincte. La recherche au démarrage n’autorise pas une installation sans intervention. Un poste hors ligne peut conserver sa version actuelle et réessayer plus tard.
 
 [Dépannage et récupération](doc:recovery)
 [Configuration IA](doc:ai)

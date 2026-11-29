@@ -9,7 +9,7 @@
 namespace sx {
 
 stbi_uc* App::LoadImagePixels(const std::string& path, int& w, int& h) {
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
     if (ext == ".uasset") {
         std::vector<u8> rgba;
@@ -46,7 +46,7 @@ void App::ConvertUAssetAsync(const std::string& path, std::function<void(const s
         }
     auto job = std::make_unique<UAssetJob>();
     job->path = path;
-    job->name = Narrow(Utf8Path(path).stem().wstring());
+    job->name = PathUtf8(Utf8Path(path).stem());
     if (done) job->done.push_back(std::move(done));
     job->result = std::async(std::launch::async, [path]() {
         std::string glb, err;
@@ -91,7 +91,7 @@ bool App::OpenUAsset(const std::string& path, bool asLayer) {
     }
     if (info.mesh) {
         // A new Paint 3D project once Unreal has exported the mesh.
-        const std::string name = Narrow(Utf8Path(path).stem().wstring());
+        const std::string name = PathUtf8(Utf8Path(path).stem());
         ConvertUAssetAsync(path, [this, name](const std::string& glb) {
             p3dNew = {};
             p3dNew.mesh = 3;

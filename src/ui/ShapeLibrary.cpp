@@ -13,8 +13,7 @@ namespace sx {
 
 namespace {
 std::string ShapeDir() {
-    const char* la = getenv("LOCALAPPDATA");
-    return la ? std::string(la) + "\\Shaderixel\\shapes" : std::string();
+    return UserDataDirectory("shapes");
 }
 
 Json PathToJson(const std::vector<SubPath>& path) {
@@ -77,9 +76,9 @@ std::vector<CustomShape>& App::UserShapes() {
                 if (e.path().extension() != ".json") continue;
                 std::string text;
                 Json j;
-                if (!ReadTextFile(Narrow(e.path().wstring()), text) || !Json::Parse(text, j)) continue;
+                if (!ReadTextFile(PathUtf8(e.path()), text) || !Json::Parse(text, j)) continue;
                 CustomShape s;
-                s.name = j["name"].S(Narrow(e.path().stem().wstring()));
+                s.name = j["name"].S(PathUtf8(e.path().stem()));
                 s.path = PathFromJson(j["path"]);
                 s.user = true;
                 if (!s.path.empty()) userShapes.push_back(std::move(s));
@@ -100,7 +99,7 @@ bool App::SaveUserShape(const std::string& name, std::vector<SubPath> path) {
     Json j = Json::Object();
     j["name"] = name;
     j["path"] = PathToJson(path);
-    std::ofstream f(Utf8Path(dir + "\\" + file + ".json"), std::ios::binary);
+    std::ofstream f(Utf8Path(dir + "/" + file + ".json"), std::ios::binary);
     if (!f) return false;
     f << j.Dump(1);
     auto& shapes = UserShapes();
@@ -168,7 +167,7 @@ bool App::ShapePicker(ShapeStyle& s, DocView* v) {
         for (auto& e : std::filesystem::directory_iterator(Utf8Path(ShapeDir()), ec)) {
             std::string text;
             Json j;
-            if (ReadTextFile(Narrow(e.path().wstring()), text) && Json::Parse(text, j) && j["name"].S("") == removeName) std::filesystem::remove(e.path(), ec);
+            if (ReadTextFile(PathUtf8(e.path()), text) && Json::Parse(text, j) && j["name"].S("") == removeName) std::filesystem::remove(e.path(), ec);
         }
         user.erase(std::remove_if(user.begin(), user.end(), [&](const CustomShape& c) { return c.name == removeName; }), user.end());
     }
@@ -190,7 +189,7 @@ bool App::ShapePicker(ShapeStyle& s, DocView* v) {
         std::string text;
         if (!f.empty() && ReadTextFile(f, text)) {
             auto sp = ParseSvgFile(text);
-            const std::string name = Narrow(Utf8Path(f).stem().wstring());
+            const std::string name = PathUtf8(Utf8Path(f).stem());
             if (sp.empty()) Status("Aucun tracé lisible dans " + name);
             else if (SaveUserShape(name, sp)) {
                 s.custom = UserShapes().back().path;

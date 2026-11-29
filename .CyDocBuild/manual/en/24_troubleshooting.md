@@ -1,45 +1,40 @@
 ---
 id: troubleshooting
 title: Troubleshooting, updates and support
-description: Preserve an editable copy.
+description: Resolve a blank preview, ineffective stroke, shader error, AI preview or update failure.
 section: Help
-order: 23
-revision: 8e50c9e964ebb507
+order: 400
+revision: bc3b32297476b65e
 ---
 
-Preserve an editable copy. Check the view and selected target before changing source content.
+Start from the visible symptom, make the smallest check, then verify the result before changing more settings. Save an editable copy first. For the full diagnostic sequence, use [recovery and performance](doc:recovery).
 
 ## Blank image or missing controls {#blank-image-or-missing-controls}
 
-- Check layer visibility, opacity, mask, clipping and blending.
-- Switch View Mode to Final Image.
-- Connect nonempty content to the graph Output.
-- Paint on an empty pixel layer or check generator alpha.
-- A .sxfn is a node, not a complete example. Open .sxl for the full composition.
-- Clear panel filters if controls/resources are hidden.
+| Symptom | Check and remedy | Success looks like |
+| --- | --- | --- |
+| Canvas is a checkerboard | Select Final Image; inspect layer visibility, opacity, mask and clipping. In Graph, connect a nonempty image to Output. | The expected composite appears. |
+| A function opens without an image | A .sxfn inserts a node; open the complete .sxl [practice project](doc:tutorials) instead. | The project includes a connected source and Output. |
+| Parameters or resources disappeared | Clear the panel filter; show its tab from Window. | The selected object's controls return. |
+
+[Follow the blank-result diagnostic](doc:recovery#empty-or-unexpected-image).
 
 ## Painting and shader problems {#painting-and-shader-problems}
 
-Check the target is unlocked and paintable. Select the image thumbnail for color rather than its mask. Deselect unintended selections. Bake procedural/text/shape/smart content to pixels when needed.
+If a stroke has no effect, check that the target is unlocked and paintable, select its image thumbnail rather than its mask, clear unintended selections and check brush opacity. Use a new pixel layer or bake procedural content when needed. Success is a visible stroke on the intended target; undo that test stroke if unwanted.
 
-Inspect Edit > Shader Errors and shaderixel.log beside the executable. Removed/renamed effects can break presets. Neighbor-sampling shaders need halo metadata. Float data fields need the correct precision and interpretation.
+For a shader error, open Edit > Shader Errors and inspect shaderixel.log. Restore a missing effect or texture and correct the reported source/type error before comparing output. Renaming a shader file does not repair old references. Check halo metadata for neighbor sampling and float precision for numeric fields. See [shader and resource diagnosis](doc:recovery#shader-compilation-or-missing-resources).
 
 ## AI and updates {#ai-and-updates}
 
-For AI check server, endpoint, model and API workflow. Input preview is not a completed result.
+If AI still shows the input, check the server address, installed model and API workflow, then run the execution event and inspect its status. Success is a completed retained result; a live input preview is not proof of generation. See [AI configuration](doc:ai).
 
-Help > Check for updates checks GitHub releases. Startup checks and inclusion of prereleases are preferences there. Downloads are verified before Install and restart. Unsaved documents offer save/discard/cancel; cancellation keeps the editor open. Offline checks can be retried.
-
-The first 2026-11-03 installer lacks the updater; install a later alpha once. The public channel needs no GitHub account.
+Help > Check for updates uses the installed CyInstaller engine. Read the reported connection or verification error before retrying. Cancel leaves unsaved work open. For Inno Setup or an older unmanaged portable, use a fresh setup/extraction and explicit preference migration. A managed portable updates through its own engine. A trust-policy refusal on an Ed25519/root installation requires a separate fresh installation; it is not a network error. See [update states and migration](doc:settings#update-states).
 
 ## Support and offline help {#support-and-offline-help}
 
-Report version, D3D12/Vulkan backend, GPU/driver, steps and a minimal project. Inspect shared logs/screenshots for private content. The repository is github.com/MrMybal/Shaderixel.
+Keep the complete Documentation/ directory beside the executable, including Documentation.html and DocData/. If the reader or media is missing, repair or reinstall the package. Reading needs no Internet connection, Node.js or server. If search seems empty, clear its content and language filters. Bookmarks and notes depend on the browser's local storage policy.
 
-The CyDoc handbook, reader scripts, media and references are distributed together in Documentation/. Keep this complete directory beside the executable. If help files are missing, repair or reinstall Shaderixel. Reading requires no Internet connection.
+If the problem persists, report the application version, D3D12/Vulkan backend, GPU/driver, exact steps, expected/actual result and a minimal project. Review logs and screenshots for private content before sharing. Use the [Shaderixel repository](https://github.com/MrMybal/Shaderixel).
 
-[Getting started](doc:getting-started)
-[AI, ComfyUI and upscaling](doc:ai)
-
-[Detailed diagnosis, recovery and performance](doc:recovery)
-[Settings and verified updates](doc:settings)
+[Getting started](doc:getting-started) · [Detailed diagnosis and recovery](doc:recovery) · [Settings](doc:settings)

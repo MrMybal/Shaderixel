@@ -176,7 +176,7 @@ void App::ExportPbrTextures(DocView& v, const std::string& pngBasePath) {
     if (pngBasePath.empty()) return;
     const auto parts = ExportParts(v);
     const auto dest = std::filesystem::absolute(Utf8Path(pngBasePath));
-    const auto base = Narrow(dest.stem().wstring());
+    const auto base = PathUtf8(dest.stem());
     const std::string error = texexport::ValidateSetNames(parts, base);
     if (!error.empty()) { Status(error); return; }
     Document& d = *v.doc;
@@ -201,7 +201,7 @@ void App::ExportPbrTextures(DocView& v, const std::string& pngBasePath) {
             const auto& rb = c == PbrChannel::Normal ? normals[PbrNormalVariant(enabled)] : source;
             if (!rb || (c != PbrChannel::Normal && !(enabled & (1u << (int)c)))) continue;
             const auto filename = stem + "_" + PbrChannelSuffix(c) + udim + ".png";
-            const auto file = Narrow((dest.parent_path() / Utf8Path(filename)).wstring());
+            const auto file = PathUtf8((dest.parent_path() / Utf8Path(filename)));
             exports.push_back({file, rb, crop});
             written.push_back({c, file});
         }

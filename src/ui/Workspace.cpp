@@ -39,7 +39,7 @@ ImGuiID SideTabDock(int i) {
 
 std::string ExtraWindowName(int i) { return "Fenêtre " + std::to_string(i + 2); }
 
-std::string LayoutDir() { return ExeDir() + "/layouts"; }
+std::string LayoutDir() { return AppConfigDirectory() + "/layouts"; }
 
 App* gWorkspaceApp = nullptr;
 
@@ -542,7 +542,7 @@ void App::ScanLayouts() {
     savedLayouts.clear();
     std::error_code ec;
     for (auto& e : std::filesystem::directory_iterator(Utf8Path(LayoutDir()), ec))
-        if (e.path().extension() == ".ini" && e.path().stem().wstring().rfind(L"_espace_", 0) != 0) savedLayouts.push_back(Narrow(e.path().stem().wstring()));
+        if (e.path().extension() == ".ini" && e.path().stem().wstring().rfind(L"_espace_", 0) != 0) savedLayouts.push_back(PathUtf8(e.path().stem()));
     std::sort(savedLayouts.begin(), savedLayouts.end());
 }
 

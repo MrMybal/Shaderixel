@@ -319,7 +319,7 @@ void App::RegisterAiInterface() {
                 } else {
                     out.result["width"] = pixels->width;
                     out.result["height"] = pixels->height;
-                    out.result["file"] = Narrow(path.wstring());
+                    out.result["file"] = PathUtf8(path);
                 }
                 return true;
             };

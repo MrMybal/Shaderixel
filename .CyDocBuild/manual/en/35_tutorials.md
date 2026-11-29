@@ -1,16 +1,31 @@
 ---
 id: tutorials
 title: Guided projects
-description: These exercises use shipped effects and functions.
-section: Handbook
-order: 34
-parent: getting-started
-revision: a55fb344bc80fd7f
+description: Choose among seven practical exercises, with prerequisites, editable files and expected results.
+section: Learn by doing
+order: 20
+previous: painting
+next: export
+revision: a5576b3514717e46
 ---
 
 These exercises use shipped effects and functions. Six practice documents contain procedural sources and their graphs, so they open without photos, downloaded assets or an AI server. Replace a practice source with your own image when you understand the connections. Opening an example does not execute exports or AI tools.
 
 Help > Practice projects opens an unsaved copy inside Shaderixel; use Save As to keep your work. The CyDoc practice page downloads a local .sxl file to open in Shaderixel. Keep the complete Documentation directory beside the executable. Help > Guided projects returns here; the page outline selects an exercise.
+
+Prerequisites: know how to open and save a document and select a node in [the main graph](doc:image-graph). Preset names below are literal library names. Start with a procedural practice file before replacing its source with your own image.
+
+| Goal | Exercise | What you need |
+| --- | --- | --- |
+| First painting exercise | [2. Bake a background](doc:tutorials#2-turn-a-procedural-layer-into-paintable-pixels) | Supplied practice file |
+| Resizable interface panel | [1. Nine-slice skin](doc:tutorials#1-resize-an-interface-skin-without-stretching-its-corners) | Supplied practice file, float precision |
+| Material channels | [3. PBR inspection](doc:tutorials#3-inspect-photo-derived-pbr-maps-before-export) | Supplied practice file |
+| Transparent foreground | [4. Color key](doc:tutorials#4-key-a-colored-background-and-inspect-the-matte) | Supplied practice file |
+| Larger exported image | [5. Local upscaling](doc:tutorials#5-upscale-locally-then-compare-the-optional-ai-path) | Supplied practice file; AI is optional |
+| Exposure alternatives | [6. Photo variants](doc:tutorials#6-develop-an-image-and-export-exposure-alternatives) | Supplied practice file; your photo is optional |
+| Retained AI result | [7. ComfyUI workflow](doc:tutorials#7-run-a-comfyui-workflow-without-confusing-preview-and-result) | Your server, models and API workflow |
+
+For each exercise, compare the visible result with **Expected** before continuing. Save a native copy before replacing a source. A failed step has a diagnostic paragraph immediately after the procedure.
 
 ## 1. Resize an interface skin without stretching its corners {#1-resize-an-interface-skin-without-stretching-its-corners}
 
@@ -46,12 +61,9 @@ Goal: paint on a generated background while keeping a recoverable original and e
 {"id": "layers", "src": "assets/manual/layers_en.png", "alt": "Content becomes pixels while composition remains editable.", "controls": "minimal"}
 ```
 
-1. Select Editable gradient in Layers. Change its gradient colors or angle in Properties and save a working .sxl copy.
-2. Optionally add a layer filter. This is part of the content that the conversion will bake.
-3. Choose Layer > Bake to Pixel Layer, the layer context menu command, or the button in Properties. Wait for conversion to finish.
-4. Select Brush, choose a visible foreground color and paint a stroke. Select the image thumbnail if you were editing a mask; clear an unintended pixel selection first.
-5. Adjust opacity or the blend mode to confirm that composition still operates on the baked layer.
-6. Undo the stroke, then undo the bake. The original gradient parameters become editable again. Save the procedural version separately if you need it after closing the undo session.
+```steps
+{"items": [{"title": "Open a working copy", "body": "Select Editable gradient in Layers. Change its gradient colors or angle in Properties and save a working .sxl copy.", "result": "The gradient changes and your .sxl working copy is saved."}, {"title": "Add a filter", "body": "Optionally add a layer filter. This is part of the content that the conversion will bake.", "result": "The filter changes the rendered gradient and can still be edited."}, {"title": "Bake the layer", "body": "Choose Layer > Bake to Pixel Layer, the layer context menu command, or the button in Properties. Wait for conversion to finish.", "result": "The selected layer is a paintable pixel layer."}, {"title": "Paint a stroke", "body": "Select Brush, choose a visible foreground color and paint a stroke. Select the image thumbnail if you were editing a mask; clear an unintended pixel selection first.", "result": "A visible stroke appears on the image content.", "troubleshooting": "Check layer lock, image/mask thumbnail, selection and brush opacity; see [painting diagnosis](doc:recovery#nothing-paints-or-transforms)."}, {"title": "Check composition", "body": "Adjust opacity or the blend mode to confirm that composition still operates on the baked layer.", "result": "Opacity and blend mode still change the baked layer’s composition."}, {"title": "Restore the procedural layer", "body": "Undo the stroke, then undo the bake. The original gradient parameters become editable again. Save the procedural version separately if you need it after closing the undo session.", "result": "Undoing the stroke and bake restores the editable gradient parameters."}]}
+```
 
 Expected: the selected layer becomes a normal pixel layer and accepts painting. Its rendered content, transform and filters are baked; its mask, opacity and blend remain editable. Conversion does not merge neighboring layers. A graph Bake action retains an image result and is a different command.
 

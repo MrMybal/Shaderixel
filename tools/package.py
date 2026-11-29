@@ -14,6 +14,7 @@ import json
 import math
 import os
 import shutil
+from cyui_notices import copy_cyui_notices
 import struct
 import subprocess
 import sys
@@ -490,6 +491,7 @@ def main():
     lic = os.path.join(dist, 'licences')
     os.makedirs(lic, exist_ok=True)
     shutil.copytree(os.path.join(BUILD, 'cymcp-licenses'), os.path.join(lic, 'cymcp'))
+    shutil.copytree(os.path.join(BUILD, 'cymodelhub-licenses'), os.path.join(lic, 'cymodelhub'))
     for lib in ('imgui', 'stb', 'slang', 'volk', 'vulkan-headers', 'xatlas', 'ufbx', 'LibRaw'):
         base = os.path.join(ROOT, 'external', lib)
         for f in ('LICENSE', 'LICENSE.txt', 'LICENSE.md', 'LICENSE.CDDL', 'LICENSE.LGPL', 'COPYRIGHT'):
@@ -497,15 +499,7 @@ def main():
                 shutil.copy2(os.path.join(base, f), os.path.join(lic, lib + '_' + f))
         if os.path.isdir(os.path.join(base, 'LICENSES')):
             shutil.copytree(os.path.join(base, 'LICENSES'), os.path.join(lic, lib + '_LICENSES'))
-    cyui_notices = (
-        'LICENSE', 'THIRD_PARTY_NOTICES.md', 'third_party/texteditor/LICENSE',
-        'third_party/lexilla/License.txt', 'third_party/scintilla/License.txt',
-        'third_party/SciTE-Properties-License.txt', 'third_party/code-syntax.lock.json')
-    for relative in cyui_notices:
-        source = os.path.join(ROOT, 'external', 'cyui', *relative.split('/'))
-        target = os.path.join(lic, 'cyui', *relative.split('/'))
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.copy2(source, target)
+    copy_cyui_notices(dist)
     for rel, data in kept.items():
         os.makedirs(os.path.dirname(os.path.join(dist, rel)) or dist, exist_ok=True)
         with open(os.path.join(dist, rel), 'wb') as fh:

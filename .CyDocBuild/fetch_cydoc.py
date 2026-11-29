@@ -10,8 +10,8 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-DEST = ROOT / '.CyDocBuild/.cache/cydoc'
 LOCK = json.loads((ROOT/'cmake/dependencies.json').read_text())['cydoc']
+DEST = ROOT / ('.CyDocBuild/.cache/cydoc-'+LOCK['version'])
 
 
 def git(*args):

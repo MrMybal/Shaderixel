@@ -237,7 +237,7 @@ void App::UpdatePhotoJob() {
                         im.rgba.assign(p, p + (size_t)im.w * im.h * 4);
                         stbi_image_free(p);
                     }
-                    im.name = Narrow(Utf8Path(f).filename().wstring());
+                    im.name = PathUtf8(Utf8Path(f).filename());
                     J.imgs.push_back(std::move(im));
                     J.progress = 0.1f * J.imgs.size() / J.files.size();
                 }
@@ -616,14 +616,14 @@ bool App::OpenWithWic(const std::string& path, bool asLayer) {
     int w = 0, h = 0;
     std::string err;
     RawInfo info;
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
     const bool raw = IsRawExtension(ext);
     if (!LoadPhotoFloat(path, px, w, h, &info, &err)) {
         Status("Impossible d'ouvrir " + path + " : " + err);
         return false;
     }
-    std::string name = Narrow(Utf8Path(path).filename().wstring());
+    std::string name = PathUtf8(Utf8Path(path).filename());
     DocView* v = Active();
     Id layerId = 0;
     const bool newDoc = !asLayer || !v;
@@ -696,7 +696,7 @@ void App::DrawPhotoDialog() {
             ImGui::PushID(i);
             if (ImGui::SmallButton("x")) remove = i;
             ImGui::SameLine();
-            ImGui::TextUnformatted(Narrow(Utf8Path(P.files[i]).filename().wstring()).c_str());
+            ImGui::TextUnformatted(PathUtf8(Utf8Path(P.files[i]).filename()).c_str());
             ImGui::PopID();
         }
         if (remove >= 0) P.files.erase(P.files.begin() + remove);
@@ -713,9 +713,9 @@ void App::DrawPhotoDialog() {
                 std::error_code ec;
                 std::vector<std::string> add;
                 for (auto& e : std::filesystem::directory_iterator(Utf8Path(f).parent_path(), ec)) {
-                    std::string x = Narrow(e.path().extension().wstring());
+                    std::string x = PathUtf8(e.path().extension());
                     for (auto& c : x) c = (char)tolower((unsigned char)c);
-                    if (x == ".png" || x == ".jpg" || x == ".jpeg" || x == ".tif" || x == ".tiff" || x == ".bmp" || x == ".tga") add.push_back(Narrow(e.path().wstring()));
+                    if (x == ".png" || x == ".jpg" || x == ".jpeg" || x == ".tif" || x == ".tiff" || x == ".bmp" || x == ".tga") add.push_back(PathUtf8(e.path()));
                 }
                 std::sort(add.begin(), add.end());
                 for (auto& a : add) P.files.push_back(a);

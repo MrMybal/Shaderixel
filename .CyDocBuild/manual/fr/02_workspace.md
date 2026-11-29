@@ -5,6 +5,8 @@ description: Le canevas affiche le résultat du document.
 section: Manuel
 order: 1
 parent: getting-started
+previous: getting-started
+next: documents
 sourceRevision: c59728de2eab8d0c
 ---
 

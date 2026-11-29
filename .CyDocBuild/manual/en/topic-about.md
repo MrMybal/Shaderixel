@@ -3,7 +3,7 @@ id: about
 title: About Shaderixel and licenses
 description: Find the application license and the notices shipped with its reader.
 section: Help
-order: 100
+order: 420
 revision: f56a244d1f4aa4e0
 ---
 

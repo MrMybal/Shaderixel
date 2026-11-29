@@ -240,8 +240,8 @@ void App::RegisterAiOps() {
                          if (!rb) return AiResult::Fail("NotReady", "Lecture du rendu indisponible");
                          std::string name = p["file"].S("render.png");
                          if (name.find_first_of("/\\:") != std::string::npos) name = "render.png";
-                         std::string dir = workspace.empty() ? Narrow(fs::temp_directory_path().wstring()) : workspace;
-                         std::string path = Narrow((Utf8Path(dir) / Utf8Path(name)).wstring());
+                         std::string dir = workspace.empty() ? PathUtf8(fs::temp_directory_path()) : workspace;
+                         std::string path = PathUtf8((Utf8Path(dir) / Utf8Path(name)));
                          AiResult r;
                          r.done = false;
                          r.poll = [rb, path](AiResult& out) {
@@ -603,7 +603,7 @@ void App::RegisterAiOps() {
                          DocView* v = need(e);
                          if (!v) return e;
                          std::string path = p["path"].S("");
-                         std::string ext = Narrow(Utf8Path(path).extension().wstring());
+                         std::string ext = PathUtf8(Utf8Path(path).extension());
                          for (auto& c : ext) c = (char)tolower((unsigned char)c);
                          auto completion = std::make_shared<std::optional<std::string>>();
                          const auto noteResult = [completion](std::string error) { *completion = std::move(error); };
@@ -924,7 +924,7 @@ void App::RegisterAiOps() {
                              LibKind k = g.kind == EGKind::Blend ? LibKind::Blend : LibKind::Effect;
                              if (!SaveToLibrary(k, g.name, g.category, "//@graph " + g.ToJson().Dump(0) + "\n" + cr.code, p["lock"].B(false), p["replace"].B(false), &err))
                                  return AiResult::Fail("LibraryError", err);
-                             j["saved"] = Narrow(Utf8Path(LibraryPath(k, g.name)).filename().wstring());
+                             j["saved"] = PathUtf8(Utf8Path(LibraryPath(k, g.name)).filename());
                              return AiResult::Ok(j);
                          }
                          AiResult e;

@@ -5,8 +5,12 @@
 #include "ui/App.h"
 #include "ui/Theme.h"
 
+#ifdef _WIN32
 #include <ShlObj.h>
+#endif
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 #include <imgui_stdlib.h>
 #include <stb_image.h>
 #include <stb_image_write.h>
@@ -20,15 +24,11 @@ namespace fs = std::filesystem;
 namespace {
 
 std::string UserTemplateDir() {
-    std::string out;
-    PWSTR p = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) out = Narrow(p) + "\\Shaderixel\\Templates";
-    if (p) CoTaskMemFree(p);
-    return out;
+    return UserDataDirectory("Templates");
 }
 
 std::vector<std::string> TemplateDirs() {
-    return {UserTemplateDir(), ExeDir() + "\\templates", Narrow((fs::path(Utf8Path(ExeDir())).parent_path().parent_path() / L"library" / L"templates").wstring())};
+    return {UserTemplateDir(), ExeDir() + "/templates", PathUtf8((fs::path(Utf8Path(ExeDir())).parent_path().parent_path() / L"library" / L"templates"))};
 }
 
 std::string SafeName(std::string s) {
@@ -50,13 +50,13 @@ void App::ScanTemplates() {
             const auto ext = e.path().extension();
             if (ext != L".sxl" && ext != L".sx3d") continue;
             TemplateEntry t;
-            t.path = Narrow(e.path().wstring());
-            t.name = Narrow(e.path().stem().wstring());
+            t.path = PathUtf8(e.path());
+            t.name = PathUtf8(e.path().stem());
             t.user = dir == user;
             t.category = t.user ? "Mes modèles" : "Divers";
             std::string txt;
             Json j;
-            if (ReadTextFile(Narrow(fs::path(e.path()).replace_extension(L".json").wstring()), txt) && Json::Parse(txt, j)) {
+            if (ReadTextFile(PathUtf8(fs::path(e.path()).replace_extension(L".json")), txt) && Json::Parse(txt, j)) {
                 t.name = j["name"].S(t.name);
                 t.category = j["category"].S(t.category);
                 t.desc = j["description"].S("");
@@ -64,7 +64,7 @@ void App::ScanTemplates() {
                 t.h = j["height"].U(0);
             }
             const fs::path thumb = fs::path(e.path()).replace_extension(L".png");
-            if (fs::exists(thumb, ec)) t.thumb = Narrow(thumb.wstring());
+            if (fs::exists(thumb, ec)) t.thumb = PathUtf8(thumb);
             bool dup = false;
             for (auto& o : templates) dup |= o.name == t.name && o.category == t.category;
             if (!dup) templates.push_back(std::move(t));
@@ -91,7 +91,7 @@ void App::SaveAsTemplate(DocView& v, const std::string& name, const std::string&
     const std::string dir = dirOverride.empty() ? UserTemplateDir() : dirOverride;
     std::error_code ec;
     fs::create_directories(Utf8Path(dir), ec);
-    std::string base = dir + "\\" + SafeName(name), shownName = name;
+    std::string base = dir + "/" + SafeName(name), shownName = name;
     if (dirOverride.empty()) {
         // The user's templates are never overwritten: an existing name gets a number ("Nom 2", "Nom 3"...).
         auto used = [&](const std::string& b) {
@@ -100,7 +100,7 @@ void App::SaveAsTemplate(DocView& v, const std::string& name, const std::string&
             return false;
         };
         for (int k = 2; used(base) && k < 100000; ++k) {
-            base = dir + "\\" + SafeName(name) + " " + std::to_string(k);
+            base = dir + "/" + SafeName(name) + " " + std::to_string(k);
             shownName = name + " " + std::to_string(k);
         }
     }

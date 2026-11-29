@@ -27,7 +27,7 @@ void App::DrawContactSheetDialog() {
     ImGui::SameLine();
     if (ImGui::Button("Parcourir...")) {
         std::string f = platform::OpenFileDialog(hwnd, L"Un fichier du dossier\0*.*\0");
-        if (!f.empty()) C.folder = Narrow(Utf8Path(f).parent_path().wstring());
+        if (!f.empty()) C.folder = PathUtf8(Utf8Path(f).parent_path());
     }
     ImGui::Checkbox("Inclure les sous-dossiers", &C.subfolders);
     ImGui::SeparatorText("Page");
@@ -75,11 +75,11 @@ void App::StartContactSheet() {
     C.files.clear();
     static const char* exts[] = {".png", ".jpg", ".jpeg", ".bmp", ".tga", ".psd", ".hdr", ".exr", ".gif", ".tif", ".tiff", ".webp"};
     auto consider = [&](const std::filesystem::path& p) {
-        std::string e = Narrow(p.extension().wstring());
+        std::string e = PathUtf8(p.extension());
         for (auto& c : e) c = (char)tolower((unsigned char)c);
         bool image = IsRawExtension(e);
         for (auto* x : exts) image |= e == x;
-        if (image) C.files.push_back(Narrow(p.wstring()));
+        if (image) C.files.push_back(PathUtf8(p));
     };
     std::error_code ec;
     if (C.subfolders) {
@@ -169,7 +169,7 @@ void App::ContactSheetTick() {
     }
     const std::string file = C.files[C.index++];
     // The image: decoded first (an unreadable file takes no cell). TIFF, WebP, camera RAW through WIC.
-    std::string ext = Narrow(Utf8Path(file).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(file).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
     const bool wic = IsRawExtension(ext) || ext == ".tif" || ext == ".tiff" || ext == ".webp";
     gpu::TexturePtr img;
@@ -226,7 +226,7 @@ void App::ContactSheetTick() {
     Surface* names = nl ? pd.GetSurface(nl->surface) : nullptr;
     if (C.captions && names && names->tex) {
         // The name, shortened to fit the cell (about half an em per character), rasterized into the names' layer.
-        std::string name = Narrow(Utf8Path(file).stem().wstring());
+        std::string name = PathUtf8(Utf8Path(file).stem());
         const size_t fit = (size_t)std::max(4.0f, cellW / (C.fontSize * 0.55f));
         if (name.size() > fit) name = name.substr(0, fit - 3) + "...";
         TextStyle ts;

@@ -3,7 +3,9 @@ id: layers
 title: Layers, filters and pixel baking
 description: Layers compose from the bottom of the stack upward.
 section: Create / 2D editing
-order: 3
+order: 40
+previous: documents
+next: painting
 revision: bd823e511906b3db
 ---
 

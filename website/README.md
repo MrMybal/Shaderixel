@@ -1,6 +1,6 @@
 # Shaderixel showcase
 
-The static EN/FR showcase uses actual application captures, the published Windows
+The static EN/FR showcase uses actual application captures, the published Windows and Linux
 alpha downloads, and the complete existing CyDoc export. English is the default;
 `?lang=fr` selects French, including screenshot UI and manual links.
 
@@ -40,11 +40,13 @@ its existing offline reader, with no build/package/help changes. The showcase
 links directly to `Documentation.html#/en/<page>` or `#/fr/<page>`.
 Old root `#/en/<page>`, `#en/<page>` and French equivalents redirect to that reader.
 
-The existing Pages workflow stages this combined site, then tests the output. A
-future push to `main` will use that workflow. **Creating or previewing the local
-site does not publish anything.** No Pages deployment was requested for this change.
+The existing Pages workflow stages this combined site, then tests the output.
+For a local release without Actions, build and test the static output locally;
+the generated `.nojekyll` permits direct Pages deployment from a static branch.
+Creating or previewing the local site does not publish it. Keep the workflow
+disabled during the release push and restore its previous state afterward.
 
-`release.json` pins the actual published alpha, installer and portable ZIP. Update
+`release.json` pins the actual alpha and all five Windows/Linux downloads. Update
 it deliberately when the application release changes; the static check checks it
 against `VERSION`. Keep alpha/platform limitations accurate in both locales.
 

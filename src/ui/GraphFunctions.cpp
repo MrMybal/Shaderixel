@@ -1,3 +1,4 @@
+#include <utility>
 // Functions in the graph (NodeKind::Function): sub-graphs and custom tools made of nodes, with any
 // number of inputs / outputs (SubInput / SubOutput nodes inside). Two modes: Live (evaluated in
 // place, flattened into the graph for rendering) or Apply (outputs stored as pixels by "Appliquer",
@@ -9,7 +10,9 @@
 #include "ui/Theme.h"
 #include "doc/DocFile.h"
 
+#ifdef _WIN32
 #include <ShlObj.h>
+#endif
 #include <imgui_stdlib.h>
 #include <filesystem>
 #include <fstream>
@@ -32,17 +35,13 @@ u64& FunctionLibraryGen() {
 namespace {
 
 std::string UserFunctionDir() {
-    std::string out;
-    PWSTR p = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) out = Narrow(p) + "\\Shaderixel\\Functions";
-    if (p) CoTaskMemFree(p);
-    return out;
+    return UserDataDirectory("Functions");
 }
 
 std::string BundledFunctionDir() {
     wchar_t exe[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    return Narrow((fs::path(exe).parent_path() / L"functions").wstring());
+    return PathUtf8((fs::path(exe).parent_path() / L"functions"));
 }
 
 std::string SafeFileName(std::string s) {
@@ -93,7 +92,7 @@ Id MaxGraphId(const Graph& g) {
 namespace {
 // User functions, shipped ones (next to the exe), and the repository's while developing.
 std::vector<std::string> FunctionDirs() {
-    const std::string devDir = Narrow((fs::path(Utf8Path(BundledFunctionDir())).parent_path().parent_path().parent_path() / L"library" / L"functions").wstring());
+    const std::string devDir = PathUtf8((fs::path(Utf8Path(BundledFunctionDir())).parent_path().parent_path().parent_path() / L"library" / L"functions"));
     return {UserFunctionDir(), BundledFunctionDir(), devDir};
 }
 // Changes when a library file is added, removed or saved.
@@ -125,10 +124,10 @@ void App::ScanFunctionLibrary() {
                 // Text function (JSON): name, kind, description and graph in one file.
                 std::string txt;
                 Json j;
-                if (!ReadTextFile(Narrow(e.path().wstring()), txt) || !Json::Parse(txt, j)) continue;
+                if (!ReadTextFile(PathUtf8(e.path()), txt) || !Json::Parse(txt, j)) continue;
                 FunctionLibEntry f;
-                f.path = Narrow(e.path().wstring());
-                f.name = j["name"].S(Narrow(e.path().stem().wstring()));
+                f.path = PathUtf8(e.path());
+                f.name = j["name"].S(PathUtf8(e.path().stem()));
                 f.kind = j["kind"].S("subgraph");
                 f.desc = j["description"].S("");
                 Graph g;
@@ -142,12 +141,12 @@ void App::ScanFunctionLibrary() {
             }
             if (e.path().extension() != L".sxl") continue;
             FunctionLibEntry f;
-            f.path = Narrow(e.path().wstring());
-            f.name = Narrow(e.path().stem().wstring());
+            f.path = PathUtf8(e.path());
+            f.name = PathUtf8(e.path().stem());
             f.kind = "subgraph";
             std::string txt;
             Json j;
-            if (ReadTextFile(Narrow(fs::path(e.path()).replace_extension(L".json").wstring()), txt) && Json::Parse(txt, j)) {
+            if (ReadTextFile(PathUtf8(fs::path(e.path()).replace_extension(L".json")), txt) && Json::Parse(txt, j)) {
                 f.name = j["name"].S(f.name);
                 f.kind = j["kind"].S("subgraph");
                 f.desc = j["description"].S("");
@@ -192,7 +191,7 @@ Id App::InsertLibraryFunction(DocView& v, const std::string& path, float2 pos) {
         f.id = d.NewId();
         f.kind = NodeKind::Function;
         f.pos = pos;
-        f.name = j["name"].S(Narrow(Utf8Path(path).stem().wstring()));
+        f.name = j["name"].S(PathUtf8(Utf8Path(path).stem()));
         f.funcKind = j["kind"].S("subgraph");
         f.applyMode = j["applyMode"].B(false);
         if (g->description.empty()) g->description = j["description"].S("");
@@ -235,7 +234,7 @@ Id App::InsertLibraryFunction(DocView& v, const std::string& path, float2 pos) {
             d.smartObjects[ns] = copy;
             smartMap[s] = ns;
         }
-    std::string name = Narrow(Utf8Path(path).stem().wstring());
+    std::string name = PathUtf8(Utf8Path(path).stem());
     for (auto& f : FunctionLibrary()) if (f.path == path) name = f.name;
     Node f;
     f.id = d.NewId();
@@ -513,7 +512,7 @@ void App::SaveFunctionToLibrary(DocView& v, Id fid) {
     const std::string dir = UserFunctionDir();
     std::error_code ec;
     fs::create_directories(Utf8Path(dir), ec);
-    const std::string base = dir + "\\" + SafeFileName(f->name);
+    const std::string base = dir + "/" + SafeFileName(f->name);
     {
         // Without pixels inside: a text function (.sxfn), readable and editable by hand.
         std::set<Id> surfs, smarts;

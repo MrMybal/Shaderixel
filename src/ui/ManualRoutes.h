@@ -1203,6 +1203,7 @@ inline constexpr ManualUiText kManualPanelTopics[] = {
     {"Rendu", "rendering"},
     {"Scène de rendu", "rendering"},
     {"Assistant IA", "ai"},
+    {"CyModelHub indisponible", "ai"},
     {"Génération IA", "ai"},
     {"Trim sheet", "trims"},
     {"Inpainting IA", "ai"},

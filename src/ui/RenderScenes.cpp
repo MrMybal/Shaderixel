@@ -7,7 +7,9 @@
 #include "ui/Theme.h"
 #include "io/UAsset.h"
 
+#ifdef _WIN32
 #include <ShlObj.h>
+#endif
 #include <imgui_stdlib.h>
 #include <cmath>
 #include <deque>
@@ -27,29 +29,26 @@ std::string SceneRelPath(const std::string& path, const std::string& baseDir) {
     const fs::path p = Utf8Path(path), b = Utf8Path(baseDir);
     if (!p.is_absolute()) return path;
     fs::path rel = fs::relative(p, b, ec);
-    if (ec || rel.empty() || rel.native().rfind(L"..", 0) == 0) return path;  // outside the folder: absolute
-    return Narrow(rel.generic_wstring());
+    if (ec || rel.empty() || *rel.begin() == "..") return path;  // outside the folder: absolute
+    const auto bytes=rel.generic_u8string();
+    return {reinterpret_cast<const char*>(bytes.data()),bytes.size()};
 }
 
 std::string SceneAbsPath(const std::string& path, const std::string& baseDir) {
     if (path.empty() || baseDir.empty() || path[0] == '*') return path;
     const fs::path p = Utf8Path(path);
     if (p.is_absolute()) return path;
-    return Narrow((Utf8Path(baseDir) / p).lexically_normal().wstring());
+    return PathUtf8((Utf8Path(baseDir) / p).lexically_normal());
 }
 
 namespace {
 
 std::string UserSceneDir() {
-    std::string out;
-    PWSTR p = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) out = Narrow(p) + "\\Shaderixel\\Scenes";
-    if (p) CoTaskMemFree(p);
-    return out;
+    return UserDataDirectory("Scenes");
 }
 
 std::vector<std::string> SceneDirs() {
-    return {UserSceneDir(), ExeDir() + "\\scenes", Narrow((fs::path(Utf8Path(ExeDir())).parent_path().parent_path() / L"library" / L"scenes").wstring())};
+    return {UserSceneDir(), ExeDir() + "/scenes", PathUtf8((fs::path(Utf8Path(ExeDir())).parent_path().parent_path() / L"library" / L"scenes"))};
 }
 
 std::string SafeName(std::string s) {
@@ -107,7 +106,7 @@ void AimAt(PtLight& l, float3 to) {
 
 bool App::SaveScene(DocView& v, const std::string& path, const std::string& name, const std::string& desc) {
     if (!v.render) return false;
-    const std::string dir = Narrow(Utf8Path(path).parent_path().wstring());
+    const std::string dir = PathUtf8(Utf8Path(path).parent_path());
     Json j = Json::Object();
     j["format"] = "shaderixel-scene";
     j["name"] = name;
@@ -128,7 +127,7 @@ bool App::LoadScene(DocView& v, const std::string& path, int mode) {
         return false;
     }
     PtRenderState loaded;
-    SceneFromJson(j["scene"], Narrow(Utf8Path(path).parent_path().wstring()), loaded);
+    SceneFromJson(j["scene"], PathUtf8(Utf8Path(path).parent_path()), loaded);
     // Moved to this project's floor.
     const float dy = FloorOf(v) - j["floorY"].F(FloorOf(v));
     for (auto& o : loaded.objects)
@@ -148,7 +147,7 @@ bool App::LoadScene(DocView& v, const std::string& path, int mode) {
         s.exposure = n.exposure;
         s.tonemap = n.tonemap;
     };
-    const std::string name = j["name"].S(Narrow(Utf8Path(path).stem().wstring()));
+    const std::string name = j["name"].S(PathUtf8(Utf8Path(path).stem()));
     if (mode == 1) {
         lighting();
         Status("Scène « " + name + " » : éclairage et environnement appliqués");
@@ -201,8 +200,8 @@ void App::ScanScenePresets() {
         for (auto& e : fs::directory_iterator(Utf8Path(dir), ec)) {
             if (e.path().extension() != L".sxscene") continue;
             ScenePreset p;
-            p.path = Narrow(e.path().wstring());
-            p.name = Narrow(e.path().stem().wstring());
+            p.path = PathUtf8(e.path());
+            p.name = PathUtf8(e.path().stem());
             p.user = dir == user;
             std::string txt;
             Json j;
@@ -252,11 +251,11 @@ void App::GatherSceneFiles(DocView& v) {
     };
     // Files a model refers to (OBJ: mtllib + map_*, glTF: uri), copied beside it (in its own sub-folder).
     auto copyDeps = [&](const fs::path& model, const fs::path& into) {
-        std::string ext = Narrow(model.extension().wstring());
+        std::string ext = PathUtf8(model.extension());
         for (auto& c : ext) c = (char)tolower((unsigned char)c);
         std::string txt;
         if (ext != ".obj" && ext != ".gltf") return;
-        if (!ReadTextFile(Narrow(model.wstring()), txt)) return;
+        if (!ReadTextFile(PathUtf8(model), txt)) return;
         std::vector<std::string> refs;
         if (ext == ".gltf") {
             static const std::regex uri("\"uri\"\\s*:\\s*\"([^\"]+)\"");
@@ -266,7 +265,7 @@ void App::GatherSceneFiles(DocView& v) {
             for (const std::string& m : LinesWith(txt, {"mtllib"}, false)) {
                 refs.push_back(m);
                 std::string mt;
-                if (ReadTextFile(Narrow((model.parent_path() / Utf8Path(m)).wstring()), mt))
+                if (ReadTextFile(PathUtf8((model.parent_path() / Utf8Path(m))), mt))
                     for (const std::string& t : LinesWith(mt, {"map_Kd", "map_Ks", "map_Ka", "map_Ke", "map_Ns", "map_d", "map_Bump", "map_bump", "map_Pr", "map_Pm", "map_Rough", "bump", "disp", "norm"}, true))
                         refs.push_back(t);
             }
@@ -296,7 +295,7 @@ void App::GatherSceneFiles(DocView& v) {
         if (o.path.empty() || (o.type != PtObjectType::File && o.type != PtObjectType::Sx3d)) continue;
         fs::path src = Utf8Path(o.path);
         if (inside(src)) continue;
-        std::string ext = Narrow(src.extension().wstring());
+        std::string ext = PathUtf8(src.extension());
         for (auto& c : ext) c = (char)tolower((unsigned char)c);
         fs::path mat;
         if (ext == ".uasset") {
@@ -315,15 +314,15 @@ void App::GatherSceneFiles(DocView& v) {
         if (dst.empty()) continue;
         if (!mat.empty() && fs::copy_file(mat, fs::path(dst).replace_extension(".materials.json"), fs::copy_options::overwrite_existing, ec)) ++copied;
         copyDeps(src, into);
-        o.path = Narrow(dst.wstring());
+        o.path = PathUtf8(dst);
     }
     PtSettings& s = v.render->settings;
     if (!s.hdri.empty() && s.hdri[0] != '*' && !inside(Utf8Path(s.hdri))) {
         const fs::path dst = copyOne(Utf8Path(s.hdri), dir);
-        if (!dst.empty()) s.hdri = Narrow(dst.wstring());
+        if (!dst.empty()) s.hdri = PathUtf8(dst);
     }
     v.doc->dirty = true;
-    Status("Fichiers rassemblés dans " + Narrow(dir.filename().wstring()) + " : " + std::to_string(copied) + " copié(s)" +
+    Status("Fichiers rassemblés dans " + PathUtf8(dir.filename()) + " : " + std::to_string(copied) + " copié(s)" +
            (missing ? ", " + std::to_string(missing) + " introuvable(s)" : "") +
            (outside ? ", " + std::to_string(outside) + " référence(s) hors du dossier du modèle non copiée(s)" : "") + " ; enregistrez le projet");
 }
@@ -350,7 +349,7 @@ void App::DrawScenesUI(DocView& v) {
     }
     if (ImGui::Button("Enregistrer la scène...")) {
         const std::string p = platform::SaveFileDialog(hwnd, L"Scène Shaderixel (*.sxscene)\0*.sxscene\0", L"sxscene");
-        if (!p.empty()) Status(SaveScene(v, p, Narrow(Utf8Path(p).stem().wstring()), "") ? "Scène enregistrée : " + p : "Impossible d'écrire " + p);
+        if (!p.empty()) Status(SaveScene(v, p, PathUtf8(Utf8Path(p).stem()), "") ? "Scène enregistrée : " + p : "Impossible d'écrire " + p);
     }
     ui::HelpTooltip("Objets, lumières, environnement, réglages et caméra dans un fichier .sxscene, réutilisable dans d'autres projets.");
     ImGui::SameLine();
@@ -362,7 +361,7 @@ void App::DrawScenesUI(DocView& v) {
     if (ImGui::Button("Enregistrer comme préréglage")) {
         std::error_code ec;
         fs::create_directories(Utf8Path(UserSceneDir()), ec);
-        const std::string p = UserSceneDir() + "\\" + SafeName(sceneUi.saveName) + ".sxscene";
+        const std::string p = UserSceneDir() + "/" + SafeName(sceneUi.saveName) + ".sxscene";
         if (SaveScene(v, p, sceneUi.saveName, sceneUi.saveDesc)) {
             Status("Préréglage de scène enregistré : " + sceneUi.saveName);
             ScanScenePresets();
@@ -494,7 +493,7 @@ void App::SaveBuiltinScenes(DocView& v, const std::string& dir) {
         v.render->pitch = def.s.pitch;
         v.render->distance = def.s.distance;
         v.render->target = def.s.target;
-        const std::string p = dir + "\\" + SafeName(def.name) + ".sxscene";
+        const std::string p = dir + "/" + SafeName(def.name) + ".sxscene";
         std::string txt;
         SaveScene(v, p, def.name, def.desc);
         // Written with this project's floor: rewritten at 0 (presets are floor-relative).

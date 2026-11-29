@@ -1,3 +1,4 @@
+#include <utility>
 #include "ui/Dimensions.h"
 // Scripted demo scene used for automated visual checks (--demo [nodes]).
 #include "io/PsdImport.h"
@@ -251,7 +252,7 @@ void App::DemoTick() {
                 check(!ok && Active()->doc->Width()==32 && Active()->doc->Height()==16,"error stops without rollback");phase=6;});
         }
         if (frameCounter>=80 && phase==6) {
-            phase=7;Json out=params(R"({"format":"png","suffix":"_proof"})");out["folder"]=Narrow(std::filesystem::current_path().wstring());
+            phase=7;Json out=params(R"({"format":"png","suffix":"_proof"})");out["folder"]=PathUtf8(std::filesystem::current_path());
             std::vector<ActionStep> steps={{"fit_crop",params(R"({"w":32,"h":32,"interp":2})"),true},{"export",out,true}};
             StartActionSteps(*Active(),"Manual export test",steps,0,INT_MAX,"",[this,check](bool ok){
                 const bool written=ok && std::filesystem::exists(L"Action practice_proof.png");
@@ -264,7 +265,7 @@ void App::DemoTick() {
             std::filesystem::copy_file(root/L"Action practice_proof.png",root/"batch-output/sample_001_16x8.png");
             Action action{"Manual batch fit",{{"image_size",params(R"({"mode":"pixels","w":16,"h":8})"),true}}};
             actions.push_back(action);batch.chain={"u:Manual batch fit"};batch.sourceKind=0;
-            batch.source=Narrow((root/"batch-input").wstring());batch.dest=Narrow((root/"batch-output").wstring());
+            batch.source=PathUtf8((root/"batch-input"));batch.dest=PathUtf8((root/"batch-output"));
             batch.pattern="{nom}_{n3}_{l}x{h}";batch.extFilter="png";batch.format=1;batch.conflict=2;batch.subfolders=false;
             StartBatch();
         }
@@ -1109,7 +1110,7 @@ void App::DemoTick() {
                 exportAs.transparent = true;
                 exportAs.scales = {{1.0f, ""}, {0.5f, "@0.5x"}};
                 d.dirty = false;
-                ExportAsRun(*a, std::string(exdir) + "\\layers.png");
+                ExportAsRun(*a, std::string(exdir) + "/layers.png");
             }
             if (frameCounter > 14 && frameCounter < 60 && !exportAsJob && exportAs.area == 2) {
                 Log("[exportas] %s, dirty %d", statusMsg.c_str(), (int)d.dirty);
@@ -1117,7 +1118,7 @@ void App::DemoTick() {
                 exportAs.area = 0;
                 exportAs.transparent = false;
                 exportAs.scales = {{2.0f, "@2x"}, {2.0f, "@2x"}};  // (twice: numbered, not overwritten)
-                ExportAsRun(*a, std::string(exdir) + "\\whole.tif");
+                ExportAsRun(*a, std::string(exdir) + "/whole.tif");
             }
             if (frameCounter > 20 && !exportAsJob && exportAs.area == 0 && exports.empty()) {
                 Log("[exportas] %s, layers visible after: %d", statusMsg.c_str(), (int)std::count_if(d.S().layers.begin(), d.S().layers.end(), [](const Layer& l) { return l.visible; }));
@@ -2341,7 +2342,7 @@ void App::DemoTick() {
                 for (u16 t : m.udims) tiles += std::to_string(t) + " ";
                 Log("[udim] tiles %s(grid %d x %d), project copy %s", tiles.c_str(), m.udimCols, m.udimCols,
                     ok && back.udims == m.udims && back.udimCols == m.udimCols ? "same" : "DIFFERENT");
-                const std::string obj = std::string(outDir[0] ? outDir : ".") + "\\udim_back.obj";
+                const std::string obj = std::string(outDir[0] ? outDir : ".") + "/udim_back.obj";
                 MeshData re;
                 std::string err;
                 if (SaveObj(obj, m, true, &err) && LoadMesh(obj, re, &err)) {
@@ -2464,9 +2465,9 @@ void App::DemoTick() {
                 customExportPresets.pop_back();
             }
             a->doc->exportTemplate = 0;
-            ExportProjectTextures(*a, std::string(outDir) + "\\sep.png");
+            ExportProjectTextures(*a, std::string(outDir) + "/sep.png");
             a->doc->exportTemplate = 1;
-            ExportProjectTextures(*a, std::string(outDir) + "\\ue.png");
+            ExportProjectTextures(*a, std::string(outDir) + "/ue.png");
             Log("[multimat] export: %s", statusMsg.c_str());
         }
         return;
@@ -2676,7 +2677,7 @@ void App::DemoTick() {
             d.SyncGraph();
             char dir[512] = "";
             GetEnvironmentVariableA("SX_OUTDIR", dir, sizeof(dir));
-            psdPath = std::string(dir[0] ? dir : ".") + "\\adjustments.psd";
+            psdPath = std::string(dir[0] ? dir : ".") + "/adjustments.psd";
             ExportPsd(psdPath, 8);
         }
         if (frameCounter > 8 && !psdExport && !psdPath.empty()) {
@@ -2852,7 +2853,7 @@ void App::DemoTick() {
                 actions.push_back({"Demo Photo RAW", {ActionStep{"photo_raw", p, true}}, ""});
                 batch.sourceKind = 0;
                 batch.source = bdir;
-                batch.dest = std::string(bdir) + "\\out";
+                batch.dest = std::string(bdir) + "/out";
                 batch.chain = {"u:Demo Photo RAW"};
                 char bf[8] = "2";
                 GetEnvironmentVariableA("SX_BATCHFMT", bf, sizeof(bf));
@@ -4028,12 +4029,12 @@ void App::DemoTick() {
         if (frameCounter == 26 && GetEnvironmentVariableW(L"SX_GATHER", wgather, 512) > 0 && GetEnvironmentVariableW(L"SX_IMPORT", wimport, 512) > 0) {
             // Gathering: a model and the HDRI from elsewhere, the project "saved" at SX_GATHER, files copied beside it.
             ImportIntoRender(*a, Narrow(wimport));
-            a->render->settings.hdri = Narrow((std::filesystem::path(wimport).parent_path() / L"Ciel.hdr").wstring());
+            a->render->settings.hdri = PathUtf8((std::filesystem::path(wimport).parent_path() / L"Ciel.hdr"));
             a->doc->path = Narrow(wgather);
             GatherSceneFiles(*a);
             for (auto& o : a->render->objects) if (!o.path.empty()) Log("[demo] makescenes: gathered object path %s", o.path.c_str());
             Log("[demo] makescenes: hdri %s", a->render->settings.hdri.c_str());
-            Json j = RenderToJson(*a->render, Narrow(std::filesystem::path(wgather).parent_path().wstring()));
+            Json j = RenderToJson(*a->render, PathUtf8(std::filesystem::path(wgather).parent_path()));
             for (auto& o : j["objects"].Elements()) if (o.Has("path")) Log("[demo] makescenes: saved as %s", o["path"].S("").c_str());
             Log("[demo] makescenes: hdri saved as %s", j["settings"]["hdri"].S("").c_str());
         }
@@ -4248,7 +4249,7 @@ void App::DemoTick() {
                 if (const Node* n = g.Find(id)) Log("[demo] library state %s: results %zu vars %zu", n->name.c_str(), n->execResults.size(), n->varValues.size());
             std::error_code ec;
             int count = 0;
-            for (auto& e : std::filesystem::directory_iterator(Utf8Path(ExeDir() + "/exports"), ec)) { ++count; Log("[demo]   exported %s", Narrow(e.path().filename().wstring()).c_str()); }
+            for (auto& e : std::filesystem::directory_iterator(Utf8Path(ExeDir() + "/exports"), ec)) { ++count; Log("[demo]   exported %s", PathUtf8(e.path().filename()).c_str()); }
             Log("[demo] library exports: %d", count);
             for (Id id : ids) if (const Node* n = g.Find(id); n && n->name == "Variantes de teinte") d.S().activeNode = id;
         }

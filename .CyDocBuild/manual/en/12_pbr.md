@@ -3,7 +3,7 @@ id: pbr
 title: Photo to PBR maps
 description: A photo mixes material color and lighting.
 section: Create / Materials
-order: 11
+order: 100
 revision: f3a2b1d625fa36cc
 ---
 

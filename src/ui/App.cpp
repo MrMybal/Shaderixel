@@ -15,9 +15,15 @@
 #include "core/SysStats.h"
 #include "platform/Splash.h"
 
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 #include <imgui_internal.h>
+#ifdef _WIN32
 #include <imgui_impl_win32.h>
+#else
+#include "platform/ImGuiLinux.h"
+#endif
 #include <stb_image.h>
 #include <stb_image_write.h>
 
@@ -29,12 +35,26 @@ namespace fs = std::filesystem;
 namespace sx {
 
 std::string ExeDir() {
-    wchar_t buf[MAX_PATH];
-    GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    return Narrow(fs::path(buf).parent_path().wstring());
+    return PathUtf8(ApplicationDirectory());
 }
 
 namespace {
+bool SameOutputPath(const fs::path& a,const fs::path& b) {
+#ifdef _WIN32
+    return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_EQUAL;
+#else
+    return a.lexically_normal()==b.lexically_normal();
+#endif
+}
+u64 SystemMemoryBytes() {
+#ifdef _WIN32
+    MEMORYSTATUSEX status{sizeof(status)};
+    return GlobalMemoryStatusEx(&status)?status.ullTotalPhys:(16ull<<30);
+#else
+    const long pages=sysconf(_SC_PHYS_PAGES),size=sysconf(_SC_PAGESIZE);
+    return pages>0&&size>0?u64(pages)*u64(size):(16ull<<30);
+#endif
+}
 double Now() {
     using namespace std::chrono;
     return duration<double>(steady_clock::now().time_since_epoch()).count();
@@ -43,8 +63,9 @@ double Now() {
 std::string ShaderDir() {
     // Prefer shaders next to the exe (distribution), else the source tree (development).
     std::string local = ExeDir() + "/shaders";
-    if (fs::exists(Utf8Path(local + "/common.slang"))) return local;
-    return Narrow((Utf8Path(ExeDir()) / ".." / ".." / "shaders").lexically_normal().wstring());
+    if (fs::exists(Utf8Path(local + "/common.slang")))
+        return PathUtf8(PrepareShaderDirectory(AppPaths(), Utf8Path(local)));
+    return PathUtf8((Utf8Path(ExeDir()) / ".." / ".." / "shaders").lexically_normal());
 }
 
 const wchar_t* kImageFilter =
@@ -56,15 +77,28 @@ const wchar_t* kImageFilter =
 // ------------------------------------------------------------------ lifecycle
 
 int App::Run() {
+    updateClient.Startup();
+    // Before creating the UI/GPU, finish the local startup handshake. Recovery
+    // must remain reachable even when initialization of the updated GPU code fails.
+    while (updateClient.Get().busy) Sleep(1);
+    if (updateClient.Get().phase == updates::Phase::Rollback) {
+        if (updateClient.OpenWindow(true)) return 0;
+        MessageBoxW(nullptr, Widen(updateClient.Get().error).c_str(), L"Shaderixel recovery", MB_OK | MB_ICONERROR);
+        return 1;
+    }
     if (!Init()) return 1;
     while (true) {
-        MSG msg;
         bool quit = false;
+#ifdef _WIN32
+        MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
             if (msg.message == WM_QUIT) quit = true;
         }
+#else
+        platform::PollEvents();
+#endif
         if (platform::IsQuitRequested()) {
             platform::ClearQuitRequest();
             quitting = true;
@@ -83,10 +117,7 @@ int App::Run() {
             }
             if (dirtyIdx >= 0 && closePrompt == -1) { activeDoc = dirtyIdx; focusDocRequest = dirtyIdx; closePrompt = dirtyIdx; }
             if (dirtyIdx < 0 && saves.empty()) {
-                if (!pendingUpdateInstaller.empty() && !updates::VerifyFile(pendingUpdateInstaller, updateClient.Get().release)) {
-                    pendingUpdateInstaller.clear(); quitting = false; showUpdates = true;
-                    updateInstallError = "Installer verification failed. Download the update again.";
-                } else quit = true;
+                quit = true;
             }
         }
         if (quit) break;
@@ -110,16 +141,6 @@ int App::Run() {
         }
     }
     Shutdown();
-    if (!pendingUpdateInstaller.empty()) {
-        std::wstring parameters = gpu::BackendName() == std::string("Vulkan") ? L"/NORESTART /Backend=vulkan" : L"/NORESTART /Backend=d3d12";
-        if (fs::exists(Utf8Path(ExeDir() + "/unins000.exe"))) parameters += L" /DIR=\"" + Widen(ExeDir()) + L"\"";
-        auto result = ShellExecuteW(nullptr, L"open", Widen(pendingUpdateInstaller).c_str(), parameters.c_str(), nullptr, SW_SHOWNORMAL);
-        if ((INT_PTR)result <= 32) {
-            MessageBoxW(nullptr, L"The update installer could not be started. Open Help > Check for updates and download it again.",
-                        L"Shaderixel update", MB_OK | MB_ICONERROR);
-            return 1;
-        }
-    }
     return uiErrorCount ? 1 : 0;
 }
 
@@ -156,6 +177,8 @@ void App::ParseCommandLine() {
         else if (a == "--documentation-page" && i + 1 < argc) {
             if (!documentation.Navigate(Narrow(argv[++i]))) documentation.Navigate("getting_started");
         }
+        else if (a == "--cy-updated-from" && i + 1 < argc) updatedFrom = Narrow(argv[++i]);
+        else if (a == "--cy-backend" && i + 1 < argc) ++i; // consumed by the relaunch dispatcher
         else if (a == "--updates") showUpdates = true;
         else if (a == "--check-updates") { showUpdates = true; updateCheckRequested = true; }
         else if (a == "--multiwindow") multiWindowTest = true;  // screenshot of the About box
@@ -175,7 +198,15 @@ bool App::Init() {
     ImGui_ImplWin32_EnableDpiAwareness();
     dpi = ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY));
     // Settings and language first: the loading screen speaks the user's language.
-    settingsPath = ExeDir() + "/shaderixel_settings.json";
+    const auto& paths = AppPaths();
+    for (const auto& directory : {paths.config, paths.cache, paths.logs})
+        fs::create_directories(directory);
+    SetLogFile(PathUtf8((paths.logs / "shaderixel.log")));
+    settingsPath = PathUtf8((paths.config / "shaderixel_settings.json"));
+    // Seed stock palettes and layouts once; subsequent edits stay in configuration.
+    for (const auto* folder : {"swatches", "layouts"})
+        if (paths.managed && !fs::exists(paths.config / folder) && fs::is_directory(paths.root / folder))
+            fs::copy(paths.root / folder, paths.config / folder, fs::copy_options::recursive);
     LoadAiSettings();
     bridge.Configure(aiSettings);
     if (const char* forced = getenv("SX_LANG")) uiLanguage = forced;  // tests
@@ -216,7 +247,7 @@ bool App::Init() {
 
     std::string shaderDir = ShaderDir();
     step(0.15f, "Compilateur de shaders");
-    gpu::Shaders().Init(shaderDir, ExeDir() + "/shadercache");
+    gpu::Shaders().Init(shaderDir, PathUtf8(AppPaths().cache));
     step(0.25f, "Bibliothèque d'effets");
     Effects().Load(shaderDir + "/effects");
     step(0.40f, "Bibliothèque de pinceaux");
@@ -437,7 +468,7 @@ bool App::Init() {
     RegisterWorkspaceSettings();
     ScanLayouts();
     io.ConfigWindowsMoveFromTitleBarOnly = true;
-    static std::string iniPath = ExeDir() + "/shaderixel_layout_v12.ini";
+    static std::string iniPath = AppConfigDirectory() + "/shaderixel_layout_v12.ini";
     LoadRecent();
     io.IniFilename = iniPath.c_str();
     layoutRepairFrames = 3;  // (the saved layout read at start: no panel left floating, MigrateLayout)
@@ -508,6 +539,7 @@ bool App::Init() {
 }
 
 void App::Shutdown() {
+    modelHubStop.request_stop();
     updateClient.Cancel();
     SaveSearch();
     ShutdownPlugins();
@@ -579,6 +611,7 @@ void App::UpdateRelativeDrag() {
 
 void App::LoadLogo() {
     logoTried = true;
+#ifdef _WIN32
     HMODULE mod = GetModuleHandleW(nullptr);
     HRSRC res = FindResourceW(mod, MAKEINTRESOURCEW(2), MAKEINTRESOURCEW(10));  // RT_RCDATA
     HGLOBAL h = res ? LoadResource(mod, res) : nullptr;
@@ -586,6 +619,11 @@ void App::LoadLogo() {
     if (!data) return;
     int w = 0, hgt = 0, comp = 0;
     stbi_uc* px = stbi_load_from_memory((const stbi_uc*)data, (int)SizeofResource(mod, res), &w, &hgt, &comp, 4);
+#else
+    int w=0,hgt=0,comp=0;
+    auto bytes=Utf8Path(ExeDir()+"/logo.png");
+    stbi_uc* px=stbi_load(bytes.c_str(),&w,&hgt,&comp,4);
+#endif
     if (!px) return;
     logoTex = gpu::Dev().CreateTexture((u32)w, (u32)hgt, gpu::Format::RGBA8, "Logo");
     ctx->Upload(logoTex.get(), px, (u32)w * 4);
@@ -649,7 +687,7 @@ void App::DrawWelcome() {
         for (int i = 0; i < nRecent; ++i) {
             const std::string& r = *recent[i];
             ImGui::SetCursorPosX(x);
-            std::string name = Narrow(Utf8Path(r).filename().wstring());
+            std::string name = PathUtf8(Utf8Path(r).filename());
             if (ImGui::Selectable((name + "##" + r).c_str(), false, 0, ImVec2(colW, 0))) open = r;
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.c_str());
         }
@@ -800,6 +838,8 @@ void App::Frame() {
     UpdateGraphTools();
     UpdateBatch();
     UpdateSubjectInstall();
+    UpdateModelHub();
+    DrawModelHubNotice();
     if (DocView* av = Active(); av && frameCounter % 60 == 0) UpdateLinkedSmartObjects(*av, false);
     PollAiJobs();
     UpdateGenerativeFill();
@@ -911,12 +951,12 @@ void App::Frame() {
         if (!RouteDrop(r)) pendingDrop = r.path;
     }
     if (!pendingDrop.empty()) {
-        std::string ext = Narrow(Utf8Path(pendingDrop).extension().wstring());
+        std::string ext = PathUtf8(Utf8Path(pendingDrop).extension());
         for (auto& c : ext) c = (char)tolower((unsigned char)c);
         std::string src, err;
         if (ext == ".zip") {
             std::string err;
-            Status(InstallPluginZip(pendingDrop, &err) ? "Plugin installé : " + Narrow(Utf8Path(pendingDrop).stem().wstring()) : "Archive : " + err);
+            Status(InstallPluginZip(pendingDrop, &err) ? "Plugin installé : " + PathUtf8(Utf8Path(pendingDrop).stem()) : "Archive : " + err);
         } else if (ext == ".abr") {
             ImportAbrFile(pendingDrop);
         } else if (ext == ".pat") {
@@ -999,7 +1039,7 @@ void App::Frame() {
             e.matte.w = -1;
         }
         if (e.rb && e.rb->ready) {
-            std::string ext = Narrow(Utf8Path(e.path).extension().wstring());
+            std::string ext = PathUtf8(Utf8Path(e.path).extension());
             for (auto& ch : ext) ch = (char)tolower(ch);
             int ok = 0;
             std::string native = e.path;
@@ -1136,7 +1176,7 @@ void App::CloseDocument(int index, bool force) {
 void App::LoadRecent() {
     recentFiles.clear();
     FILE* f = nullptr;
-    if (_wfopen_s(&f, Widen(ExeDir() + "/recent.txt").c_str(), L"rb") != 0 || !f) return;
+    if (_wfopen_s(&f, Widen(AppConfigDirectory() + "/recent.txt").c_str(), L"rb") != 0 || !f) return;
     char line[4096];
     while (fgets(line, sizeof(line), f)) {
         std::string s = line;
@@ -1153,7 +1193,7 @@ void App::AddRecent(const std::string& path) {
         if (recentFiles.size() > 12) recentFiles.resize(12);
     }
     FILE* f = nullptr;
-    if (_wfopen_s(&f, Widen(ExeDir() + "/recent.txt").c_str(), L"wb") != 0 || !f) return;
+    if (_wfopen_s(&f, Widen(AppConfigDirectory() + "/recent.txt").c_str(), L"wb") != 0 || !f) return;
     for (auto& r : recentFiles) fprintf(f, "%s\n", r.c_str());
     fclose(f);
 }
@@ -1162,7 +1202,7 @@ void App::OpenImage(const std::string& path, bool asLayer) {
     if (path.empty() || !ctx) return;
     if (!asLayer && !demoMode) AddRecent(path);
     {
-        std::string ext = Narrow(Utf8Path(path).extension().wstring());
+        std::string ext = PathUtf8(Utf8Path(path).extension());
         for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
         if (ext == ".sxl" || ext == ".sx3d") {
             // Opened from the interface: in the background with a progress bar (scripted runs: at once, unless
@@ -1193,7 +1233,7 @@ void App::OpenImage(const std::string& path, bool asLayer) {
     }
     {
         // Camera RAW (LibRaw, else WIC) and formats stb does not read (Windows Imaging Component).
-        std::string ext = Narrow(Utf8Path(path).extension().wstring());
+        std::string ext = PathUtf8(Utf8Path(path).extension());
         for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
         if (IsRawExtension(ext) || ext == ".tif" || ext == ".tiff" || ext == ".webp" || ext == ".heic" || ext == ".heif" || ext == ".jxr") {
             OpenWithWic(path, asLayer);
@@ -1203,7 +1243,7 @@ void App::OpenImage(const std::string& path, bool asLayer) {
     int w = 0, h = 0, comp = 0;
     bool isFloat = false;
     void* pixels = nullptr;
-    if (Narrow(Utf8Path(path).extension().wstring()) == ".uasset" || Narrow(Utf8Path(path).extension().wstring()) == ".UASSET") {
+    if (PathUtf8(Utf8Path(path).extension()) == ".uasset" || PathUtf8(Utf8Path(path).extension()) == ".UASSET") {
         pixels = LoadImagePixels(path, w, h);  // Unreal texture (mip 0)
         if (!pixels) return;
     } else {
@@ -1218,7 +1258,7 @@ void App::OpenImage(const std::string& path, bool asLayer) {
         if (!OpenWithWic(path, asLayer)) Status("Format d'image non supporté : " + path);
         return;
     }
-    std::string name = Narrow(Utf8Path(path).filename().wstring());
+    std::string name = PathUtf8(Utf8Path(path).filename());
     DocView* v = Active();
     if (!asLayer || !v) {
         NewDocument((u32)w, (u32)h, isFloat ? Precision::Float32 : Precision::Half16, DocMode::Layers, 3, name);
@@ -1259,10 +1299,10 @@ void App::ExportPsd(const std::string& path, int depth, DocView* target) {
     st->job.path = path;
     st->job.depth = depth;
     {
-        std::string ext = Narrow(Utf8Path(path).extension().wstring());
+        std::string ext = PathUtf8(Utf8Path(path).extension());
         for (auto& c : ext) c = (char)tolower((unsigned char)c);
         st->job.psb = ext == ".psb" || v->doc->Width() > 30000 || v->doc->Height() > 30000;
-        if (st->job.psb && ext != ".psb") st->job.path = Narrow(Utf8Path(path).replace_extension(".psb").wstring());
+        if (st->job.psb && ext != ".psb") st->job.path = PathUtf8(Utf8Path(path).replace_extension(".psb"));
     }
     if (!StartPsdExport(*v->doc, v->renderer, *ctx, st->job)) { Status("Échec de l'export PSD"); return; }
     psdExport = st;
@@ -1293,11 +1333,11 @@ void App::ExportImage(const std::string& path, DocView* target, std::function<vo
     DocView* v = target ? target : Active();
     if (!v || path.empty()) { if (completed) completed("Document ou chemin absent"); return; }
     if (completed && std::any_of(exports.begin(), exports.end(), [&](const auto& job) {
-        return CompareStringOrdinal(Utf8Path(job.path).c_str(), -1, Utf8Path(path).c_str(), -1, TRUE) == CSTR_EQUAL;
+        return SameOutputPath(Utf8Path(job.path),Utf8Path(path));
     })) { completed("Un export est déjà en cours vers ce fichier"); return; }
     gpu::Texture* img = v->renderer.EvaluateComplete(*v->doc, *ctx);
     if (!img) { if (completed) completed("Le rendu est indisponible"); return; }
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
     // TIFF: 16 bits per channel (photo work); the other formats 8 bits.
     auto rb = ext == ".tif" || ext == ".tiff" ? v->renderer.ExportRGBA16(*ctx, img) : v->renderer.ExportRGBA8(*ctx, img);
@@ -1359,7 +1399,7 @@ void App::DrawExamplesMenu() {
     if (!ImGui::BeginMenu("Exemples", !root.empty())) return;
     auto pretty = [](const fs::path& p) {
         // "01_Calques_et_effets" -> "Calques et effets" (translated like any label).
-        std::string s = Narrow(p.stem().wstring());
+        std::string s = PathUtf8(p.stem());
         size_t i = 0;
         while (i < s.size() && (isdigit((unsigned char)s[i]) || s[i] == '_')) ++i;
         s = s.substr(i);
@@ -1367,7 +1407,7 @@ void App::DrawExamplesMenu() {
         return Tr(s);
     };
     auto opens = [](const fs::path& p) {
-        std::string e = Narrow(p.extension().wstring());
+        std::string e = PathUtf8(p.extension());
         for (auto& c : e) c = (char)tolower((unsigned char)c);
         return e == ".sxl" || e == ".sx3d" || e == ".psd";
     };
@@ -1377,8 +1417,8 @@ void App::DrawExamplesMenu() {
         for (auto& e : fs::directory_iterator(dir, ec)) if (e.is_regular_file() && opens(e.path())) files.push_back(e.path());
         std::sort(files.begin(), files.end());
         for (auto& f : files) {
-            if (ImGui::MenuItem((pretty(f) + "##" + Narrow(f.wstring())).c_str())) open = Narrow(f.wstring());
-            ImGui::SetItemTooltip("%s", Narrow(f.filename().wstring()).c_str());
+            if (ImGui::MenuItem((pretty(f) + "##" + PathUtf8(f)).c_str())) open = PathUtf8(f);
+            ImGui::SetItemTooltip("%s", PathUtf8(f.filename()).c_str());
         }
         return !files.empty();
     };
@@ -1386,7 +1426,7 @@ void App::DrawExamplesMenu() {
     for (auto& e : fs::directory_iterator(root, ec)) if (e.is_directory()) dirs.push_back(e.path());
     std::sort(dirs.begin(), dirs.end());
     for (auto& d : dirs)
-        if (ImGui::BeginMenu(Narrow(d.filename().wstring()).c_str())) {
+        if (ImGui::BeginMenu(PathUtf8(d.filename()).c_str())) {
             if (!listFiles(d)) ImGui::TextDisabled("%s", TrC("(vide)"));
             ImGui::EndMenu();
         }
@@ -1513,7 +1553,7 @@ void App::DrawMenuBar() {
         if (ImGui::BeginMenu("Ouvrir les fichiers récents", !recentFiles.empty())) {
             std::string open;
             for (auto& r : recentFiles) {
-                std::string name = Narrow(Utf8Path(r).filename().wstring());
+                std::string name = PathUtf8(Utf8Path(r).filename());
                 if (ImGui::MenuItem((name + "##" + r).c_str())) open = r;
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", r.c_str());
             }
@@ -1766,7 +1806,7 @@ void App::DrawMenuBar() {
         if (ImGui::MenuItem(cyui::trLabel("Keyboard shortcuts").c_str())) documentation.Navigate("shortcuts");
         if (ImGui::MenuItem(cyui::trLabel("Troubleshooting").c_str())) documentation.Navigate("troubleshooting");
         ImGui::Separator();
-        if (ImGui::MenuItem(cyui::trLabel("Check for updates...").c_str())) { showUpdates = true; updateClient.CheckNow(updateIncludePrereleases); }
+        if (ImGui::MenuItem(cyui::trLabel("Check for updates...").c_str())) { showUpdates = true; updateClient.CheckNow(false); }
         if (ImGui::MenuItem("À propos de Shaderixel")) showAbout = true;
         ImGui::EndMenu();
     }
@@ -2380,8 +2420,7 @@ void App::DrawStatusBar() {
 // Automatic budgets: from the graphics card's memory and the system memory.
 static void AutoHistoryLimits(u64& gpuTarget, u64& gpuMax, u64& ram) {
     const u64 vram = gpu::Dev().VideoMemoryTotal();
-    MEMORYSTATUSEX ms = {sizeof(ms)};
-    const u64 sys = GlobalMemoryStatusEx(&ms) ? ms.ullTotalPhys : (16ull << 30);
+    const u64 sys = SystemMemoryBytes();
     gpuTarget = std::clamp<u64>(vram / 8, 512ull << 20, 8ull << 30);
     gpuMax = std::clamp<u64>(vram / 3, 1ull << 30, 16ull << 30);
     ram = std::clamp<u64>(sys / 4, 2ull << 30, 32ull << 30);
@@ -2428,8 +2467,7 @@ void App::DrawHistoryMemorySettings() {
         "Les retouches récentes restent sur la carte graphique jusqu'à ce volume ;\nau-delà, les plus anciennes passent en mémoire système (compressées).");
     row("VRAM maximale de l'historique", histGpuMaxMB, m, std::max(1.0f, vramGB * 0.9f),
         "Au-delà (si la mémoire système ne suit pas), les étapes les plus anciennes sont oubliées.");
-    MEMORYSTATUSEX ms = {sizeof(ms)};
-    const float sysGB = GlobalMemoryStatusEx(&ms) ? ms.ullTotalPhys / 1073741824.0f : 16.0f;
+    const float sysGB = SystemMemoryBytes() / 1073741824.0f;
     row("Mémoire système maximale", histRamMB, r, std::max(2.0f, sysGB * 0.75f), "Retouches anciennes, compressées. Au-delà, les plus anciennes sont oubliées.");
     if (changed) {
         ApplyHistoryLimits();
@@ -2616,7 +2654,7 @@ void App::SaveCurrent(bool saveAs) {
     std::string path = v->doc->path;
     if (!saveAs) for (const auto& s : saves)
         if (s->doc == v->doc.get()) { path = s->nextPath.empty() ? s->path : s->nextPath; break; }
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
     const bool p3d = v->doc->kind == 1;
     if (saveAs || path.empty() || ext != (p3d ? ".sx3d" : ".sxl")) {
@@ -2641,7 +2679,7 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
         }
         const auto target = fs::absolute(Utf8Path(path)).lexically_normal();
         const auto other = fs::absolute(Utf8Path(pending->path)).lexically_normal();
-        if (CompareStringOrdinal(target.c_str(), -1, other.c_str(), -1, TRUE) == CSTR_EQUAL) {
+        if (SameOutputPath(target,other)) {
             if (completed) completed("Un enregistrement est déjà en cours vers ce fichier");
             Status("Enregistrement déjà en cours : " + path);
             return;
@@ -2776,7 +2814,7 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
             vj["cameras"] = cj;
             job->meta["view3d"] = vj;
         }
-        if (v.render) job->meta["render"] = RenderToJson(*v.render, Narrow(Utf8Path(path).parent_path().wstring()));
+        if (v.render) job->meta["render"] = RenderToJson(*v.render, PathUtf8(Utf8Path(path).parent_path()));
     }
     if (!asCopy) {  // a copy (template...) leaves the document as it is
         job->doc = &d;
@@ -2846,7 +2884,7 @@ void App::UpdateSaves() {
                 UpdateSmartChildren();
                 auto& d = *view->doc;
                 d.path = finished->path;
-                if (!view->link) d.SetName(Narrow(Utf8Path(d.path).filename().wstring()));
+                if (!view->link) d.SetName(PathUtf8(Utf8Path(d.path).filename()));
                 if (!demoMode) AddRecent(d.path);
                 const bool current = d.dirty.MarkSaved(finished->revision);
                 if (!finished->nextPath.empty()) {
@@ -2880,7 +2918,7 @@ void App::StartProjectLoad(const std::string& path) {
 void App::UpdateProjectLoad() {
     if (!projectLoad) return;
     ProjectLoadJob& j = *projectLoad;
-    const std::string name = Narrow(Utf8Path(j.path).filename().wstring());
+    const std::string name = PathUtf8(Utf8Path(j.path).filename());
     if (j.finishIn < 0 && j.work.valid() && j.work.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
         if (!j.work.get()) {
             Status(Tr("Ouverture impossible : ") + j.error);
@@ -2982,7 +3020,7 @@ bool App::FinishSxl(const std::string& path, Json& meta, std::vector<SurfaceBlob
     auto doc = restore(restore, meta, 0);
     if (!doc) { Status("Document invalide : " + err); return false; }
     doc->path = path;
-    doc->SetName(Narrow(Utf8Path(path).filename().wstring()));
+    doc->SetName(PathUtf8(Utf8Path(path).filename()));
     doc->dirty = false;
     auto view = std::make_unique<DocView>();
     view->doc = std::move(doc);
@@ -3052,7 +3090,7 @@ bool App::FinishSxl(const std::string& path, Json& meta, std::vector<SurfaceBlob
             view->mesh->distance = cam.At(2).F(2.8f);
             view->mesh->target = {cam.At(3).F(), cam.At(4).F(), cam.At(5).F()};
         }
-        if (view->mesh && meta.Has("render")) RenderFromJson(*view, meta["render"], Narrow(Utf8Path(path).parent_path().wstring()));
+        if (view->mesh && meta.Has("render")) RenderFromJson(*view, meta["render"], PathUtf8(Utf8Path(path).parent_path()));
     }
     docs.push_back(std::move(view));
     activeDoc = (int)docs.size() - 1;
@@ -3103,7 +3141,6 @@ void App::DrawClosePrompt() {
     if (ImGui::Button("Annuler", ImVec2(110 * dpi, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
         closePrompt = -1;
         quitting = false;
-        pendingUpdateInstaller.clear();
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();

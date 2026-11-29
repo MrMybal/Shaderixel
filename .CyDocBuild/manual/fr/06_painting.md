@@ -5,6 +5,8 @@ description: Sélectionnez une cible de pixels déverrouillée, choisissez Pince
 section: Manuel
 order: 5
 parent: layers
+previous: layers
+next: tutorials
 sourceRevision: 95ef2bfcca26c7b8
 ---
 

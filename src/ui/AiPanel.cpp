@@ -57,8 +57,10 @@ void App::LoadAiSettings() {
         histGpuMB = j["history"]["gpuMB"].I(0);
         histGpuMaxMB = j["history"]["gpuMaxMB"].I(0);
         histRamMB = j["history"]["ramMB"].I(0);
+#ifdef _WIN32
         if (j["tablet"]["api"].S("ink") == "wintab" && !platform::SetTabletApi(platform::TabletApi::Wintab))
             Log("Tablet: Wintab unavailable, Windows Ink used");
+#endif
     }
 
 }
@@ -72,7 +74,15 @@ bool App::SaveAiSettings() {
     j["particlePresets"] = Json::Array();
     for (const auto& entry : particlePresets) j["particlePresets"].Push(entry.ToJson());
     Json t = Json::Object();
+#ifdef _WIN32
     t["api"] = platform::GetTabletApi() == platform::TabletApi::Wintab ? "wintab" : "ink";
+#else
+    // Preserve a Windows tablet preference when the same settings are used on Linux.
+    std::string priorText;
+    Json prior;
+    if (ReadTextFile(settingsPath, priorText) && Json::Parse(priorText, prior) && !prior["tablet"]["api"].S().empty())
+        t["api"] = prior["tablet"]["api"];
+#endif
     t["pressureGamma"] = penPressureGamma;
     j["tablet"] = t;
     Json lf = Json::Object();
@@ -321,6 +331,7 @@ void App::DrawAiPanel() {
     if (!assistant) assistant = std::make_shared<AssistantUi>();
     auto& chat = *assistant;
     chat.Poll();
+    DrawModelHub();
     if (aiTest && Active()) {
         const auto report = EnvSet("SX_MCP_CHAT_RESULT");
         if (!report.empty()) chat.CheckIntegration(bridge, aiSettings, Utf8Path(report));
@@ -528,8 +539,8 @@ void App::StartImageGeneration() {
                 genBusy = false;
                 if (!err.empty()) { Status("Génération : " + err); return; }
                 // Save next to the settings and open/import through the regular path.
-                std::string dir = Narrow(fs::temp_directory_path().wstring());
-                std::string path = dir + "\\shaderixel_gen_" + std::to_string(GetTickCount64()) + ".png";
+                std::string dir = PathUtf8(fs::temp_directory_path());
+                std::string path = dir + "/shaderixel_gen_" + std::to_string(GetTickCount64()) + ".png";
                 std::ofstream(Utf8Path(path), std::ios::binary).write((const char*)png.data(), png.size());
                 const bool asLayer = !genNewDoc && Active() != nullptr;
                 DocView* before = Active();
@@ -589,6 +600,7 @@ void App::DrawImageGenPanel() {
         if (ImGui::InputText("Interpréteur Python", &aiSettings.python)) SaveAiSettings();
         ImGui::TreePop();
     }
+    DrawModelHub();
     int provider = aiSettings.imageProvider == "gemini" ? 1 : aiSettings.imageProvider == "comfyui" ? 2 : 0;
     if (ImGui::Combo("Fournisseur", &provider, "OpenAI (GPT Image)\0Google Gemini\0ComfyUI (local)\0")) {
         aiSettings.imageProvider = provider == 1 ? "gemini" : provider == 2 ? "comfyui" : "openai";

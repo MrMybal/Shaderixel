@@ -1,3 +1,4 @@
+#include <utility>
 #include "ui/Search.h"
 #include "ui/AutoTooltips.h"
 #include "ui/Lang.h"

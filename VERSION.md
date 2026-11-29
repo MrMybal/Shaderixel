@@ -2,6 +2,24 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.1.0-alpha.20261128 · Windows and native Linux alpha
+
+- Published CyInstaller 0.1.0 engine; explicit GitHub mode with HTTPS and SHA-256, without an Ed25519 signature or signing key.
+- Windows x64 offline setup and managed portable ZIP; Linux x64 `.run`, `.deb` and managed portable ZIP, with complete runtimes, examples and offline documentation.
+- Each portable copy owns its updater and relative UserData folders, including after moving it. Debian installations retain normal per-user XDG storage.
+- CyDoc 0.2.0 bilingual manual, practical reading paths, accessible diagrams and searchable graph text views.
+- CyModelHub shared catalogue and current MCP/CLI integration.
+- Older unmanaged copies require a fresh setup/extraction and explicit preference migration. Existing Ed25519/root trust cannot be downgraded by an ordinary update.
+
+[Release and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261128)
+
+
+## 0.1.0-alpha.20261126 · Local integration
+
+- CyInstaller 0.1.0: signed updates, startup confirmation and rollback.
+- One process adapter, offline setup and migration preserving preferences and data.
+- CyMCPSDK 0.7.5 at `35d2d4f`, MCP discovery and existing access profiles.
+
 ## 0.1.0-alpha.20261120 · Alpha
 
 Windows x64 installer and portable ZIP with D3D12, Vulkan and `ShaderixelCli.exe`.
@@ -11,7 +29,7 @@ Windows x64 installer and portable ZIP with D3D12, Vulkan and `ShaderixelCli.exe
 - Local controlled applies Shaderixel's permissions. Token only requires a Bearer token. Protected combines both controls. The app preserves saved profile choices.
 - The README, assistant guide and offline manual explain the four profiles and how to connect the CLI and external MCP clients.
 
-[Release and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261120)
+[Source history](https://github.com/MrMybal/Shaderixel/tree/v0.1.0-alpha.20261120)
 
 ## 0.1.0-alpha.20261119.1 · Alpha
 
@@ -23,7 +41,7 @@ Windows x64 installer and portable ZIP with D3D12, Vulkan and `ShaderixelCli.exe
 - Particle emission now uses the correct ray range in orthographic views.
 - The offline manual and the assistant guide describe setup, permissions and CLI examples.
 
-[Release and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261119.1)
+[Source history](https://github.com/MrMybal/Shaderixel/tree/v0.1.0-alpha.20261119.1)
 
 ## 0.1.0-alpha.20261119 · Alpha
 
@@ -39,9 +57,7 @@ Windows x64 installer and portable ZIP with D3D12 and Vulkan executables.
 Published on **2026-11-06** for **Windows x64**. This experimental release is
 intended for testing and feedback.
 
-[Release and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261106)
-· [Installer](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261106/Shaderixel-0.1.0-alpha.20261106-windows-x64-setup.exe)
-· [Portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261106/Shaderixel-0.1.0-alpha.20261106-windows-x64.zip)
+[Source history](https://github.com/MrMybal/Shaderixel/tree/v0.1.0-alpha.20261106)
 
 ### Changes in this alpha
 

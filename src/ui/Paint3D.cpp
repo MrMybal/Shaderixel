@@ -1,3 +1,4 @@
+#include <utility>
 // Paint 3D projects (.sx3d): a texture set painted on a mesh, Substance-style.
 // The document holds one isolated group per PBR channel; a "3D layer" is a
 // material id spread over these groups:
@@ -35,7 +36,7 @@ void App::NewPaint3DProject() {
     const int tileSize = P.resolution == 0 ? 1024 : P.resolution == 1 ? 2048 : 4096;
     int res = tileSize;
     MeshData mesh;
-    if (P.mesh == 3 && Narrow(Utf8Path(P.meshPath).extension().wstring()) == ".uasset") {
+    if (P.mesh == 3 && PathUtf8(Utf8Path(P.meshPath).extension()) == ".uasset") {
         // Unreal mesh: exported by Unreal Editor first, then the same settings with the glTF.
         auto settings = P;
         ConvertUAssetAsync(P.meshPath, [this, settings](const std::string& glb) {
@@ -301,7 +302,7 @@ void App::DrawLayers3DPanel() {
     if (ImGui::BeginPopup("##addmat3d")) {
         if (ImGui::MenuItem("Matériau projeté (image)...")) {
             std::string f = platform::OpenFileDialog(hwnd, L"Images (texture qui se répète)\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
-            if (!f.empty()) AddProjectedMaterial(*v, f, Narrow(Utf8Path(f).stem().wstring()));
+            if (!f.empty()) AddProjectedMaterial(*v, f, PathUtf8(Utf8Path(f).stem()));
         }
         if (ImGui::BeginMenu("Matériau projeté (motif)")) {
             if (!patternsScanned) ScanPatterns();
@@ -862,7 +863,7 @@ void App::DrawBrushMaterialPanel() {
             ImGui::EndTabItem();
         }
         if (tab("Décalque", 2)) {
-    std::string dn = decal.path.empty() ? "(aucune image)" : Narrow(Utf8Path(decal.path).filename().wstring());
+    std::string dn = decal.path.empty() ? "(aucune image)" : PathUtf8(Utf8Path(decal.path).filename());
     ImGui::TextUnformatted(dn.c_str());
     if (ImGui::Button("Choisir une image...")) {
         std::string f = platform::OpenFileDialog(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
@@ -1002,11 +1003,11 @@ void App::ExportProjectTextures(DocView& v, const std::string& basePath) {
     if (basePath.empty()) return;
     if (d.exportTemplate == 0) { ExportPbrTextures(v, basePath); return; }
     const auto parts = ExportParts(v);
-    const std::string error = texexport::ValidateSetNames(parts, Narrow(Utf8Path(basePath).stem().wstring()));
+    const std::string error = texexport::ValidateSetNames(parts, PathUtf8(Utf8Path(basePath).stem()));
     if (!error.empty()) { Status(error); return; }
     // Packed maps: ORM (Unreal: R occlusion, G roughness, B metal) or Unity mask map (R metal, G occlusion, A smoothness).
     auto p = std::filesystem::absolute(Utf8Path(basePath));
-    std::string stem = Narrow((p.parent_path() / p.stem()).wstring());
+    std::string stem = PathUtf8((p.parent_path() / p.stem()));
     v.renderer.EvaluateComplete(d, *ctx);
     auto rb = [&](PbrChannel c) -> gpu::ReadbackPtr {
         gpu::Texture* t = ChannelTexture(v, c);
@@ -1021,7 +1022,7 @@ void App::ExportProjectTextures(DocView& v, const std::string& basePath) {
     const gpu::ReadbackPtr emissive = grab(ChannelTexture(v, PbrChannel::Emissive));
     v.renderer.DropNodeCaches(d);
     const std::string stemAll = stem;
-    const std::string nameAll = Narrow(p.stem().wstring());
+    const std::string nameAll = PathUtf8(p.stem());
     // One texture set per part: the whole texture, or each material's tile (the readbacks are shared).
     for (const auto& [suffix, crop] : parts) {
     const u32 enabled = d.TextureSetChannels(suffix);

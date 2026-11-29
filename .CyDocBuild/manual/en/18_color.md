@@ -3,7 +3,7 @@ id: color
 title: Color, precision and data maps
 description: Shaderixel stores linear colors.
 section: Create / Photo and color
-order: 17
+order: 80
 revision: 20f44dcba8abc77c
 ---
 

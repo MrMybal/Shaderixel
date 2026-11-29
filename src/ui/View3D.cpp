@@ -91,7 +91,7 @@ void App::DrawView3D() {
     if (icon("plane", ui::IconPlane, "Plan : remplace le modèle par un plan")) replaceMesh(*v, MakePlane());
     if (icon("openmesh", ui::IconOpenMesh, "Ouvrir un maillage... (OBJ, FBX, glTF, GLB, uasset)")) {
         std::string path = platform::OpenFileDialog(hwnd, L"Maillages (*.obj, *.fbx, *.gltf, *.glb, *.uasset)\0*.obj;*.fbx;*.gltf;*.glb;*.uasset\0");
-        if (!path.empty() && Narrow(Utf8Path(path).extension().wstring()) == ".uasset") {
+        if (!path.empty() && PathUtf8(Utf8Path(path).extension()) == ".uasset") {
             DocView* target = v;
             ConvertUAssetAsync(path, [this, target, replaceMesh](const std::string& glb) {
                 MeshData m;

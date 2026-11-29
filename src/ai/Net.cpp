@@ -1,5 +1,6 @@
 #include "ai/Net.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -9,15 +10,30 @@
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "bcrypt.lib")
+#else
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <sys/random.h>
+#include <unistd.h>
+#include <cymcp/http.hpp>
+using SOCKET=int;
+constexpr SOCKET INVALID_SOCKET=-1;
+constexpr int SD_BOTH=SHUT_RDWR;
+inline int closesocket(SOCKET s) {return close(s);}
+#endif
 
 namespace sx::net {
 
 namespace {
+#ifdef _WIN32
 struct WsaInit {
     WsaInit() { WSADATA d; WSAStartup(MAKEWORD(2, 2), &d); }
     ~WsaInit() { WSACleanup(); }
 };
 WsaInit& Wsa() { static WsaInit w; return w; }
+#else
+void Wsa() {}
+#endif
 
 std::string Lower(std::string s) {
     for (auto& c : s) c = (char)tolower((unsigned char)c);
@@ -33,8 +49,10 @@ bool LoopbackServer::Start(int firstPort, int lastPort, Handler h) {
     sockaddr_in addr = {};
     addr.sin_family = AF_INET;
     inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+#ifdef _WIN32
     BOOL excl = TRUE;
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&excl, sizeof(excl));
+#endif
     for (int p = firstPort; p <= lastPort; ++p) {
         addr.sin_port = htons((u_short)p);
         if (bind(s, (sockaddr*)&addr, sizeof(addr)) == 0) {
@@ -56,6 +74,7 @@ bool LoopbackServer::Start(int firstPort, int lastPort, Handler h) {
 void LoopbackServer::Stop() {
     if (!running) return;
     running = false;
+    shutdown((SOCKET)listenSock, 2);
     closesocket((SOCKET)listenSock);
     if (thread.joinable()) thread.join();
 }
@@ -70,7 +89,11 @@ void LoopbackServer::AcceptLoop() {
 
 void LoopbackServer::Serve(uintptr_t sock) {
     SOCKET c = (SOCKET)sock;
+#ifdef _WIN32
     DWORD timeout = 10000;
+#else
+    timeval timeout{10,0};
+#endif
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
     std::string data;
     char buf[8192];
@@ -126,6 +149,7 @@ void LoopbackServer::Serve(uintptr_t sock) {
 
 Response Http(const std::string& method, const std::string& url, const std::vector<std::pair<std::string, std::string>>& headers,
               const std::string& body, int timeoutMs) {
+#ifdef _WIN32
     Response r;
     std::wstring wurl = Widen(url);
     URL_COMPONENTS uc = {sizeof(uc)};
@@ -177,6 +201,18 @@ Response Http(const std::string& method, const std::string& url, const std::vect
     WinHttpCloseHandle(con);
     WinHttpCloseHandle(ses);
     return r;
+#else
+    Response out;
+    try {
+        cymcp::HttpRequest req;
+        req.method=method;req.url=url;req.body=body;req.timeout=std::chrono::milliseconds(timeoutMs);
+        req.max_response_bytes=256*1024*1024;
+        for(auto& [name,value]:headers)req.headers[name]=value;
+        auto response=cymcp::HttpClient{}.perform(req);
+        out.status=response.status;out.body=std::move(response.body);
+    } catch(const std::exception& e) {out.error=e.what();}
+    return out;
+#endif
 }
 
 std::string Base64Encode(const void* data, size_t size) {
@@ -222,7 +258,12 @@ std::vector<u8> Base64Decode(const std::string& s) {
 
 std::string RandomToken(size_t bytes) {
     std::vector<u8> b(bytes);
-    BCryptGenRandom(nullptr, b.data(), (ULONG)b.size(), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+#ifdef _WIN32
+    if(BCryptGenRandom(nullptr,b.data(),(ULONG)b.size(),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0) throw std::runtime_error("Secure random generator failed");
+#else
+    size_t offset=0;
+    while(offset<b.size()) {auto n=getrandom(b.data()+offset,b.size()-offset,0);if(n<0 && errno==EINTR)continue;if(n<=0)throw std::runtime_error("Secure random generator failed");offset+=n;}
+#endif
     static const char* hex = "0123456789abcdef";
     std::string s;
     for (u8 x : b) { s += hex[x >> 4]; s += hex[x & 15]; }

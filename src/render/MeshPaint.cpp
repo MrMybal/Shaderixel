@@ -1,3 +1,4 @@
+#include <cfloat>
 // Mesh viewport rendering, UV bake and projection painting.
 #include "render/Renderer.h"
 #include "render/MeshPaint.h"
@@ -1115,7 +1116,7 @@ bool LoadEnvironment(MeshScene& s, const std::string& path, std::string* error) 
         for (int y = 0; y < ch; ++y) memcpy(&s.envPixels[(size_t)(y0 + y) * W], &lv[k][(size_t)y * cw], cw * sizeof(float4));
         y0 += ch;
     }
-    s.envName = Narrow(Utf8Path(path).filename().wstring());
+    s.envName = PathUtf8(Utf8Path(path).filename());
     for (auto& [id, label] : ProceduralEnvironments()) if (id == path) s.envName = label;
     s.envPath = path;
     return true;

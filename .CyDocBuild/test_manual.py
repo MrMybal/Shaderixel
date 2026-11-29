@@ -178,6 +178,36 @@ class ManualTests(unittest.TestCase):
             graph_check(document['graph'])
             self.assertEqual(data,(WORK/'assets/examples'/(name+'.sxl')).read_bytes())
 
+    def test_learning_paths_and_reader_content(self):
+        from build_manual import EXPORT
+        from cydoc_content import INTRO_PATH,frontmatter
+        manifest=json.loads((EXPORT/'DocData/manifest.json').read_text(encoding='utf-8'))
+        records={(p['locale'],p['id']):p for p in manifest['pages']}
+        for lang in ('en','fr'):
+            self.assertEqual(frontmatter(MANUAL/lang/'01_getting_started.md')[0]['previous'],'')
+            self.assertEqual(frontmatter(MANUAL/lang/'42_delivery.md')[0]['next'],'')
+            for index,ident in enumerate(INTRO_PATH):
+                page=records[lang,slug(ident)]
+                self.assertEqual(page['previous'],slug(INTRO_PATH[index-1]) if index else '')
+                self.assertEqual(page['next'],slug(INTRO_PATH[index+1]) if index+1<len(INTRO_PATH) else '')
+            home=records[lang,'getting-started']
+            tutorial=records[lang,'tutorials']
+            self.assertEqual(home['kind'],'guide')
+            self.assertNotIn('parent',tutorial)
+            self.assertEqual(home['html'].count('class="step-result"'),5)
+            self.assertEqual(tutorial['html'].count('class="step-result"'),6)
+            self.assertIn('class="step-troubleshooting"',tutorial['html'])
+            self.assertIn('class="diagram-description"',records[lang,'recovery']['html'])
+            self.assertIn('doc:recovery#',next(p['body'] for p in self.editions[lang] if p['id']=='recovery'))
+            for page in manifest['pages']:
+                if page['locale']!=lang or not page['id'].startswith('function-') or 'data-cydoc-module="graph"' not in page['html']:continue
+                self.assertEqual(page['kind'],'api')
+                self.assertIn('function-graph',page['html'])
+        lock=json.loads((ROOT/'cmake/dependencies.json').read_text(encoding='utf-8'))['cydoc']
+        installed=json.loads((WORK/'node_modules/cydoc/package.json').read_text(encoding='utf-8'))
+        self.assertEqual(installed['version'],lock['version'])
+        self.assertEqual(lock['revision'],'9837f815cdaa67e3206f68e15d04f4700f040dbf')
+
     def test_every_toolbar_tool(self):
         tools=tool_catalog()
         names={tool['enum'] for tool in tools}
@@ -213,8 +243,9 @@ class ManualTests(unittest.TestCase):
     def test_staging_uses_identical_offline_content(self):
         from build_manual import EXPORT,export_files
         expected={p.relative_to(EXPORT).as_posix():p.read_bytes() for p in export_files()}
-        for builder in ('package.py','build_installer.py'):
+        for builder in ('package.py','build_cyinstaller.py','build_cyinstaller_linux.py'):
             self.assertIn('copy_manual(', (ROOT/'tools'/builder).read_text(encoding='utf-8'))
+        self.assertIn('from build_cyinstaller import main',(ROOT/'tools/build_installer.py').read_text(encoding='utf-8'))
         with tempfile.TemporaryDirectory(prefix='shaderixel-documentation-') as folder:
             for name in ('portable','installer'):
                 target=Path(folder)/name;copy_manual(target)

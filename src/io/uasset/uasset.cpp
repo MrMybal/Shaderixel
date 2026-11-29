@@ -21,9 +21,15 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef _WIN32
 #include <windows.h>
+#endif
+#ifdef _WIN32
 #include <wincodec.h>
+#endif
+#ifdef _WIN32
 #include <wrl/client.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +41,21 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#else
+#include "core/Common.h"
+#include <stb_image.h>
+#include <codecvt>
+#include <locale>
+#include <fstream>
+#define __declspec(x) __attribute__((visibility("default")))
+template<size_t N,class... Args>
+int swprintf_s(wchar_t (&out)[N],const wchar_t* format,Args... args) {
+    const int n=std::swprintf(out,N,format,args...);
+    if(n<0)out[0]=L'\0';return n;
+}
+#endif
 
 namespace {
 
@@ -49,11 +69,15 @@ struct ParseError : std::runtime_error {
 };
 
 std::wstring Widen(const std::string& s) {
+#ifdef _WIN32
     if (s.empty()) return {};
     int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
     std::wstring w(size_t(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
     return w;
+#else
+    return sx::Widen(s);
+#endif
 }
 
 // --- Lecture bornée d'un tampon ---------------------------------------------------------------
@@ -97,12 +121,19 @@ public:
         if (n < -(1 << 20)) throw ParseError("string");
         size_t cnt = size_t(-int64_t(n));
         const uint8_t* b = Take(cnt * 2);
+#ifdef _WIN32
         std::wstring w(cnt, L'\0');
         memcpy(w.data(), b, cnt * 2);
         w.resize(wcsnlen(w.c_str(), cnt));
         int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), nullptr, 0, nullptr, nullptr);
         std::string s(size_t(len), '\0');
         WideCharToMultiByte(CP_UTF8, 0, w.c_str(), int(w.size()), s.data(), len, nullptr, nullptr);
+#else
+        std::u16string w;w.reserve(cnt);
+        for(size_t i=0;i<cnt;++i) {char16_t c=b[i*2]|(uint16_t(b[i*2+1])<<8);if(!c)break;w.push_back(c);}
+        std::wstring_convert<std::codecvt_utf8_utf16<char16_t>,char16_t> convert;
+        std::string s=convert.to_bytes(w);
+#endif
         return s;
     }
 
@@ -118,6 +149,7 @@ private:
 // --- Fichier ------------------------------------------------------------------------------------
 
 bool ReadFileRange(const wchar_t* path, uint64_t off, size_t len, std::vector<uint8_t>& out, uint64_t* fileSize = nullptr) {
+#ifdef _WIN32
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -143,6 +175,12 @@ bool ReadFileRange(const wchar_t* path, uint64_t off, size_t len, std::vector<ui
     }
     CloseHandle(h);
     return ok;
+#else
+    std::ifstream f(sx::Utf8Path(sx::Narrow(path)),std::ios::binary|std::ios::ate);if(!f)return false;
+    auto size=f.tellg();if(size<0)return false;if(fileSize)*fileSize=uint64_t(size);
+    if(off>=uint64_t(size)){out.clear();return true;}
+    len=size_t(std::min<uint64_t>(len,uint64_t(size)-off));out.resize(len);f.seekg(off);f.read(reinterpret_cast<char*>(out.data()),len);return size_t(f.gcount())==len;
+#endif
 }
 
 // --- Package ------------------------------------------------------------------------------------
@@ -935,6 +973,7 @@ bool ConvertSlice(const uint8_t* src, int64_t W, int64_t H, const std::string& f
 // l'éditeur écrit des octets BGRA déclarés RGBA).
 int DecodeImageFile(const CyImgHost* host, CyImgContext* ctx, const uint8_t* data, size_t size, bool swapRB) {
     if (!swapRB) return host->decode_encoded(ctx, data, size);
+#ifdef _WIN32
     ComPtr<IWICImagingFactory> f;
     ComPtr<IWICStream> st;
     ComPtr<IWICBitmapDecoder> dec;
@@ -951,6 +990,13 @@ int DecodeImageFile(const CyImgHost* host, CyImgContext* ctx, const uint8_t* dat
     cv->GetSize(&w, &h);
     std::vector<uint8_t> px(size_t(w) * h * 4);
     if (FAILED(cv->CopyPixels(nullptr, w * 4, UINT(px.size()), px.data()))) return CYIMG_E_FAIL;
+#else
+    int width=0,height=0,channels=0;
+    auto decoded=stbi_load_from_memory(data,int(size),&width,&height,&channels,4);if(!decoded)return CYIMG_E_FAIL;
+    UINT w=width,h=height;std::vector<uint8_t> px(decoded,decoded+size_t(w)*h*4);stbi_image_free(decoded);
+    // The shared loop expects BGRA input (WIC), then exchanges R/B again.
+    for(size_t i=0;i<px.size();i+=4)std::swap(px[i],px[i+2]);
+#endif
     bool alpha = false;
     for (size_t i = 0; i < px.size(); i += 4) alpha |= px[i + 3] < 255;
     uint32_t stride = 0;
@@ -1013,9 +1059,13 @@ std::wstring Sibling(const wchar_t* path, const wchar_t* ext) {
 }
 
 uint64_t FileSizeOf(const std::wstring& path) {
+#ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA fa;
     if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa)) return 0;
     return (uint64_t(fa.nFileSizeHigh) << 32) | fa.nFileSizeLow;
+#else
+    std::error_code ec;auto n=std::filesystem::file_size(sx::Utf8Path(sx::Narrow(path)),ec);return ec?0:n;
+#endif
 }
 
 struct MipLoc {
@@ -1206,6 +1256,7 @@ const PfInfo* PixelFormatInfo(const std::string& pf) {
 // Texte traduit puis formaté à la printf (la traduction garde les mêmes spécificateurs)
 std::wstring TrF(const char* key, const wchar_t* fallback, ...) {
     const wchar_t* fmt = CYIMG_TR(key, fallback);
+#ifdef _WIN32
     va_list ap, ap2;
     va_start(ap, fallback);
     va_copy(ap2, ap);
@@ -1219,6 +1270,16 @@ std::wstring TrF(const char* key, const wchar_t* fallback, ...) {
     }
     va_end(ap2);
     return out;
+#else
+    va_list args;
+    va_start(args, fallback);
+    for(size_t size=256;size<=1024*1024;size*=2) {
+        std::wstring out(size,L'\0');va_list copy;va_copy(copy,args);
+        const int n=vswprintf(out.data(),out.size(),fmt,copy);va_end(copy);
+        if(n>=0 && size_t(n)<size){out.resize(n);va_end(args);return out;}
+    }
+    va_end(args);return fmt;
+#endif
 }
 
 bool ReadMipBytes(const wchar_t*, const std::vector<uint8_t>& uexp, const MipLoc& m, std::vector<uint8_t>& out,

@@ -6,3 +6,7 @@ manual/en/reference-*.md
 manual/fr/reference-*.md
 manual/en/generated-*.md
 manual/fr/generated-*.md
+
+internal/CYDOC_0_2_UPDATE.md
+
+internal/cydoc-020-compatibility.json

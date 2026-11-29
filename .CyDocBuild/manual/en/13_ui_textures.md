@@ -3,7 +3,7 @@ id: ui-textures
 title: UI textures and slicing
 description: Use 32-bit float for UV and signed-distance fields.
 section: Create / Interfaces
-order: 12
+order: 140
 revision: 0efd2dbf1fc264ca
 ---
 

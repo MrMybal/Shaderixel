@@ -12,13 +12,15 @@
 #include <imgui_stdlib.h>
 #include <climits>
 #include <filesystem>
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 
 namespace sx {
 
 namespace {
 
-std::string DirOfPath(const std::string& path) { return Narrow(Utf8Path(path).parent_path().wstring()); }
+std::string DirOfPath(const std::string& path) { return PathUtf8(Utf8Path(path).parent_path()); }
 
 void Wrapped(const std::string& s, ImVec4 col) {
     ImGui::PushStyleColor(ImGuiCol_Text, col);
@@ -659,8 +661,8 @@ void App::DrawBatchWindow() {
                 const size_t n = B.files.size();
                 static const char* kExt[] = {"", ".png", ".jpg", ".tga", ".bmp", ".psd", ".sxl", "", ".tif"};
                 for (size_t i = 0; i < n && i < 4; ++i) {
-                    std::string ext = B.format == 7 ? Narrow(Utf8Path(B.files[i]).extension().wstring()) : kExt[std::clamp(B.format, 0, 8)];
-                    preview.push_back(Narrow(Utf8Path(B.files[i]).filename().wstring()) + "  ->  " + BatchFolder(i, nullptr) + "/" + BatchName(i, nullptr) + ext);
+                    std::string ext = B.format == 7 ? PathUtf8(Utf8Path(B.files[i]).extension()) : kExt[std::clamp(B.format, 0, 8)];
+                    preview.push_back(PathUtf8(Utf8Path(B.files[i]).filename()) + "  ->  " + BatchFolder(i, nullptr) + "/" + BatchName(i, nullptr) + ext);
                 }
                 if (n > 4) preview.push_back("... " + std::to_string(n) + " image(s) en tout");
                 if (n == 0) preview.push_back(B.source.empty() ? "Choisissez un dossier source." : "Aucune image trouvée.");
@@ -705,7 +707,7 @@ void App::DrawBatchWindow() {
                 auto& l = B.log[i];
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(Narrow(Utf8Path(l.file).filename().wstring()).c_str());
+                ImGui::TextUnformatted(PathUtf8(Utf8Path(l.file).filename()).c_str());
                 ImGui::TableNextColumn();
                 ImGui::TextColored(l.state == 0 ? ImVec4(0.5f, 0.85f, 0.5f, 1) : l.state == 1 ? ImVec4(0.9f, 0.75f, 0.4f, 1) : ImVec4(1, 0.45f, 0.45f, 1), "%s", l.msg.c_str());
                 ImGui::TableNextColumn();

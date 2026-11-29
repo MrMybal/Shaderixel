@@ -2,6 +2,7 @@
 #include "ui/Theme.h"
 #include "ui/CodeEdit.h"
 #include "ui/ToneCurve.h"
+#include <cyui/CyUI.h>
 #include <cyui/modules/Images.h>
 #include <cyui/modules/Nodes.h>
 #include <cyui/modules/Plots.h>
@@ -9,6 +10,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <string_view>
+
+static_assert(std::string_view(CYUI_VERSION) == "1.3.0");
+static_assert(CYUI_VERSION_NUM == 10300);
 
 // Shaderixel's production hooks feed its search index; this isolated UI consumer
 // deliberately has no index, GPU, platform input or native application window.
@@ -71,6 +76,8 @@ int main() {
             frame([&]{
                 check(cyui::palette().bg0==expected,"palette follows active context");
                 check(std::abs(cyui::dp(10)-10*dpi)<.001f,"DPI-scaled geometry");
+                check(cyui::monoFont() && std::string_view(cyui::monoFont()->GetDebugName()) == "JetBrains Mono Regular",
+                      "CyUI 1.3 embeds its code font in every context");
                 cyui::gradientEditor("gradient",gradient,stops,{300,60},true,1);
                 sx::ui::CodeEditor("code",&source,{600,200},true);
                 cyui::TextFilter filter;filter.query="eclat";

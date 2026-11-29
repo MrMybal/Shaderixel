@@ -475,7 +475,7 @@ Lut3DPtr LoadCubeLut(const std::string& path, std::string* error) {
         float span = dmax[c] - dmin[c];
         if (span > 0 && (dmin[c] != 0 || dmax[c] != 1)) rgb[i] = (rgb[i] - dmin[c]) / span;
     }
-    if (title.empty()) title = Narrow(Utf8Path(path).stem().wstring());
+    if (title.empty()) title = PathUtf8(Utf8Path(path).stem());
     return MakeLut(title, size, std::move(rgb));
 }
 
@@ -522,8 +522,8 @@ void EffectLibrary::Load(const std::string& dir_) {
         if (e.path().extension() == ".slang") paths.push_back(e.path());
     std::sort(paths.begin(), paths.end());
     for (auto& p : paths) {
-        std::string stem = Narrow(p.stem().wstring());
-        const std::string& text = gpu::Shaders().File("effects/" + Narrow(p.filename().wstring()));
+        std::string stem = PathUtf8(p.stem());
+        const std::string& text = gpu::Shaders().File("effects/" + PathUtf8(p.filename()));
         auto def = ParseEffect(stem, text);
         effects.push_back(def);
         byId[stem] = def;

@@ -4,5 +4,8 @@
   "version": "1.0",
   "author": "Shaderixel",
   "description": "Plugin natif d'exemple : une commande, une fenêtre, l'outil Étoile et l'opération exemple.etoile.",
-  "dll": "example_plugin.dll"
+  "dll": "example_plugin.dll",
+  "library": {
+    "linux": "example_plugin.so"
+  }
 }

@@ -19,7 +19,7 @@ bool Over(const char* name, ImVec2 p) {
 }
 
 std::string Ext(const std::string& path) {
-    std::string e = Narrow(Utf8Path(path).extension().wstring());
+    std::string e = PathUtf8(Utf8Path(path).extension());
     for (auto& c : e) c = (char)tolower((unsigned char)c);
     return e;
 }
@@ -72,7 +72,7 @@ void App::AddImageNode(DocView& v, const std::string& path) {
     if (any) pos.x -= 560;
     Edit e(d, v.history, "Image (nœud)");
     Node& surfaceNode = d.AddNode(NodeKind::Surface, pos);
-    surfaceNode.name = Narrow(Utf8Path(path).stem().wstring());
+    surfaceNode.name = PathUtf8(Utf8Path(path).stem());
     const Id sid = surfaceNode.id, surface = surfaceNode.surface;
     Node& xf = d.AddEffectNode("transform_2d", "", {pos.x + 260, pos.y});
     xf.name = "Transformation";
@@ -91,7 +91,7 @@ void App::AddImageNode(DocView& v, const std::string& path) {
         }
     if (outId) {
         Node& b = d.AddNode(NodeKind::Blend, {outPos.x - 260, outPos.y + 220});
-        b.name = "Fusion : " + Narrow(Utf8Path(path).stem().wstring());
+        b.name = "Fusion : " + PathUtf8(Utf8Path(path).stem());
         const Id bid = b.id;
         if (prev) d.Link(prev, bid, 0, prevCh);
         d.Link(xid, bid, 1);
@@ -129,7 +129,7 @@ void App::AddImageNode(DocView& v, const std::string& path) {
         d.TouchSurface(surface);
     }
     stbi_image_free(px);
-    Status("Image ajoutée au graphe : " + Narrow(Utf8Path(path).filename().wstring()) + " (" + std::to_string(iw) + " x " + std::to_string(ih) +
+    Status("Image ajoutée au graphe : " + PathUtf8(Utf8Path(path).filename()) + " (" + std::to_string(iw) + " x " + std::to_string(ih) +
            "), suivie d'un nœud Transformation (position, échelle, rotation)");
 }
 

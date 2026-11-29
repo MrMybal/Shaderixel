@@ -1,14 +1,20 @@
 ---
 id: recovery
 title: Diagnostiquer, récupérer et gérer les performances
-description: Commencez par le contrôle le plus simple qui distingue les causes probables.
+description: Trouver la cause d’un résultat vide, récupérer le travail modifiable et réduire la pression mémoire.
 section: Manuel
 order: 42
 parent: troubleshooting
-sourceRevision: 24d1f4d8bc1febe1
+sourceRevision: dc27b328d5fbd7b1
 ---
 
 Commencez par le contrôle le plus simple qui distingue les causes probables. Préservez le fichier natif avant les essais destructifs. Annulation, instantanés, exports et versions natives ont des rôles différents.
+
+Commencez ici si l’aperçu est vide. Suivez les vérifications dans l’ordre et arrêtez-vous dès que l’image attendue revient. L’illustration ci-dessous reste disponible pour une vue d’ensemble.
+
+```diagram
+{"type": "flow", "title": "Trouver la cause d’un résultat vide", "description": "Vérifiez la vue, la cible, la connexion de sortie, l’état d’exécution et les ressources de shader. Chaque case mène à sa section de diagnostic.", "nodes": [{"id": "view", "label": "Vue finale et canal", "x": 20, "y": 20, "width": 310, "link": "doc:recovery#empty-or-unexpected-image"}, {"id": "target", "label": "Cible visible et déverrouillée", "x": 20, "y": 110, "width": 310, "link": "doc:recovery#nothing-paints-or-transforms"}, {"id": "output", "label": "Sortie image connectée", "x": 20, "y": 200, "width": 310, "link": "doc:recovery#empty-or-unexpected-image"}, {"id": "execution", "label": "Entrée directe ou résultat conservé ?", "x": 20, "y": 290, "width": 310, "link": "doc:recovery#empty-or-unexpected-image"}, {"id": "shader", "label": "Erreurs de shader et ressources", "x": 20, "y": 380, "width": 310, "link": "doc:recovery#shader-compilation-or-missing-resources"}], "edges": [{"from": "view", "to": "target"}, {"from": "target", "to": "output"}, {"from": "output", "to": "execution"}, {"from": "execution", "to": "shader"}]}
+```
 
 ```image
 {"id": "recovery", "src": "assets/manual/recovery_fr.png", "alt": "Vérifier vue, cible, connexions et résultats conservés avant export", "controls": "minimal"}

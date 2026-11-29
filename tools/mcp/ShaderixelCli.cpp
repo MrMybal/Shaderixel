@@ -2,7 +2,16 @@
 #include "ShaderixelMcpVersion.h"
 
 #include <cymcp/http.hpp>
+#ifdef _WIN32
 #include <wincrypt.h>
+#else
+#include <openssl/evp.h>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+#include <linux/fs.h>
+#endif
 
 #include <charconv>
 #include <fstream>
@@ -15,6 +24,7 @@ namespace fs = std::filesystem;
 using cymcp::Error;
 using cymcp::Json;
 
+#ifdef _WIN32
 std::string Utf8(const wchar_t* value) {
     if (!*value) return {};
     const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value, -1, nullptr, 0, nullptr, nullptr);
@@ -24,6 +34,8 @@ std::string Utf8(const wchar_t* value) {
     out.pop_back();
     return out;
 }
+#endif
+std::string Utf8(const char* value) {return value;}
 
 std::string ReadLimited(std::istream& stream, std::size_t maximum) {
     std::string data(maximum + 1, '\0');
@@ -44,6 +56,7 @@ struct Connection {
 };
 
 bool Running(unsigned long pid) {
+#ifdef _WIN32
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
     if (!process) return false;
     std::wstring path(32768, L'\0');
@@ -56,6 +69,11 @@ bool Running(unsigned long pid) {
     const auto name = fs::path(path).filename().wstring();
     return _wcsicmp(name.c_str(), L"Shaderixel.exe") == 0 ||
            _wcsicmp(name.c_str(), L"ShaderixelVk.exe") == 0;
+#else
+    if(!pid || kill(static_cast<pid_t>(pid),0)!=0)return false;
+    std::error_code ec;auto exe=fs::read_symlink("/proc/"+std::to_string(pid)+"/exe",ec);
+    return !ec && exe.filename()=="Shaderixel";
+#endif
 }
 
 Connection ReadConnection(const fs::path& path) {
@@ -115,6 +133,7 @@ Json Call(const Connection& connection, const Json& message) {
 
 std::string Decode(const std::string& text) {
     if (text.empty()) return {};
+#ifdef _WIN32
     DWORD count = 0;
     if (!CryptStringToBinaryA(text.data(), static_cast<DWORD>(text.size()), CRYPT_STRING_BASE64 | CRYPT_STRING_STRICT,
                               nullptr, &count, nullptr, nullptr))
@@ -124,6 +143,15 @@ std::string Decode(const std::string& text) {
                               reinterpret_cast<BYTE*>(bytes.data()), &count, nullptr, nullptr))
         throw Error("InvalidResource", "Invalid base64 resource");
     return bytes;
+#else
+    if(text.size()%4 || text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")!=text.npos)throw Error("InvalidResource","Invalid base64 resource");
+    auto padding=text.ends_with("==")?2:text.ends_with("=")?1:0;
+    if(text.find('=')<text.size()-padding)throw Error("InvalidResource","Invalid base64 resource");
+    std::string bytes(text.size()/4*3,'\0');
+    int n=EVP_DecodeBlock(reinterpret_cast<unsigned char*>(bytes.data()),reinterpret_cast<const unsigned char*>(text.data()),text.size());
+    if(n<0)throw Error("InvalidResource","Invalid base64 resource");
+    bytes.resize(n-padding);return bytes;
+#endif
 }
 
 Json Download(const Connection& connection, std::string uri, const fs::path& destination) {
@@ -161,7 +189,13 @@ Json Download(const Connection& connection, std::string uri, const fs::path& des
             if (bytes.empty()) throw Error("InvalidResource", "Resource chunk is empty");
             uri = page.at("nextUri").get<std::string>();
         }
-        if (std::fclose(output.release()) != 0 || !MoveFileW(temp.c_str(), destination.c_str()))
+        const bool closed = std::fclose(output.release()) == 0;
+#ifdef _WIN32
+        const bool moved = closed && MoveFileW(temp.c_str(), destination.c_str());
+#else
+        const bool moved = closed && syscall(SYS_renameat2, AT_FDCWD, temp.c_str(), AT_FDCWD, destination.c_str(), RENAME_NOREPLACE) == 0;
+#endif
+        if (!moved)
             throw Error("FileError", "Could not finalize the output file");
     } catch (...) {
         std::error_code ignored;
@@ -181,22 +215,22 @@ void Help() {
                  "Start the local MCP server from the AI Assistant panel or with Shaderixel.exe --mcp.\n";
 }
 
-Json Arguments(const wchar_t* value) {
-    const std::wstring arg(value);
-    if (arg == L"-") return ReadJson(std::cin, 1024 * 1024);
-    if (arg.starts_with(L"@")) {
-        std::ifstream stream(fs::path(arg.substr(1)), std::ios::binary);
+Json Arguments(const char* value) {
+    const std::string arg(value);
+    if (arg == "-") return ReadJson(std::cin, 1024 * 1024);
+    if (arg.starts_with("@")) {
+        std::ifstream stream(sx::Utf8Path(arg.substr(1)), std::ios::binary);
         if (!stream) throw Error("FileError", "Could not open the JSON arguments file");
         return ReadJson(stream, 1024 * 1024);
     }
     return cymcp::parse_json(Utf8(value));
 }
 
-int Run(int argc, wchar_t** argv) {
+int Run(int argc, char** argv) {
     int index = 1;
     std::optional<unsigned long> pid;
     fs::path descriptor;
-    if (index + 1 < argc && std::wstring_view(argv[index]) == L"--instance") {
+    if (index + 1 < argc && std::string_view(argv[index]) == "--instance") {
         const auto text = Utf8(argv[index + 1]);
         unsigned long value = 0;
         const auto decoded = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -204,8 +238,8 @@ int Run(int argc, wchar_t** argv) {
             throw Error("InvalidArguments", "Expected a positive process ID");
         pid = value;
         index += 2;
-    } else if (index + 1 < argc && std::wstring_view(argv[index]) == L"--connection") {
-        descriptor = argv[index + 1];
+    } else if (index + 1 < argc && std::string_view(argv[index]) == "--connection") {
+        descriptor = sx::Utf8Path(argv[index + 1]);
         index += 2;
     }
 
@@ -230,7 +264,7 @@ int Run(int argc, wchar_t** argv) {
         else if (command == "grep" && (count == 1 || count == 2))
             request = {{"method", "grep"}, {"text", Utf8(argv[index])}, {"cursor", count == 2 ? Utf8(argv[index + 1]) : ""}};
         else if (command == "download" && count == 2) {
-            reply = Download(ResolveInstance(pid, descriptor), Utf8(argv[index]), fs::path(argv[index + 1]));
+            reply = Download(ResolveInstance(pid, descriptor), Utf8(argv[index]), sx::Utf8Path(argv[index + 1]));
         } else throw Error("InvalidArguments", "See ShaderixelCli --help");
         if (!request.is_null()) reply = Call(ResolveInstance(pid, descriptor), request);
     }
@@ -239,9 +273,19 @@ int Run(int argc, wchar_t** argv) {
 }
 }  // namespace
 
+#ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
+#else
+int main(int argc, char** argv) {
+#endif
     try {
+#ifdef _WIN32
+        std::vector<std::string> encoded;for(int i=0;i<argc;++i)encoded.push_back(Utf8(argv[i]));
+        std::vector<char*> arguments;for(auto& value:encoded)arguments.push_back(value.data());
+        return Run(argc,arguments.data());
+#else
         return Run(argc, argv);
+#endif
     } catch (const Error& error) {
         std::cerr << Json{{"error", {{"code", error.code}, {"message", cymcp::redact_error_message(error.what())}}}}.dump() << '\n';
         return error.code == "InvalidArguments" || error.code == "InvalidJson" ? 2 : 1;

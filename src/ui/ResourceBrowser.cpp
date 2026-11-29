@@ -12,8 +12,12 @@
 #include "doc/DocFile.h"
 #include "mesh/Mesh.h"
 
+#ifdef _WIN32
 #include <ShlObj.h>
+#endif
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 #include <stb_image.h>
@@ -48,11 +52,16 @@ bool IsMeshExt(const std::string& e) {
 }
 
 std::string KnownFolder(REFKNOWNFOLDERID id) {
+
+#ifndef _WIN32
+    return LinuxKnownFolder(id);
+#else
     std::string out;
     PWSTR p = nullptr;
     if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) out = Narrow(p);
     if (p) CoTaskMemFree(p);
     return out;
+#endif
 }
 
 // RGBA8 fitted in `size`, box filtered.
@@ -141,7 +150,7 @@ struct ThumbResult {
 
 ThumbResult MakeThumb(const std::string& path, bool mesh) {
     ThumbResult r;
-    const std::string ext = Lower(Narrow(Utf8Path(path).extension().wstring()));
+    const std::string ext = Lower(PathUtf8(Utf8Path(path).extension()));
     const int N = 160;
     if (mesh) {
         MeshData m;
@@ -209,7 +218,7 @@ void App::LoadExplorerSettings() {
     E.loaded = true;
     std::string txt;
     Json j;
-    if (ReadTextFile(ExeDir() + "/explorer.json", txt) && Json::Parse(txt, j)) {
+    if (ReadTextFile(AppConfigDirectory() + "/explorer.json", txt) && Json::Parse(txt, j)) {
         for (auto& p : j["pins"].Elements()) E.pins.push_back(p.S(""));
         E.dirImages = j["images"].S("");
         E.dirMeshes = j["meshes"].S("");
@@ -228,7 +237,7 @@ void App::SaveExplorerSettings() {
     j["images"] = E.dirImages;
     j["meshes"] = E.dirMeshes;
     j["thumb"] = E.thumb;
-    std::ofstream(Utf8Path(ExeDir() + "/explorer.json"), std::ios::binary) << j.Dump(1);
+    std::ofstream(Utf8Path(AppConfigDirectory() + "/explorer.json"), std::ios::binary) << j.Dump(1);
 }
 
 gpu::Texture* App::ExplorerThumb(const std::string& path, bool mesh, std::string* info) {
@@ -437,14 +446,14 @@ void App::DrawResourceBrowser() {
             for (auto& p : E.pins) {
                 std::error_code ec;
                 const bool isDir = fs::is_directory(Utf8Path(p), ec);
-                const std::string ext = Lower(Narrow(Utf8Path(p).extension().wstring()));
+                const std::string ext = Lower(PathUtf8(Utf8Path(p).extension()));
                 if (!isDir && (meshes ? !IsMeshExt(ext) && ext != ".uasset" : !IsImageExt(ext) && ext != ".uasset")) continue;
                 anyPin = true;
-                const std::string name = Narrow(Utf8Path(p).filename().wstring());
+                const std::string name = PathUtf8(Utf8Path(p).filename());
                 if (isDir) {
                     place("\xE2\x98\x85 " + name, p);
                 } else if (ImGui::Selectable(("\xE2\x98\x85 " + name + "##pin" + p).c_str())) {
-                    dir = Narrow(Utf8Path(p).parent_path().wstring());
+                    dir = PathUtf8(Utf8Path(p).parent_path());
                 }
             }
             if (!anyPin) ImGui::TextDisabled("(étoile d'un fichier ou\n d'un dossier pour le garder)");
@@ -457,8 +466,11 @@ void App::DrawResourceBrowser() {
             {
                 std::error_code ec;
                 for (const char* rel : {"/Exemples", "/../../examples"})
-                    if (fs::is_directory(Utf8Path(ExeDir() + rel), ec)) place("Exemples", Narrow(fs::weakly_canonical(Utf8Path(ExeDir() + rel), ec).wstring()));
+                    if (fs::is_directory(Utf8Path(ExeDir() + rel), ec)) place("Exemples", PathUtf8(fs::weakly_canonical(Utf8Path(ExeDir() + rel), ec)));
             }
+#ifndef _WIN32
+            place("/", "/");
+#endif
             const DWORD drives = GetLogicalDrives();
             for (int k = 0; k < 26; ++k)
                 if (drives & (1u << k)) place(std::string(1, (char)('A' + k)) + ":", std::string(1, (char)('A' + k)) + ":\\");
@@ -468,7 +480,7 @@ void App::DrawResourceBrowser() {
             // Path bar.
             if (ImGui::Button("\xE2\x86\x91")) {
                 const fs::path parent = Utf8Path(dir).parent_path();
-                if (!parent.empty() && parent != Utf8Path(dir)) dir = Narrow(parent.wstring());
+                if (!parent.empty() && parent != Utf8Path(dir)) dir = PathUtf8(parent);
             }
             ui::HelpTooltip("Dossier parent");
             ImGui::SameLine();
@@ -498,16 +510,16 @@ void App::DrawResourceBrowser() {
                 E.files.clear();
                 std::error_code ec;
                 for (auto& e : fs::directory_iterator(Utf8Path(dir), fs::directory_options::skip_permission_denied, ec)) {
-                    const std::string name = Narrow(e.path().filename().wstring());
+                    const std::string name = PathUtf8(e.path().filename());
                     if (name.empty() || name[0] == '.' || name[0] == '$') continue;
-                    if (e.is_directory(ec)) { E.folders.push_back(Narrow(e.path().wstring())); continue; }
-                    const std::string ext = Lower(Narrow(e.path().extension().wstring()));
+                    if (e.is_directory(ec)) { E.folders.push_back(PathUtf8(e.path())); continue; }
+                    const std::string ext = Lower(PathUtf8(e.path().extension()));
                     bool ok = meshes ? IsMeshExt(ext) : IsImageExt(ext);
                     if (ext == ".uasset") {
                         UAssetInfo ui;
-                        ok = ReadUAssetInfo(Narrow(e.path().wstring()), ui) && (meshes ? ui.mesh : ui.texture);
+                        ok = ReadUAssetInfo(PathUtf8(e.path()), ui) && (meshes ? ui.mesh : ui.texture);
                     }
-                    if (ok) E.files.push_back(Narrow(e.path().wstring()));
+                    if (ok) E.files.push_back(PathUtf8(e.path()));
                 }
                 auto byName = [](const std::string& a, const std::string& b) { return Lower(a) < Lower(b); };
                 std::sort(E.folders.begin(), E.folders.end(), byName);
@@ -521,7 +533,7 @@ void App::DrawResourceBrowser() {
             ImDrawList* dl = ImGui::GetWindowDrawList();
             std::string navigate;
             auto card = [&](const std::string& path, bool folder) {
-                const std::string name = Narrow(Utf8Path(path).filename().wstring());
+                const std::string name = PathUtf8(Utf8Path(path).filename());
                 if (!q.empty() && Lower(name).find(q) == std::string::npos) return;
                 if (col) ImGui::SameLine(0, 6);
                 col = (col + 1) % cols;
@@ -558,9 +570,9 @@ void App::DrawResourceBrowser() {
                     dl->PopClipRect();
                     dl->AddImage((ImTextureID)gpu::Dev().UiTextureId(t), a, ImVec2(a.x + w, a.y + h));
                     if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(p, ImVec2(p.x + cw, p.y + cw)))
-                        BigPreviewTooltip(t, Narrow(Utf8Path(path).filename().wstring()));
+                        BigPreviewTooltip(t, PathUtf8(Utf8Path(path).filename()));
                 } else {
-                    const std::string ext = Narrow(Utf8Path(path).extension().wstring());
+                    const std::string ext = PathUtf8(Utf8Path(path).extension());
                     const ImVec2 ts = ImGui::CalcTextSize(ext.c_str());
                     dl->AddText(ImVec2(p.x + (cw - ts.x) * 0.5f, p.y + cw * 0.45f), cyui::palette().textDim, ext.c_str());
                 }

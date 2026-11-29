@@ -5,7 +5,7 @@ description: Shaderixel keeps document settings, application preferences and lib
 section: Handbook
 order: 38
 parent: workspace
-revision: 238818a8c222359e
+revision: cfdb93054b9a71d3
 ---
 
 Shaderixel keeps document settings, application preferences and library resources in different places. Saving a project does not copy every application preference or external asset.
@@ -36,23 +36,25 @@ When an API-key field asks for an environment variable, enter its name and set i
 
 ## Saved files and user libraries {#saved-files-and-user-libraries}
 
-- shaderixel_settings.json beside the executable stores interface, tablet, update, history and AI preferences. Settings writes use a temporary file before replacement.
-- shaderixel_layout_v12.ini beside the executable stores the current docking layout; named workspace layouts are under layouts/.
-- shaderixel.log beside the executable contains diagnostics for that run.
-- User Functions, Templates, SmartMaterials and Plugins are under %LOCALAPPDATA%\Shaderixel\ in their corresponding folders. Shipped resources live beside the executable.
-- Update downloads use %LOCALAPPDATA%\Shaderixel\Updates.
+- shaderixel_settings.json stores interface, tablet, history and AI preferences in the active configuration directory. Settings writes use a temporary file before replacement.
+- shaderixel_layout_v12.ini and layouts/ in that directory store docking and named workspaces.
+- shaderixel.log is in the active log directory. Use the log for the installation you are diagnosing.
+- A CyInstaller installation uses its recorded configuration, data, cache and log paths. The standard Windows setup uses %APPDATA%\Shaderixel for configuration, %LOCALAPPDATA%\Shaderixel for data, and %LOCALAPPDATA%\ShaderixelCache and %LOCALAPPDATA%\ShaderixelLogs for cache and logs. User Functions, Templates, SmartMaterials and Plugins are under the data directory.
+- A Windows development or legacy portable copy keeps configuration and logs beside the executable, with user data under %LOCALAPPDATA%\Shaderixel. Native Linux development builds use XDG configuration, data, cache and state directories.
+- Managed portable copies resolve configuration, data, cache and logs under UserData/ in their own folder, even after moving it. A .deb installation keeps the normal per-user XDG directories.
+- CyInstaller manages its download cache and update preferences; the former Shaderixel Updates folder is not the current installation workflow.
 
 Before transferring or resetting settings, close the app and copy the existing files somewhere safe. Preserve user libraries separately. Rename a backed-up layout/settings file to start fresh, then restore only what is needed. Resetting layout does not repair a document graph or missing source asset.
 
 ## Update states {#update-states}
 
-1. Open Help > Check for updates. Check at startup and Include alpha and prerelease versions are persistent preferences.
-2. Check now contacts the configured public GitHub release channel. A successful up-to-date result differs from a network or verification error.
-3. Download update fetches the matching installer and verifies it. Cancel download stops that transfer; it does not install a partial file.
-4. Verified installer ready enables Install and restart. Shaderixel verifies again, then uses the normal save/discard/cancel path for open documents.
-5. Complete the installer and reopen the app. Check its version in About. Choosing Cancel while closing unsaved work keeps the editor open.
+1. Open Help > Check for updates. Startup checking and prerelease preferences are available in this panel.
+2. Check now asks the installed CyInstaller engine to inspect the configured update channel. An up-to-date result differs from a connection or signature error.
+3. Choose Open CyInstaller to continue in its update window. The engine handles download, verification, installation and rollback; choosing Later lets you keep working.
+4. When CyInstaller requests closure, save open documents normally. The save/discard/cancel dialog remains available; Cancel keeps the editor open.
+5. Complete the installation and check the version in About. If startup recovery is required, follow the CyInstaller recovery window.
 
-Checking at startup does not mean the app installs updates without interaction. An offline machine can keep using its current version and retry later. Very early installers without the updater require one manual upgrade to a later build.
+Each managed portable copy uses its own _cyinstall/ engine and updates independently. The GitHub verification mode uses the configured public repository, HTTPS and SHA-256 without an Ed25519 signature. An older Inno Setup installation or unmanaged portable copy needs a fresh setup/extraction in a separate empty directory and explicit preference migration. An existing Ed25519/root-trusted CyInstaller installation refuses an ordinary update to GitHub mode; keep its data and use a separate fresh installation. Startup checking does not authorize an unattended installation. An offline machine can keep its current version and retry later.
 
 [Troubleshooting and recovery](doc:recovery)
 [AI configuration](doc:ai)

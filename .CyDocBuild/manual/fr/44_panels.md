@@ -5,7 +5,7 @@ description: Ce répertoire couvre tous les panneaux de Fenêtre > Panneaux et l
 section: Manuel
 order: 43
 parent: workspace
-sourceRevision: 0c5d1a28c8ce267a
+sourceRevision: dd31927e109de59a
 ---
 
 Ce répertoire couvre tous les panneaux de Fenêtre > Panneaux et les dialogues utilisateur directement nommés. Chaque entrée explique son rôle et renvoie à la procédure. F1 suit le panneau actif, avec des fiches plus précises pour outils, nœuds, pinceaux et étapes d’action sélectionnés.
@@ -348,7 +348,7 @@ Dialogue des sources/options de panorama, alignement, fusion et HDR.
 
 ## Mises à jour du logiciel {#software-updates}
 
-Vérification au démarrage, canal alpha, téléchargement vérifié et lancement de l’installateur.
+Recherche au démarrage et préférences de préversion ; Ouvrir CyInstaller donne accès au téléchargement, à la vérification, à l’installation et au retour arrière. Les copies anciennes ou de développement exigent le setup hors ligne.
 
 [Ouvrir le guide de cette fonction](doc:settings)
 
@@ -423,3 +423,9 @@ Modification de sélection : contour progressif, extension/réduction ou bordure
 Nommez l’espace de panneaux pour le réutiliser ; il conserve la disposition, pas les pixels du document.
 
 [Ouvrir le guide de cette fonction](doc:workspace)
+
+## CyModelHub indisponible {#cymodelhub-unavailable}
+
+Le catalogue local des modèles est indisponible. Installez ou réparez CyModelHub via le lien officiel ; les réglages IA acceptent un chemin facultatif du service.
+
+[Ouvrir le guide de configuration IA](doc:ai)

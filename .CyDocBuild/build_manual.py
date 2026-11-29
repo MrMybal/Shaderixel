@@ -7,10 +7,49 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
+from functools import wraps
 from manual_content import ROOT, MANUAL, pages, languages, blocks, ui_strings, media_assets
 from cydoc_content import WORK, EXPORT, ROUTES, prepare, accept_translations
 
 STAMP=WORK/'.cache/build-state.json'
+LOCK=WORK/'.cache/build-lock'
+_lock_depth=0
+
+
+@contextmanager
+def build_lock():
+    """Serialize generation and staging across Windows and WSL on a shared tree."""
+    global _lock_depth
+    if _lock_depth:
+        yield
+        return
+    LOCK.parent.mkdir(parents=True,exist_ok=True)
+    deadline=time.monotonic()+1800
+    while True:
+        try:
+            LOCK.mkdir()
+            break
+        except FileExistsError:
+            if time.monotonic()>deadline:
+                raise RuntimeError('CyDoc build lock is still held; check other build processes: '+str(LOCK))
+            time.sleep(0.25)
+    _lock_depth=1
+    try:
+        yield
+    finally:
+        _lock_depth=0
+        LOCK.rmdir()
+
+
+def locked(function):
+    @wraps(function)
+    def run(*args,**kwargs):
+        with build_lock():
+            return function(*args,**kwargs)
+    return run
+
 
 
 def digest(path):
@@ -32,6 +71,7 @@ def inputs():
     return {p.relative_to(ROOT).as_posix():digest(p) for p in sorted(paths)}
 
 
+@locked
 def validate_generated():
     if not STAMP.is_file():raise ValueError('Run python .CyDocBuild/build_manual.py --bootstrap first.')
     state=json.loads(STAMP.read_text(encoding='utf-8'))
@@ -42,11 +82,13 @@ def validate_generated():
     return pages()
 
 
+@locked
 def export_files():
     state=json.loads(STAMP.read_text(encoding='utf-8'))
     return [ROOT/name for name in state['outputs'] if (ROOT/name).is_relative_to(EXPORT)]
 
 
+@locked
 def copy_manual(destination):
     validate_generated()
     destination=Path(destination).resolve()
@@ -60,10 +102,11 @@ def copy_manual(destination):
         shutil.copy2(WORK/'compatibility'/source,target)
 
 
+@locked
 def generate():
-    data,coverage=prepare()
     package=WORK/'node_modules/cydoc';node=shutil.which('node')
     if not node or not (package/'dist/types.d.ts').is_file():raise SystemExit('Run python .CyDocBuild/build_manual.py --bootstrap (Node.js 22+).')
+    data,coverage=prepare()
     # Remove only files registered by our previous generation. Preserve other files.
     previous=json.loads(STAMP.read_text(encoding='utf-8')) if STAMP.exists() else {'outputs':{}}
     registered={ROOT/p for p in previous['outputs'] if (ROOT/p).is_relative_to(EXPORT)}

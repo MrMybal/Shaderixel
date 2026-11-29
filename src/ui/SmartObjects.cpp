@@ -42,7 +42,7 @@ gpu::TexturePtr App::LoadImageTexture(DocView& v, const std::string& path, u32& 
         deferredViews.push_back({frameCounter, keep});
     }
     {
-        std::string ext = Narrow(Utf8Path(path).extension().wstring());
+        std::string ext = PathUtf8(Utf8Path(path).extension());
         for (auto& c : ext) c = (char)tolower((unsigned char)c);
         if (ext == ".sxl" || ext == ".sx3d") {
             // SubGraph: the document is loaded off-tab and its output (the whole graph) baked as the contents.
@@ -163,7 +163,7 @@ void App::PlaceSmartFile(DocView& v, const std::string& path, bool linked, bool 
     auto tex = LoadImageTexture(v, path, w, h);
     if (!tex) { Status("Image illisible : " + path); return; }
     Edit e(d, v.history, linked ? "Importer (lié)" : "Importer (incorporé)");
-    SmartObject* so = NewSmartObject(d, Narrow(Utf8Path(path).stem().wstring()), tex);
+    SmartObject* so = NewSmartObject(d, PathUtf8(Utf8Path(path).stem()), tex);
     if (loadedSubDoc && !linked) {
         // Embedded document: "Modifier le contenu" opens its graph; saving it updates this layer.
         so->child = std::move(loadedSubDoc);
@@ -202,7 +202,7 @@ void App::ReplaceSmartContents(DocView& v, SmartObject& so, const std::string& p
     }
     ++so.version;
     v.doc->dirty = true;
-    Status("Contenu remplacé : " + Narrow(Utf8Path(path).filename().wstring()));
+    Status("Contenu remplacé : " + PathUtf8(Utf8Path(path).filename()));
 }
 
 void App::UpdateLinkedSmartObjects(DocView& v, bool force) {

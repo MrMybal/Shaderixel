@@ -136,7 +136,7 @@ std::shared_ptr<MeshData> App::RenderObjectMesh(DocView& v, PtObject& o) {
         }
         case PtObjectType::File: {
             std::string err, file = o.path;
-            if (Narrow(Utf8Path(o.path).extension().wstring()) == ".uasset") {
+            if (PathUtf8(Utf8Path(o.path).extension()) == ".uasset") {
                 // Unreal mesh: its cached glTF, or a conversion in the background (the object appears then).
                 file = UAssetMeshCached(o.path);
                 if (file.empty()) {
@@ -182,7 +182,7 @@ DocView* App::RenderHiddenProject(PtRenderState& r, const std::string& path) {
 }
 
 bool App::ImportIntoRender(DocView& v, const std::string& path) {
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
     const bool sx3d = ext == ".sx3d";
     if (!sx3d && ext != ".obj" && ext != ".gltf" && ext != ".glb" && ext != ".fbx" && ext != ".uasset") return false;
@@ -199,7 +199,7 @@ bool App::ImportIntoRender(DocView& v, const std::string& path) {
     PtObject o;
     o.type = sx3d ? PtObjectType::Sx3d : PtObjectType::File;
     o.path = path;
-    o.name = Narrow(Utf8Path(path).stem().wstring());
+    o.name = PathUtf8(Utf8Path(path).stem());
     o.material.useProject = sx3d;  // painted textures of the imported project
     o.mesh = RenderObjectMesh(v, o);
     if (!o.mesh) {
@@ -797,7 +797,7 @@ int App::RenderSamples(PtRenderState& r) { return r.settings.device == 0 ? r.gpu
 void App::ExportRender(DocView& v, const std::string& path) {
     if (path.empty() || !v.render) return;
     PtRenderState& r = *v.render;
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower(c);
     if (ext == ".hdr") {
         if (!r.gpu.accum) return;
@@ -814,7 +814,7 @@ void App::ExportRenderPasses(DocView& v, const std::string& path) {
     PtRenderState& r = *v.render;
     ExportRender(v, path);
     const auto p = Utf8Path(path);
-    const std::string stem = Narrow((p.parent_path() / p.stem()).wstring());
+    const std::string stem = PathUtf8((p.parent_path() / p.stem()));
     static const char* names[] = {"_albedo.png", "_normal.png", "_depth.png", "_mask.png"};
     for (int m = 0; m < 4; ++m)
         if (gpu::Texture* t = r.gpu.Pass(*ctx, m, r.distance * 2.5f)) exports.push_back({stem + names[m], ctx->ReadbackTexture(t), {}});
@@ -1124,7 +1124,7 @@ void App::DrawRenderScenePanel() {
     if (ImGui::CollapsingHeader("Environnement (HDRI)", ImGuiTreeNodeFlags_DefaultOpen)) {
         const bool builtin = !s.hdri.empty() && s.hdri[0] == '*';
         int mode = builtin ? 0 : s.hdri.empty() ? 2 : 1;
-        std::string fileLabel = mode == 1 ? Narrow(Utf8Path(s.hdri).filename().wstring()) : std::string("Fichier HDRI...");
+        std::string fileLabel = mode == 1 ? PathUtf8(Utf8Path(s.hdri).filename()) : std::string("Fichier HDRI...");
         std::string cur = "Intégré...";
         for (auto& [id, label] : ProceduralEnvironments()) if (id == s.hdri) cur = label;
         ImGui::SetNextItemWidth(200 * dpi);

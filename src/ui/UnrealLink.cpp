@@ -9,7 +9,9 @@
 // by itself a moment after each change (the plugin polls result.json), without saving the project.
 #include "ui/App.h"
 
+#ifdef _WIN32
 #include <ShlObj.h>
+#endif
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <chrono>
@@ -63,18 +65,14 @@ void App::SetLinkLive(DocView& v, bool live) {
 namespace {
 
 std::string LinkDir() {
-    PWSTR p = nullptr;
-    std::string out;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) out = Narrow(p) + "\\Shaderixel\\Link";
-    CoTaskMemFree(p);
-    return out;
+    return UserDataDirectory("Link");
 }
 
 std::string Abs(const std::string& dir, const std::string& f) {
     if (f.empty()) return f;
     fs::path p = Utf8Path(f);
     if (p.is_relative()) p = Utf8Path(dir) / p;
-    return Narrow(p.lexically_normal().wstring());
+    return PathUtf8(p.lexically_normal());
 }
 
 // Float image, 4 channels, values 0..1 as stored in the file (no color decoding).
@@ -121,22 +119,22 @@ void WriteSolidPng(const std::string& path, u8 r, u8 g, u8 b) {
 
 void App::InitLink() {
     std::error_code ec;
-    fs::create_directories(Utf8Path(LinkDir() + "\\inbox"), ec);
+    fs::create_directories(Utf8Path(LinkDir() + "/inbox"), ec);
     // This instance accepts sessions through the inbox (the plugin checks the process is alive).
     if (demoMode || testEffects) return;
     Json j = Json::Object();
     j["pid"] = (u32)GetCurrentProcessId();
-    j["exe"] = ExeDir() + "\\Shaderixel.exe";
-    std::ofstream(Utf8Path(LinkDir() + "\\instance.json"), std::ios::binary) << j.Dump(1);
+    j["exe"] = ExeDir() + "/Shaderixel.exe";
+    std::ofstream(Utf8Path(LinkDir() + "/instance.json"), std::ios::binary) << j.Dump(1);
     // Kept after exit: the plugin starts this Shaderixel when none runs.
-    std::ofstream(Utf8Path(LinkDir() + "\\last_exe.txt"), std::ios::binary) << ExeDir() + "\\Shaderixel.exe";
+    std::ofstream(Utf8Path(LinkDir() + "/last_exe.txt"), std::ios::binary) << ExeDir() + "/Shaderixel.exe";
     linkInstanceFile = true;
 }
 
 void App::ShutdownLink() {
     if (!linkInstanceFile) return;
     // Another instance started later may have taken over the file: only remove it while it names this process.
-    const std::string file = LinkDir() + "\\instance.json";
+    const std::string file = LinkDir() + "/instance.json";
     std::string text;
     Json j;
     if (!ReadTextFile(file, text) || !Json::Parse(text, j) || j["pid"].U() != (u32)GetCurrentProcessId()) return;
@@ -153,7 +151,7 @@ bool App::OpenLinkSession(const std::string& sessionFile) {
     }
     auto L = std::make_shared<LinkSession>();
     L->file = sessionFile;
-    L->dir = Narrow(Utf8Path(sessionFile).parent_path().wstring());
+    L->dir = PathUtf8(Utf8Path(sessionFile).parent_path());
     L->id = j["id"].S("");
     L->kind = j["kind"].S("mesh");
     L->name = j["name"].S("Unreal");
@@ -171,7 +169,7 @@ bool App::OpenLinkSession(const std::string& sessionFile) {
     for (size_t i = 0; i < outs.Size(); ++i)
         L->outputs.push_back({outs.At(i)["role"].S(""), Abs(L->dir, outs.At(i)["file"].S("")), outs.At(i)["asset"].S("")});
     std::error_code ec;
-    fs::create_directories(Utf8Path(L->dir + "\\out"), ec);
+    fs::create_directories(Utf8Path(L->dir + "/out"), ec);
     const std::string project = j["project"].S("");
     const bool hasProject = !project.empty() && fs::exists(Utf8Path(Abs(L->dir, project)));
     // A document opened / created for this session is pushed at the end of the list and made active;
@@ -188,7 +186,7 @@ bool App::OpenLinkSession(const std::string& sessionFile) {
             Status("Lien Unreal : ouverture de la texture " + L->name + " impossible");
             return false;
         }
-        v->doc->path = L->dir + "\\image.sxl";
+        v->doc->path = L->dir + "/image.sxl";
         v->doc->SetName(L->name + " (Unreal)");
         v->link = L;
         Status("Lien Unreal : texture " + L->name + ". Ctrl+S ou « Envoyer vers Unreal » pour la renvoyer.");
@@ -287,7 +285,7 @@ bool App::OpenLinkSession(const std::string& sessionFile) {
     }
     DocView* v = Active();
     if (!v || !opened()) return false;
-    v->doc->path = L->dir + "\\project.sx3d";
+    v->doc->path = L->dir + "/project.sx3d";
     v->doc->SetName(L->name + " (Unreal)");
     v->link = L;
     Status("Lien Unreal : " + L->name + " (" + L->asset + "). Peignez, puis Ctrl+S ou « Envoyer vers Unreal ».");
@@ -361,7 +359,7 @@ void App::UpdateLink() {
         next = now + 0.5;
         std::error_code ec;
         std::vector<fs::path> requests;
-        for (auto& e : fs::directory_iterator(Utf8Path(LinkDir() + "\\inbox"), ec))
+        for (auto& e : fs::directory_iterator(Utf8Path(LinkDir() + "/inbox"), ec))
             if (e.path().extension() == ".json") requests.push_back(e.path());
         for (auto& req : requests) {
             // Claimed by renaming it first: when several instances poll the inbox, only one gets the request.
@@ -371,7 +369,7 @@ void App::UpdateLink() {
             if (ec) continue;
             std::string text, session;
             Json j;
-            if (ReadTextFile(Narrow(claimed.wstring()), text) && Json::Parse(text, j)) session = j["session"].S("");
+            if (ReadTextFile(PathUtf8(claimed), text) && Json::Parse(text, j)) session = j["session"].S("");
             fs::remove(claimed, ec);
             if (!session.empty() && OpenLinkSession(session) && !Automated()) {
                 // In front of Unreal (the plugin allowed it with AllowSetForegroundWindow).
@@ -436,9 +434,9 @@ void App::UpdateLink() {
             outs.Push(o);
         }
         r["outputs"] = outs;
-        r["project"] = Narrow(Utf8Path(v->doc->path).filename().wstring());
+        r["project"] = PathUtf8(Utf8Path(v->doc->path).filename());
         // Written then renamed: the plugin never reads a half-written file.
-        std::string tmp = L->dir + "\\result.tmp", dst = L->dir + "\\result.json";
+        std::string tmp = L->dir + "/result.tmp", dst = L->dir + "/result.json";
         { std::ofstream(Utf8Path(tmp), std::ios::binary) << r.Dump(1); }
         std::error_code ec;
         fs::rename(Utf8Path(tmp), Utf8Path(dst), ec);

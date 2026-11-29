@@ -196,7 +196,7 @@ void BrushLibrary::Load(const std::string& dir_) {
         if (e.path().extension() == ".slang") paths.push_back(e.path());
     std::sort(paths.begin(), paths.end());
     for (auto& p : paths)
-        brushes.push_back(ParseBrush(Narrow(p.stem().wstring()), gpu::Shaders().File("brushes/" + Narrow(p.filename().wstring()))));
+        brushes.push_back(ParseBrush(PathUtf8(p.stem()), gpu::Shaders().File("brushes/" + PathUtf8(p.filename()))));
     shaderGeneration = gpu::Shaders().FileGeneration();
     Log("Brush library: %zu brushes", brushes.size());
 }

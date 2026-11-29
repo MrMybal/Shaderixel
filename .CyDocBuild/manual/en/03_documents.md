@@ -5,6 +5,8 @@ description: A native .sxl file stores an editable image document.
 section: Handbook
 order: 2
 parent: getting-started
+previous: workspace
+next: layers
 revision: 68f1807994532397
 ---
 

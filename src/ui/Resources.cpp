@@ -12,6 +12,8 @@
 #include <imgui_stdlib.h>
 #include <stb_image.h>
 #include <stb_image_write.h>
+#include <bit>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 
@@ -29,7 +31,7 @@ std::string Slugify(const std::string& s) {
     return out.empty() ? "item" : out.substr(0, 40);
 }
 
-std::string DirOfFile(const std::string& p) { return Narrow(Utf8Path(p).parent_path().wstring()); }
+std::string DirOfFile(const std::string& p) { return PathUtf8(Utf8Path(p).parent_path()); }
 
 // <dir>/<stem><ext>, or <dir>/<stem> 2<ext>, 3... : the first name no file uses.
 std::string UniqueFilePath(const std::string& dir, const std::string& stem, const std::string& ext) {
@@ -75,13 +77,16 @@ void App::EnsureDefaultPatterns() {
     save("Briques", 128, [](int x, int y) {
         int row = y / 32, xx = (x + (row & 1) * 32) % 64, yy = y % 32;
         bool mortar = yy < 3 || xx < 3;
-        float n = (float)((x * 73856093 ^ y * 19349663) % 1000) / 1000.0f;
+        // Explicit 32-bit wrap preserves the original Windows pattern without
+        // signed overflow, which can invalidate the surrounding loops under GCC.
+        const u32 hash = static_cast<u32>(x) * 73856093u ^ static_cast<u32>(y) * 19349663u;
+        const float n = static_cast<float>(std::bit_cast<std::int32_t>(hash) % 1000) / 1000.0f;
         return mortar ? float4{0.78f, 0.76f, 0.72f, 1} : float4{0.62f + n * 0.08f, 0.27f + n * 0.05f, 0.2f, 1};
     });
     save("Grille", 64, [](int x, int y) { bool l = x % 32 == 0 || y % 32 == 0; return l ? float4{0.3f, 0.5f, 0.9f, 1} : float4{1, 1, 1, 1}; });
     save("Bruit", 128, [](int x, int y) {
-        u32 h = (u32)(x * 374761393 + y * 668265263);
-        h = (h ^ (h >> 13)) * 1274126177;
+        u32 h = static_cast<u32>(x) * 374761393u + static_cast<u32>(y) * 668265263u;
+        h = (h ^ (h >> 13)) * 1274126177u;
         float v = 0.45f + ((h & 255) / 255.0f) * 0.2f;
         return float4{v, v, v, 1};
     });
@@ -94,8 +99,8 @@ void App::ScanPatterns() {
     for (auto& e : std::filesystem::directory_iterator(Utf8Path(PatternDir()), ec)) {
         if (e.path().extension() != ".png") continue;
         PatternEntry p;
-        p.path = Narrow(e.path().wstring());
-        p.name = Narrow(e.path().stem().wstring());
+        p.path = PathUtf8(e.path());
+        p.name = PathUtf8(e.path().stem());
         patterns.push_back(std::move(p));
     }
     std::sort(patterns.begin(), patterns.end(), [](auto& a, auto& b) { return a.name < b.name; });
@@ -361,7 +366,7 @@ void App::SaveSwatches() {
     std::filesystem::create_directories(Utf8Path(SwatchDir()), ec);
     if (swatchPath.empty() || Utf8Path(swatchPath).extension() != ".aco") {
         // Edited .ase / .gpl library (written as .aco only): a new file named after it, never an existing one.
-        std::string stem = swatchPath.empty() ? "Mon nuancier" : Narrow(Utf8Path(swatchPath).stem().wstring());
+        std::string stem = swatchPath.empty() ? "Mon nuancier" : PathUtf8(Utf8Path(swatchPath).stem());
         swatchPath = UniqueFilePath(SwatchDir(), stem, ".aco");
     }
     std::vector<Swatch> s;
@@ -394,15 +399,15 @@ void App::EnsureSwatches() {
 void App::DrawSwatchesPanel() {
     if (!ImGui::Begin("Nuancier", PanelFlag("Nuancier"))) { ImGui::End(); return; }
     EnsureSwatches();
-    std::string cur = swatchPath.empty() ? "(aucun)" : Narrow(Utf8Path(swatchPath).stem().wstring());
+    std::string cur = swatchPath.empty() ? "(aucun)" : PathUtf8(Utf8Path(swatchPath).stem());
     ImGui::SetNextItemWidth(std::max(80 * dpi, ImGui::GetContentRegionAvail().x - 130 * dpi));
     if (ImGui::BeginCombo("##lib", cur.c_str())) {
         std::error_code ec;
         for (auto& e : std::filesystem::directory_iterator(Utf8Path(SwatchDir()), ec)) {
-            std::string x = Narrow(e.path().extension().wstring());
+            std::string x = PathUtf8(e.path().extension());
             if (x != ".aco" && x != ".ase" && x != ".gpl") continue;
-            std::string p = Narrow(e.path().wstring());
-            if (ImGui::Selectable(Narrow(e.path().stem().wstring()).c_str(), p == swatchPath)) LoadSwatchLibrary(p);
+            std::string p = PathUtf8(e.path());
+            if (ImGui::Selectable(PathUtf8(e.path().stem()).c_str(), p == swatchPath)) LoadSwatchLibrary(p);
         }
         ImGui::EndCombo();
     }
@@ -417,7 +422,7 @@ void App::DrawSwatchesPanel() {
         std::string f = platform::OpenFileDialog(hwnd, L"Nuanciers (*.aco, *.ase, *.gpl)\0*.aco;*.ase;*.gpl\0");
         if (!f.empty()) {
             // Kept in the swatches folder so it stays in the list.
-            std::string dst = SwatchDir() + "/" + Narrow(Utf8Path(f).filename().wstring());
+            std::string dst = SwatchDir() + "/" + PathUtf8(Utf8Path(f).filename());
             std::error_code ec;
             std::filesystem::copy_file(Utf8Path(f), Utf8Path(dst), std::filesystem::copy_options::overwrite_existing, ec);
             LoadSwatchLibrary(ec ? f : dst);
@@ -465,11 +470,11 @@ void App::ImportAbrFile(const std::string& path) {
     std::vector<AbrTip> tips;
     std::string err;
     if (!ReadAbr(path, tips, &err)) { Status("Pinceaux .abr : " + err); return; }
-    std::string category = "ABR : " + Narrow(Utf8Path(path).stem().wstring());
+    std::string category = "ABR : " + PathUtf8(Utf8Path(path).stem());
     // Two files with the same slug must not overwrite each other's tips: the first set name that is free or
     // that holds the same file (imported again: replaced). The source of a set is noted in its texture folder.
-    const std::string slug = Slugify(Narrow(Utf8Path(path).stem().wstring()));
-    const std::string source = Narrow(std::filesystem::absolute(Utf8Path(path)).wstring());
+    const std::string slug = Slugify(PathUtf8(Utf8Path(path).stem()));
+    const std::string source = PathUtf8(std::filesystem::absolute(Utf8Path(path)));
     std::string set = slug;
     {
         std::error_code ec;
@@ -509,7 +514,7 @@ void App::ImportAbrFile(const std::string& path) {
         std::string code = "//@name " + t.name + "\n//@category " + category + "\n//@user\n//@spacing " + spacing +
                            "\n//@texture TipTexture \"Pointe\" " + texRel +
                            "\n//@param RandomAngle float 0 0 1 \"Rotation aléatoire\"\n//@param FollowStroke float 0 0 1 \"Suivre le trait\"\n"
-                           "// Imported from a Photoshop brush file (" + Narrow(Utf8Path(path).filename().wstring()) + "): sampled tip.\n"
+                           "// Imported from a Photoshop brush file (" + PathUtf8(Utf8Path(path).filename()) + "): sampled tip.\n"
                            "float4 Tip(Brush b)\n{\n    float m = BrushTex(0, b.uv).a;\n    return float4(b.color, m * b.flow * saturate(b.pressure));\n}\n\n"
                            "void Dynamics(inout Dab d)\n{\n    d.angle = Rand(d.seed, 4.0) * 6.2831853 * RandomAngle + FollowStroke * atan2(d.direction.y, d.direction.x);\n}\n";
         std::ofstream o(Utf8Path(Brushes().Dir() + "/abr_" + set + "_" + std::to_string(n) + ".slang"), std::ios::binary);

@@ -11,7 +11,7 @@ const char* kCalcChannels = "Gris\0Rouge\0Vert\0Bleu\0Transparence\0";
 // Dialog channel -> apply_image.slang channel (5 gray, 1 red, 2 green, 3 blue, 4 alpha).
 u32 ShaderChannel(int c) { return c == 0 ? 5u : (u32)c; }
 std::string DocName(const DocView* v) {
-    return v->doc->path.empty() ? "(document sans nom)" : Narrow(Utf8Path(v->doc->path).filename().wstring());
+    return v->doc->path.empty() ? "(document sans nom)" : PathUtf8(Utf8Path(v->doc->path).filename());
 }
 }  // namespace
 

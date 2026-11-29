@@ -7,7 +7,7 @@
 
 #include "core/Common.h"
 
-#include <windows.h>
+#include "platform/Native.h"
 #include <functional>
 
 namespace sx {
@@ -23,6 +23,9 @@ struct PointerSample {
 };
 
 namespace platform {
+#ifndef _WIN32
+void PollEvents();
+#endif
 
 enum class TabletApi : int { WindowsInk = 0, Wintab = 1 };
 

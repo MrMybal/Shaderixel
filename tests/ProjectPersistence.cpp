@@ -4,7 +4,9 @@
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
+#ifdef _WIN32
 #include <compressapi.h>
+#endif
 
 namespace {
 void Check(bool ok, const char* message) {
@@ -74,6 +76,7 @@ void TestContainers(const std::filesystem::path& dir) {
     MeshData previous;
     Check(ReadSxlMesh(path, previous, &error), "failed save replaced the previous project");
     const auto onDisk = Utf8Path(path);
+#ifdef _WIN32
     const auto locked = CreateFileW(onDisk.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     Check(locked != INVALID_HANDLE_VALUE, "could not lock the destination");
     const bool replaced = WriteSxl(path, meta, layers, &error, &mesh);
@@ -81,6 +84,13 @@ void TestContainers(const std::filesystem::path& dir) {
     Check(!replaced && !error.empty(), "writer reported success for locked destination");
     MeshData unlocked;
     Check(ReadSxlMesh(path, unlocked, &error) && unlocked.indices == source.indices, "failed replacement damaged the existing file");
+#else
+    const auto blocked = dir / "blocked.sx3d";
+    std::filesystem::create_directory(blocked);
+    Check(!WriteSxl(PathUtf8(blocked), meta, layers, &error, &mesh) && !error.empty(), "writer replaced a directory");
+    MeshData unchanged;
+    Check(ReadSxlMesh(path, unchanged, &error) && unchanged.indices == source.indices, "failed replacement damaged the existing file");
+#endif
     std::filesystem::resize_file(onDisk, std::filesystem::file_size(onDisk) - 1);
     Check(!ReadSxl(path, readMeta, readLayers, &error), "lost pixel data was silently accepted");
     Check(readLayers.size() == layers.size() && readLayers.back().data == layers.back().data,
@@ -100,6 +110,7 @@ void TestContainers(const std::filesystem::path& dir) {
           readLayers[0].scope == 1 && readLayers[0].id == 100, "legacy nested content unreadable");
 
     // Original Windows projects used XPRESS-Huffman for each surface.
+#ifdef _WIN32
     COMPRESSOR_HANDLE compressor = nullptr;
     Check(CreateCompressor(COMPRESS_ALGORITHM_XPRESS_HUFF, nullptr, &compressor), "v1 fixture compressor");
     std::vector<u8> raw(512, 73);
@@ -126,6 +137,7 @@ void TestContainers(const std::filesystem::path& dir) {
     readLayers.clear();
     Check(ReadSxl(Narrow(v1.wstring()), readMeta, readLayers, &error) && readLayers.size() == 1 &&
           readLayers[0].data == raw, "v1 XPRESS pixels unreadable");
+#endif
 }
 
 void TestPartialGltf(const std::filesystem::path& dir) {

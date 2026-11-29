@@ -1,5 +1,5 @@
-// Select > Subject (rembg segmentation model run by Python, installable from
-// the app) and Select > Sky (image analysis: smooth bright region connected to
+// Select > Subject (rembg reads CyModelHub's shared ONNX model) and
+// Select > Sky (image analysis: smooth bright region connected to
 // the top of the image). Both edges are then refined with the guided filter.
 #include "ui/App.h"
 
@@ -7,23 +7,26 @@
 #include <stb_image_write.h>
 
 #include <filesystem>
+#include <cymcp/process.hpp>
 #include <queue>
 
 namespace sx {
 
 namespace {
-int RunHidden(const std::wstring& cmd) {
-    // A console program without a window; returns its exit code (-1: could not start).
-    STARTUPINFOW si = {sizeof(si)};
-    PROCESS_INFORMATION pi = {};
-    std::wstring line = cmd;
-    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return -1;
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return (int)code;
+int RunHidden(const std::vector<std::string>& args,std::stop_token stop) {
+    try {
+        cymcp::ProcessOptions options;
+        options.executable=cymcp::find_executable(args.front());
+        options.arguments.assign(args.begin()+1,args.end());
+        cymcp::Cancellation cancellation;
+        cancellation.deadline=cymcp::Clock::now()+std::chrono::minutes(15);
+        std::stop_callback cancelled(stop,[&]{cancellation.cancel();});
+        cymcp::Process child(options);child.close_input();
+        cymcp::ProcessLine line;while(child.next(line,cancellation)) {}
+        return child.wait(cancellation);
+    } catch(const std::exception& e) {
+        Log("Segmentation process: %s",cymcp::redact_error_message(e.what()).c_str());return -1;
+    }
 }
 
 std::string SegmentScript() {
@@ -151,16 +154,26 @@ void App::UpdateSelectSubject() {
         } else {
             std::string script = SegmentScript();
             if (script.empty()) { Status("Script de segmentation introuvable (ai/segment.py)"); J = {}; return; }
-            std::string dir = Narrow(std::filesystem::temp_directory_path().wstring());
+            std::string dir = PathUtf8(std::filesystem::temp_directory_path());
             const std::string tag = std::to_string(GetCurrentProcessId()) + "_" + std::to_string(++subjectRun);
-            J.in = dir + "\\shaderixel_subject_in_" + tag + ".png";
-            J.out = dir + "\\shaderixel_subject_mask_" + tag + ".png";
+            J.in = dir + "/shaderixel_subject_in_" + tag + ".png";
+            J.out = dir + "/shaderixel_subject_mask_" + tag + ".png";
             stbi_write_png(J.in.c_str(), W, H, 4, J.rb->data.data(), W * 4);
             J.rb.reset();
             std::error_code ec;
             std::filesystem::remove(Utf8Path(J.out), ec);
-            std::wstring cmd = L"\"" + Widen(aiSettings.python) + L"\" \"" + Widen(script) + L"\" \"" + Widen(J.in) + L"\" \"" + Widen(J.out) + L"\"";
-            J.proc = std::async(std::launch::async, [cmd] { return RunHidden(cmd); });
+            const std::vector<std::string> cmd = {aiSettings.python,script,J.in,J.out};
+            const auto service = aiSettings.modelHubService, modelId = aiSettings.subjectModelId;
+            const auto stop = modelHubStop.get_token();
+            J.model = std::make_shared<modelhub::Result>();
+            J.proc = std::async(std::launch::async, [cmd, service, modelId, stop, result = J.model] {
+                *result = modelhub::Subject(service, modelId, false, stop);
+                if (!result->ready()) return 5;
+                // Pass the actual shared entry; rembg must not create a private weight cache.
+                auto args=cmd;
+                args.insert(args.end(),{"--model-path",modelhub::Utf8(result->path)});
+                return RunHidden(args,stop);
+            });
             return;
         }
     } else if (J.proc.valid()) {
@@ -170,7 +183,10 @@ void App::UpdateSelectSubject() {
         std::filesystem::remove(Utf8Path(J.in), rec);  // per-run temporary files
         if (code != 0) {
             std::filesystem::remove(Utf8Path(J.out), rec);
-            if (code == 3) {
+            if (code == 5 && J.model) {
+                subjectInstallPrompt = true;
+                ReportModelHub(*J.model);
+            } else if (code == 3) {
                 subjectInstallPrompt = true;
                 Status("Sélection du sujet : le module rembg n'est pas installé (Sélection > Installer le modèle de sujet)");
             } else {
@@ -216,15 +232,25 @@ void App::UpdateSelectSubject() {
 
 void App::InstallSubjectModel() {
     if (subjectInstall.valid()) return;
-    std::wstring cmd = L"\"" + Widen(aiSettings.python) + L"\" -m pip install rembg onnxruntime pillow";
-    subjectInstall = std::async(std::launch::async, [cmd] { return RunHidden(cmd); });
-    Status("Installation de rembg (pip) en arrière-plan...");
+    const std::vector<std::string> cmd = {aiSettings.python,"-m","pip","install","rembg","onnxruntime","pillow"};
+    const auto service = aiSettings.modelHubService, modelId = aiSettings.subjectModelId;
+    const auto stop = modelHubStop.get_token();
+    subjectInstallResult = std::make_shared<modelhub::Result>();
+    subjectInstall = std::async(std::launch::async, [cmd, service, modelId, stop, result = subjectInstallResult] {
+        const int code = RunHidden(cmd,stop); // Python packages only; shared weights remain owned by CyModelHub.
+        if (code) return code;
+        *result = modelhub::Subject(service, modelId, true, stop);
+        return result->ready() ? 0 : 5;
+    });
+    Status("Installation des composants Python et du modèle partagé en arrière-plan...");
 }
 
 void App::UpdateSubjectInstall() {
     if (!subjectInstall.valid() || subjectInstall.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     int code = subjectInstall.get();
-    Status(code == 0 ? "rembg installé : Sélection > Sujet (le modèle se télécharge au premier usage)" : "Installation de rembg échouée (code " + std::to_string(code) + ")");
+    if (code == 5 && subjectInstallResult) ReportModelHub(*subjectInstallResult);
+    else Status(code == 0 ? "Modèle partagé prêt : Sélection > Sujet" : "Installation de rembg échouée (code " + std::to_string(code) + ")");
+    subjectInstallResult.reset();
 }
 
 }  // namespace sx

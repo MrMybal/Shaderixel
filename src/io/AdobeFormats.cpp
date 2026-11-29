@@ -85,7 +85,7 @@ bool ReadAbr(const std::string& path, std::vector<AbrTip>& tips, std::string* er
     auto err = [&](const char* m) { if (error) *error = m; return false; };
     if (data.size() < 4) return err("fichier vide");
     u16 version = r.U16(), sub = r.U16();
-    std::string stem = Narrow(Utf8Path(path).stem().wstring());
+    std::string stem = PathUtf8(Utf8Path(path).stem());
     if (version == 1 || version == 2) {
         for (u16 i = 0; i < sub && !r.fail; ++i) {
             u16 type = r.U16();
@@ -219,7 +219,7 @@ bool ReadPat(const std::string& path, std::vector<PatternImage>& out, std::strin
 // ------------------------------------------------------------------ swatches
 
 bool ReadSwatches(const std::string& path, std::vector<Swatch>& out, std::string* error) {
-    std::string ext = Narrow(Utf8Path(path).extension().wstring());
+    std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
     std::vector<u8> data = ReadFile(path);
     auto err = [&](const char* m) { if (error) *error = m; return false; };
@@ -230,7 +230,11 @@ bool ReadSwatches(const std::string& path, std::vector<Swatch>& out, std::string
             int r, g, b;
             char name[256] = "";
             if (line.empty() || line[0] == '#' || !isdigit((unsigned char)line[0]) && line[0] != ' ') continue;
+#ifdef _WIN32
             int n = sscanf_s(line.c_str(), "%d %d %d %255[^\r\n]", &r, &g, &b, name, (unsigned)sizeof(name));
+#else
+            int n = sscanf(line.c_str(), "%d %d %d %255[^\r\n]", &r, &g, &b, name);
+#endif
             if (n >= 3) out.push_back({n >= 4 ? std::string(name) : "", {r / 255.0f, g / 255.0f, b / 255.0f, 1}});
         }
         return !out.empty() || err("palette vide");

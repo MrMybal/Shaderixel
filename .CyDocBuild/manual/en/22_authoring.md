@@ -3,7 +3,7 @@ id: authoring
 title: Authoring effects and reusable presets
 description: An effect is a .slang shader; a reusable image-graph function is .sxfn JSON.
 section: Create / Custom effects
-order: 21
+order: 160
 revision: 39222f681dd674a9
 ---
 

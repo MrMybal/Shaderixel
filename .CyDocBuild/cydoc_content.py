@@ -151,10 +151,30 @@ def graph_view(path, language, mapping):
             title=french_label(title)
         elif language=='en':
             title=english_label(title)
-        item={'id':key,'title':title,
+        roles={
+            'subinput':('Receives an input of this function.', 'Reçoit une entrée de cette fonction.'),
+            'suboutput':('Exposes a result of this function.', 'Expose un résultat de cette fonction.'),
+            'effect':('Processes image inputs with an effect.', 'Traite les entrées image avec un effet.'),
+            'blend':('Combines image inputs.', 'Combine les entrées image.'),
+            'varget':('Reads a graph variable.', 'Lit une variable du graphe.'),
+            'varset':('Writes a graph variable during execution.', 'Écrit une variable du graphe pendant l’exécution.'),
+            'event':('Starts an explicit execution flow.', 'Démarre un flux d’exécution explicite.'),
+            'action':('Runs an action when its execution input is triggered.', 'Lance une action lorsque son entrée d’exécution est déclenchée.'),
+            'math':('Calculates a typed value.', 'Calcule une valeur typée.'),
+            'value':('Supplies a constant value.', 'Fournit une valeur constante.'),
+            'split':('Separates image channels.', 'Sépare les canaux d’une image.'),
+            'function':('Groups a reusable subgraph.', 'Regroupe un sous-graphe réutilisable.'),
+            'surface':('Supplies a pixel surface.', 'Fournit une surface de pixels.'),
+            'output':('Displays the final image.', 'Affiche l’image finale.'),
+            'reroute':('Routes a connection without processing it.', 'Relaie une connexion sans la traiter.'),
+        }
+        role=roles.get(node['kind'],('Connects the saved inputs and outputs.', 'Relie les entrées et sorties enregistrées.'))
+        item={'id':key,'title':title,'description':role[language=='fr'],
+              'type':'event' if node['kind']=='event' else 'variable' if node['kind'] in ('varget','varset') else 'function',
               'x':float(pos[0]),'y':float(pos[1]),'inputs':incoming[key],
               'outputs':list(outgoing[key].values())}
         if ref and 'effect:'+ref in mapping: item['link']='doc:'+mapping['effect:'+ref]
+        elif 'node:'+node['kind'] in mapping: item['link']='doc:'+mapping['node:'+node['kind']]
         items.append(item)
     return {'id':'function-graph','title':french_label(path.stem) if language=='fr' else english_label(path.stem),'nodes':items,'links':links}
 
@@ -167,7 +187,7 @@ PARENTS = {
  'photo':'color','animation':'documents','trims':'pbr','uv_baker':'paint3d',
  'projection_fluid':'paint3d','rendering':'paint3d','automation':'image_graph',
  'builtin_nodes':'image_graph','shader_authoring':'authoring','effect_editor':'authoring',
- 'libraries':'image_graph','resources':'libraries','tutorials':'getting_started',
+ 'libraries':'image_graph','resources':'libraries',
  'delivery':'export','formats':'export','recovery':'troubleshooting',
  'settings':'workspace','actions':'automation','tools':'workspace','panels':'workspace',
  'plugins_bridge':'automation',
@@ -185,21 +205,31 @@ ROOT_SECTIONS = {
  'export':('Deliver','Livrer'),
  'glossary':('Reference','Référence'),
  'troubleshooting':('Help','Assistance'),
+ 'tutorials':('Learn by doing','Apprendre par la pratique'),
 }
+
+# The introductory route stays separate from reference catalog ordering.
+INTRO_PATH = ('getting_started','workspace','documents','layers','painting','tutorials','export','delivery')
+ROOT_ORDER = {'getting-started':0, 'tutorials':20, 'layers':40, 'image-graph':60,
+              'color':80, 'pbr':100, 'paint3d':120, 'ui-textures':140,
+              'authoring':160, 'ai':180, 'export':200, 'effects':300,
+              'glossary':320, 'troubleshooting':400}
 
 
 def frontmatter(path):
     text=path.read_text(encoding='utf-8')
     head,body=text[4:].split('\n---\n',1)
-    return dict(line.split(': ',1) for line in head.splitlines() if ': ' in line),body.strip()
+    return {key:value.lstrip() for key,value in (line.split(':',1) for line in head.splitlines() if ':' in line)},body.strip()
 
 
-def write_page(ident,title,description,body,language,section,parent=None,order=0,revision=None,filename=None):
-    fields={'id':ident,'title':title,'description':description,'section':section,'order':order}
+def write_page(ident,title,description,body,language,section,parent=None,order=0,revision=None,filename=None,navigation=None,kind=None):
+    fields={'id':ident,'title':title,'description':description,'section':section,'order':ROOT_ORDER.get(ident,order)}
     if parent:fields['parent']=parent
+    if navigation:fields.update(navigation)
+    if kind:fields['kind']=kind
     if revision:fields['revision' if language=='en' else 'sourceRevision']=revision
     path=MANUAL/language/(filename or 'generated-'+ident+'.md')
-    path.write_text('---\n'+'\n'.join(k+': '+str(v).replace('\n',' ') for k,v in fields.items())+'\n---\n\n'+body.strip()+'\n',encoding='utf-8')
+    path.write_text('---\n'+'\n'.join((k+': '+str(v).replace('\n',' ')).rstrip() for k,v in fields.items())+'\n---\n\n'+body.strip()+'\n',encoding='utf-8')
 
 
 def prepare():
@@ -262,7 +292,12 @@ def prepare():
                     if reviewed is None:raise ValueError('Review the French translation: '+page['id'])
                     revision=reviewed
                 fields.update(section=section)
-                write_page(ident,fields['title'],fields['description'],body,language,section,parent,i,revision,path.name)
+                navigation={k:fields[k] for k in ('previous','next') if k in fields}
+                if page['id'] in INTRO_PATH:
+                    step=INTRO_PATH.index(page['id'])
+                    navigation={'previous':mapping[INTRO_PATH[step-1]] if step else '',
+                                'next':mapping[INTRO_PATH[step+1]] if step+1<len(INTRO_PATH) else ''}
+                write_page(ident,fields['title'],fields['description'],body,language,section,parent,i,revision,path.name,navigation,fields.get('kind'))
                 continue
             body=page['body'];heading_index=0;lines=[]
             for line in body.splitlines():
@@ -279,7 +314,7 @@ def prepare():
             if page['kind']=='Functions':
                 parent=function_groups[page['id']]
                 body+='\n\n## '+('Graphe interactif' if french else 'Interactive graph')+' {#graph}\n\n'
-                body+=('Explorez les connexions enregistrées. Ce lecteur ne calcule pas les shaders et ne lance pas les événements des outils.' if french else 'Explore the saved connections. This reader does not calculate shaders or execute tool events.')
+                body+=('Consultez les connexions enregistrées en vue textuelle pour rechercher un nœud, lire son rôle et ses ports, puis choisir Afficher pour le centrer. Explorer le graphe active le déplacement et le zoom : flèches, +/− et Début ; Échap quitte ce mode. En lecture normale, la molette fait défiler le manuel. Ce lecteur ne calcule pas les shaders et ne lance pas les événements des outils.' if french else 'Use the text view to find a saved node, read its role and ports, then choose Show to center it. Explore graph enables panning and zoom: arrows, +/− and Home; Escape leaves that mode. In reading mode, the wheel scrolls the manual. This reader does not calculate shaders or execute tool events.')
                 source=ROOT/'library/functions'/(page['id'][9:]+'.sxfn')
                 body+='\n\n```graph\n'+json.dumps(graph_view(source,language,mapping),ensure_ascii=False)+'\n```'
             if page['kind'] in ('Effects','Functions'):
@@ -287,7 +322,7 @@ def prepare():
                 body+=('Ouvrez une copie du preset dans l’éditeur correspondant pour le modifier. La référence décrit son interface livrée ; vos réglages de document peuvent différer.' if french else 'Open a copy of the preset in its editor to modify it. This reference describes the shipped interface; your document settings can differ.')
             description=next((line for line in body.splitlines() if line.strip() and not line.startswith(('#','-','['))),'')
             revision=fingerprint(data['en'][i]['title']+'\n'+data['en'][i]['body'])
-            write_page(ident,page['title'],description[:200],body,language,'Reference' if not french else 'Référence',parent,i,revision)
+            write_page(ident,page['title'],description[:200],body,language,'Reference' if not french else 'Référence',parent,i,revision,kind='api')
     for name,content in practice_files().items():
         path=WORK/'assets/examples'/(name+'.sxl');path.parent.mkdir(exist_ok=True);path.write_bytes(content)
         ident='practice-'+slug(name)
@@ -322,7 +357,8 @@ def prepare():
     (WORK/'assets/favicon.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#252333"/><path d="M24 8H12a5 5 0 0 0 0 10h8a3 3 0 0 1 0 6H8" fill="none" stroke="#a38aff" stroke-width="4"/></svg>')
     ROUTES.write_text(header(data,mapping),encoding='utf-8')
     CONFIG.write_text(json.dumps(config,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-    coverage={'reader':'CyDoc','revision':'6ddf9a582defb2f11fbb3f992afef6f98dcadc93','languages':['en','fr'],'pagesPerLanguage':len(data['en']),
+    dependency=json.loads((ROOT/'cmake/dependencies.json').read_text(encoding='utf-8'))['cydoc']
+    coverage={'reader':'CyDoc','revision':dependency['revision'],'version':dependency['version'],'languages':['en','fr'],'pagesPerLanguage':len(data['en']),
               'catalogs':{kind:sum(p['kind']==kind for p in data['en']) for kind in sorted({p['kind'] for p in data['en']})},
               'illustrations':len(media_assets(data)),'practiceDocuments':len(practice_files()),
               'panelsAndDialogs':len(panel_catalog()),'modules':config['modules']}

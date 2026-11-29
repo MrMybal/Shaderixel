@@ -3,7 +3,9 @@ id: export
 title: Export and delivery
 description: Save the native project first.
 section: Deliver
-order: 15
+order: 200
+previous: tutorials
+next: delivery
 revision: 1d81da314fcf2b2e
 ---
 

@@ -7,8 +7,12 @@
 #include "ui/Filter.h"
 #include "ui/Theme.h"
 
+#ifdef _WIN32
 #include <ShlObj.h>
+#endif
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 #include <filesystem>
@@ -315,8 +319,7 @@ SxHost MakeHost() {
 SxHost gHost;
 
 std::string UserPluginDir() {
-    const char* la = getenv("LOCALAPPDATA");
-    return la ? std::string(la) + "\\Shaderixel\\Plugins" : std::string();
+    return UserDataDirectory("Plugins");
 }
 }  // namespace
 
@@ -334,7 +337,7 @@ std::string App::PluginWorkspace(const std::string& plugin) {
 }
 
 std::vector<std::string> App::PluginDirs() {
-    std::vector<std::string> dirs = {ExeDir() + "\\plugins"};
+    std::vector<std::string> dirs = {ExeDir() + "/plugins"};
     if (const char* t = getenv("SX_PLUGINDIR"); t && *t) dirs.push_back(t);  // tests, development
     else if (std::string u = UserPluginDir(); !u.empty()) dirs.push_back(u);
     return dirs;
@@ -344,12 +347,12 @@ void App::InitPlugins() {
     gApp = this;
     gHost = MakeHost();
     // Disabled plugins (by id), kept next to the settings.
-    std::ifstream f(Utf8Path(Narrow(Utf8Path(settingsPath).parent_path().wstring()) + "\\plugins_disabled.txt"));
+    std::ifstream f(Utf8Path(PathUtf8(Utf8Path(settingsPath).parent_path()) + "/plugins_disabled.txt"));
     for (std::string line; std::getline(f, line);)
         if (!line.empty()) pluginsDisabled.insert(line);
     {
         std::string text;
-        if (!ReadTextFile(Narrow(Utf8Path(settingsPath).parent_path().wstring()) + "\\plugins_settings.json", text) || !Json::Parse(text, pluginSettings) || !pluginSettings.IsObject())
+        if (!ReadTextFile(PathUtf8(Utf8Path(settingsPath).parent_path()) + "/plugins_settings.json", text) || !Json::Parse(text, pluginSettings) || !pluginSettings.IsObject())
             pluginSettings = Json::Object();
     }
     ScanPlugins();
@@ -365,13 +368,13 @@ void App::ScanPlugins() {
         std::error_code ec;
         for (auto& e : fs::directory_iterator(Utf8Path(root), ec)) {
             if (!e.is_directory()) continue;
-            const std::string dir = Narrow(e.path().wstring());
+            const std::string dir = PathUtf8(e.path());
             std::string text;
             Json m;
-            if (!ReadTextFile(dir + "\\plugin.json", text) || !Json::Parse(text, m) || !m.IsObject()) continue;
+            if (!ReadTextFile(dir + "/plugin.json", text) || !Json::Parse(text, m) || !m.IsObject()) continue;
             PluginEntry p;
             p.dir = dir;
-            p.id = m["id"].S(Narrow(e.path().filename().wstring()));
+            p.id = m["id"].S(PathUtf8(e.path().filename()));
             bool dup = false;
             for (auto& q : plugins) dup |= q.id == p.id;
             if (dup) continue;  // the first folder wins (package before user)
@@ -379,13 +382,23 @@ void App::ScanPlugins() {
             p.version = m["version"].S("");
             p.author = m["author"].S("");
             p.description = m["description"].S("");
+#ifdef _WIN32
             p.dll = m["dll"].S("");
-            for (const Json& c : m["panels"].Elements())
-                if (!c["title"].S("").empty() && !c["run"].S("").empty()) p.panels.push_back({c["title"].S(""), c["run"].S("")});
-            for (const Json& c : m["commands"].Elements()) {
-                if (c["menu"].S("").empty() || c["run"].S("").empty()) continue;
-                p.scripts.push_back({c["menu"].S(""), c["run"].S(""), c["description"].S("")});
-            }
+#else
+            p.dll = m["library"]["linux"].S("");
+            if(p.dll.empty() && !m["dll"].S("").empty())p.error="Windows plugin: rebuild this plugin for Linux and declare library.linux";
+#endif
+            const auto command=[](const Json& item) {
+#ifdef _WIN32
+                return item["run"].S("");
+#else
+                return item["run_linux"].S(item["run"].S(""));
+#endif
+            };
+            for(const Json& item:m["panels"].Elements())
+                if(!item["title"].S("").empty()&&!command(item).empty())p.panels.push_back({item["title"].S(""),command(item)});
+            for(const Json& item:m["commands"].Elements())
+                if(!item["menu"].S("").empty()&&!command(item).empty())p.scripts.push_back({item["menu"].S(""),command(item),item["description"].S("")});
             p.enabled = !pluginsDisabled.count(p.id);
             plugins.push_back(std::move(p));
         }
@@ -394,11 +407,14 @@ void App::ScanPlugins() {
 
 bool App::LoadPlugin(PluginEntry& p) {
     if (p.loaded) return true;
+#ifndef _WIN32
+    if(p.dll.empty() && p.error.starts_with("Windows plugin:"))return false;
+#endif
     p.error.clear();
     if (!p.dll.empty()) {
         // A copy is loaded: the original can be rebuilt meanwhile (then "Recharger").
-        const std::string src = p.dir + "\\" + p.dll;
-        const std::string copy = PluginWorkspace(p.id) + "\\" + std::to_string(GetTickCount64()) + "_" + p.dll;
+        const std::string src = p.dir + "/" + p.dll;
+        const std::string copy = PluginWorkspace(p.id) + "/" + std::to_string(GetTickCount64()) + "_" + p.dll;
         std::error_code ec;
         fs::copy_file(Utf8Path(src), Utf8Path(copy), fs::copy_options::overwrite_existing, ec);
         if (ec) { p.error = "DLL introuvable : " + p.dll; return false; }
@@ -531,7 +547,7 @@ void App::UpdatePlugins() {
         for (auto& p : plugins) {
             if (!p.loaded || p.dll.empty()) continue;
             std::error_code ec;
-            const long long t = (long long)fs::last_write_time(Utf8Path(p.dir + "\\" + p.dll), ec).time_since_epoch().count();
+            const long long t = (long long)fs::last_write_time(Utf8Path(p.dir + "/" + p.dll), ec).time_since_epoch().count();
             if (ec || t == p.dllTime) continue;
             UnloadPlugin(p);
             LoadPlugin(p);
@@ -554,7 +570,7 @@ void App::UpdatePlugins() {
         }
         if (pluginSettingsDirty) {
             pluginSettingsDirty = false;
-            std::ofstream(Utf8Path(Narrow(Utf8Path(settingsPath).parent_path().wstring()) + "\\plugins_settings.json"), std::ios::binary) << pluginSettings.Dump(1);
+            std::ofstream(Utf8Path(PathUtf8(Utf8Path(settingsPath).parent_path()) + "/plugins_settings.json"), std::ios::binary) << pluginSettings.Dump(1);
         }
     }
     // Pixel reads: converted to the asked format, then given to the plugin.
@@ -624,7 +640,7 @@ void App::RunPluginScript(const PluginEntry& p, const PluginEntry::Script& s) {
     // The command line runs in the plugin folder; the bridge address and a token are in the environment.
     if (!bridge.Running()) bridge.Start(ExeDir() + "/Shaderixel");
     static int runCount = 0;
-    const std::string log = PluginWorkspace(p.id) + "\\run_" + std::to_string(++runCount % 8) + ".log";  // each run its own output
+    const std::string log = PluginWorkspace(p.id) + "/run_" + std::to_string(++runCount % 8) + ".log";  // each run its own output
     SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
     HANDLE out = CreateFileW(Utf8Path(log).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     std::wstring env;
@@ -778,7 +794,7 @@ void App::DrawPluginManager() {
     if (ImGui::Button("Installer depuis un .zip...")) {
         const std::string zip = platform::OpenFileDialog(hwnd, L"Plugin Shaderixel (*.zip)\0*.zip\0");
         std::string err;
-        if (!zip.empty()) Status(InstallPluginZip(zip, &err) ? "Plugin installé : " + Narrow(Utf8Path(zip).stem().wstring()) : "Installation impossible : " + err);
+        if (!zip.empty()) Status(InstallPluginZip(zip, &err) ? "Plugin installé : " + PathUtf8(Utf8Path(zip).stem()) : "Installation impossible : " + err);
     }
     ui::HelpTooltip("Une archive contenant un dossier de plugin (plugin.json) : copiée dans votre dossier de plugins et chargée.\nGlisser le .zip sur la fenêtre de Shaderixel fait de même.");
     ImGui::SameLine();
@@ -806,7 +822,7 @@ void App::DrawPluginManager() {
     ui::HelpTooltip("Un squelette prêt à modifier dans votre dossier de plugins.");
     ImGui::SameLine();
     if (ImGui::Button("SDK et exemples")) {
-        const std::wstring sdk = Utf8Path(ExeDir()).wstring() + L"\\SDK";
+        const std::wstring sdk = Utf8Path(ExeDir()).wstring() + L"/SDK";
         ShellExecuteW(nullptr, L"open", sdk.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::Checkbox("Rechargement automatique (développement)", &pluginAutoReload);
@@ -860,7 +876,7 @@ void App::DrawPluginManager() {
         }
         ImGui::EndTable();
         if (changed) {
-            std::ofstream f(Utf8Path(Narrow(Utf8Path(settingsPath).parent_path().wstring()) + "\\plugins_disabled.txt"), std::ios::binary);
+            std::ofstream f(Utf8Path(PathUtf8(Utf8Path(settingsPath).parent_path()) + "/plugins_disabled.txt"), std::ios::binary);
             for (auto& id : pluginsDisabled) f << id << "\n";
         }
     }
@@ -873,7 +889,7 @@ bool App::InstallPluginZip(const std::string& zip, std::string* error) {
     // Extracted in a temporary folder (Windows' tar), the folder with plugin.json copied to the user's plugins.
     const std::string user = PluginDirs().size() > 1 ? PluginDirs()[1] : std::string();
     if (user.empty()) { if (error) *error = "dossier utilisateur introuvable"; return false; }
-    const std::string tmp = PluginWorkspace("install") + "\\" + std::to_string(GetTickCount64());
+    const std::string tmp = PluginWorkspace("install") + "/" + std::to_string(GetTickCount64());
     std::error_code ec;
     fs::create_directories(Utf8Path(tmp), ec);
     std::wstring cmd = L"tar -xf \"" + Utf8Path(zip).wstring() + L"\" -C \"" + Utf8Path(tmp).wstring() + L"\"";
@@ -899,8 +915,8 @@ bool App::InstallPluginZip(const std::string& zip, std::string* error) {
     if (found.empty()) { if (error) *error = "pas de plugin.json dans l'archive"; return false; }
     std::string text;
     Json m;
-    if (!ReadTextFile(Narrow((found / "plugin.json").wstring()), text) || !Json::Parse(text, m)) { if (error) *error = "plugin.json invalide"; return false; }
-    std::string folder = m["name"].S(Narrow(Utf8Path(zip).stem().wstring()));
+    if (!ReadTextFile(PathUtf8((found / "plugin.json")), text) || !Json::Parse(text, m)) { if (error) *error = "plugin.json invalide"; return false; }
+    std::string folder = m["name"].S(PathUtf8(Utf8Path(zip).stem()));
     for (auto& c : folder) if (strchr("\\/:*?\"<>|", c) || (unsigned char)c < 32) c = '_';
     // No empty, "." or ".." folder (it would replace the plugins folder itself or its parent).
     while (!folder.empty() && (folder.back() == '.' || folder.back() == ' ')) folder.pop_back();
@@ -943,9 +959,9 @@ bool App::CreatePluginSkeleton(const std::string& name, int kind, std::string* d
     fs::create_directories(dir, ec);
     auto write = [&](const char* file, const std::string& text) { std::ofstream(dir / file, std::ios::binary) << text; };
     // SDK: next to the exe (package) or in the repository (development).
-    std::string sdk = ExeDir() + "\\SDK";
-    if (!fs::exists(Utf8Path(sdk))) sdk = ExeDir() + "\\..\\..\\sdk";
-    const std::string sdkInc = Narrow(fs::weakly_canonical(Utf8Path(sdk) / "include", ec).wstring());
+    std::string sdk = ExeDir() + "/SDK";
+    if (!fs::exists(Utf8Path(sdk))) sdk = ExeDir() + "/../../sdk";
+    const std::string sdkInc = PathUtf8(fs::weakly_canonical(Utf8Path(sdk) / "include", ec));
     Json m = Json::Object();
     m["id"] = id;
     m["name"] = name;
@@ -1051,7 +1067,7 @@ extern "C" SX_PLUGIN_EXPORT int sx_plugin_load(const SxHost* host, SxPlugin*) {
                               "(puis cochez « Rechargement automatique » pour retrouver vos modifications à chaque compilation).\n");
     }
     write("plugin.json", m.Dump(1));
-    if (dirOut) *dirOut = Narrow(dir.wstring());
+    if (dirOut) *dirOut = PathUtf8(dir);
     const size_t before = plugins.size();
     ScanPlugins();
     for (size_t i = before; i < plugins.size(); ++i)
@@ -1175,7 +1191,7 @@ void App::StartScriptPanel(ScriptPanel& sp) {
         env.push_back(L'\0');
     }
     // Errors of the program go to a log (its stdout is the protocol).
-    const std::string log = PluginWorkspace(sp.plugin) + "\\panel_errors.log";
+    const std::string log = PluginWorkspace(sp.plugin) + "/panel_errors.log";
     HANDLE errW = CreateFileW(Utf8Path(log).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     STARTUPINFOW si = {sizeof(si)};
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
@@ -1277,7 +1293,7 @@ void App::DrawScriptPanel(ScriptPanel& sp) {
             DWORD code = 0;
             GetExitCodeProcess(sp.process, &code);
             std::string err;
-            ReadTextFile(PluginWorkspace(sp.plugin) + "\\panel_errors.log", err);
+            ReadTextFile(PluginWorkspace(sp.plugin) + "/panel_errors.log", err);
             sp.error = "le programme s'est arrêté (code " + std::to_string(code) + ")" + (err.empty() ? "" : " :\n" + err.substr(err.size() > 600 ? err.size() - 600 : 0));
             CloseHandle(sp.process);
             sp.process = nullptr;

@@ -177,7 +177,7 @@ void App::PollBake() {
     if (B.exportPng && !B.exportDir.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(Utf8Path(B.exportDir), ec);
-        std::string stem = v.doc->path.empty() ? std::string("Bake") : Narrow(Utf8Path(v.doc->path).stem().wstring());
+        std::string stem = v.doc->path.empty() ? std::string("Bake") : PathUtf8(Utf8Path(v.doc->path).stem());
         auto write = [&](const std::vector<float>& img, int ch, const char* suffix) {
             if (img.empty()) return;
             std::vector<u8> px((size_t)r.size * r.size * 4, 255);
@@ -299,7 +299,7 @@ void App::DrawBakerWindow() {
         ImGui::SameLine();
         if (ImGui::Button("...##bakedir")) {
             std::string f = platform::SaveFileDialog(hwnd, L"Dossier des cartes (nom au choix)\0*.png\0", L"png");
-            if (!f.empty()) B.exportDir = Narrow(Utf8Path(f).parent_path().wstring());
+            if (!f.empty()) B.exportDir = PathUtf8(Utf8Path(f).parent_path());
         }
     }
     ImGui::EndDisabled();

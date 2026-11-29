@@ -1,12 +1,18 @@
 #include "io/TextureExportPlan.h"
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <set>
 
 namespace sx::texexport {
 namespace {
 struct WindowsFileLess {
     bool operator()(const std::wstring& a, const std::wstring& b) const {
+#ifdef _WIN32
         return CompareStringOrdinal(a.data(), (int)a.size(), b.data(), (int)b.size(), TRUE) == CSTR_LESS_THAN;
+#else
+        auto lower=[](std::wstring s){for(auto& c:s)c=std::towlower(c);return s;};return lower(a)<lower(b);
+#endif
     }
 };
 constexpr int dx[] = {-1,0,1,-1,1,-1,0,1}, dy[] = {-1,-1,-1,0,0,1,1,1};
@@ -49,15 +55,15 @@ std::string PlanOutputs(const std::vector<std::pair<std::string, Rect>>& parts, 
             if (file.empty()) return "Nom de fichier vide.";
             file += ext;
             const auto path = Utf8Path(file).make_preferred();
-            if (path.has_root_path() || std::any_of(path.begin(), path.end(), [](const auto& part){ return !ValidComponent(part.native()); }))
+            if (path.has_root_path() || std::any_of(path.begin(), path.end(), [](const auto& part){ return !ValidComponent(Widen(PathUtf8(part))); }))
                 return "Nom de fichier invalide : " + file;
             const auto normalized = path.lexically_normal();
-            if (directories.contains(normalized.native()) || !names.insert(normalized.native()).second)
+            if (directories.contains(Widen(PathUtf8(normalized))) || !names.insert(Widen(PathUtf8(normalized))).second)
                 return "Plusieurs sorties utilisent « " + file + " ». Modifiez le motif, le nom du matériau ou celui de la carte.";
             for (auto parent = normalized.parent_path(); !parent.empty(); parent = parent.parent_path()) {
-                if (names.contains(parent.native()))
-                    return "Un fichier et un dossier portent le même nom : " + Narrow(parent.wstring());
-                directories.insert(parent.native());
+                if (names.contains(Widen(PathUtf8(parent))))
+                    return "Un fichier et un dossier portent le même nom : " + PathUtf8(parent);
+                directories.insert(Widen(PathUtf8(parent)));
             }
             result.push_back({p, m, std::move(file)});
         }

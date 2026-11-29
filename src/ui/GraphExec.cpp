@@ -675,7 +675,7 @@ void App::UpdateExec() {
             if (p.extension().empty()) p += L".png";
             std::error_code ec;
             std::filesystem::create_directories(p.parent_path(), ec);
-            toolExports.push_back({rd.ExportRGBA8(*ctx, tex), Narrow(p.wstring())});
+            toolExports.push_back({rd.ExportRGBA8(*ctx, tex), PathUtf8(p)});
             follow(0);
         } else {
             follow(0);

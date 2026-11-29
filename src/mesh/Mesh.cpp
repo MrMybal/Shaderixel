@@ -93,7 +93,7 @@ bool SaveObj(const std::string& path, const MeshData& m, bool original, std::str
         library.replace_extension(".mtl");
         std::ofstream mtl(library, std::ios::binary);
         if (!mtl) { if (error) *error = "écriture MTL impossible"; return false; }
-        f << "mtllib " << Narrow(library.filename().wstring()) << "\n";
+        f << "mtllib " << PathUtf8(library.filename()) << "\n";
         for (const auto& material : m.materials) {
             std::string name = material.name.empty() ? "Materiau" + std::to_string(materialNames.size()+1) : material.name;
             for (char& c : name) if (c == '\n' || c == '\r') c = ' ';
@@ -163,7 +163,7 @@ bool LoadObj(const std::string& path, MeshData& out, std::string* error) {
     std::vector<float2> uvs;
     std::unordered_map<ObjCorner, u32, ObjCornerHash> dedup;
     out = MeshData{};
-    out.name = Narrow(Utf8Path(path).stem().wstring());
+    out.name = PathUtf8(Utf8Path(path).stem());
     bool hasNormals = false;
     std::vector<u8> vertexHasUv, missingUvs;
     std::string line;
@@ -195,7 +195,7 @@ bool LoadObj(const std::string& path, MeshData& out, std::string* error) {
                 std::getline(ms >> std::ws, rest);
                 size_t sp = rest.find_last_of(' ');  // options (-bm ...) before the file name
                 std::string tex = rest[0] == '-' && sp != std::string::npos ? rest.substr(sp + 1) : rest;
-                m->baseColorPath = Narrow((mp.parent_path() / Utf8Path(tex)).wstring());
+                m->baseColorPath = PathUtf8((mp.parent_path() / Utf8Path(tex)));
             }
         }
     };

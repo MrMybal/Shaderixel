@@ -105,7 +105,7 @@ void App::DrawTextStylesPanel() {
         ImGui::PushID("cedit");
         ImGui::InputText("Nom", &cur->name);
         TrackUndo("Renommer le style");
-        std::string fname = cur->font.empty() ? "(police du calque)" : Narrow(Utf8Path(cur->font).stem().wstring());
+        std::string fname = cur->font.empty() ? "(police du calque)" : PathUtf8(Utf8Path(cur->font).stem());
         if (ImGui::BeginCombo("Police", fname.c_str(), ImGuiComboFlags_HeightLarge)) {
             if (ImGui::Selectable("(police du calque)", cur->font.empty())) cur->font.clear();
             ImGui::InputTextWithHint("##ff", "Filtrer...", fontFilter, sizeof(fontFilter));

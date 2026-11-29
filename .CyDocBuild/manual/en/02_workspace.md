@@ -5,6 +5,8 @@ description: The canvas displays the document result.
 section: Handbook
 order: 1
 parent: getting-started
+previous: getting-started
+next: documents
 revision: c59728de2eab8d0c
 ---
 

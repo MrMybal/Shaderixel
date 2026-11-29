@@ -25,7 +25,7 @@ Json App::UnrealSettings(Document& d) {
     Json u;
     if (d.unrealSettings.empty() || !Json::Parse(d.unrealSettings, u) || !u.IsObject()) u = Json::Object();
     const Json& c = u;
-    std::string stem = d.path.empty() ? d.Name() : Narrow(Utf8Path(d.path).stem().wstring());
+    std::string stem = d.path.empty() ? d.Name() : PathUtf8(Utf8Path(d.path).stem());
     if (auto p = stem.find(" (3D)"); p != std::string::npos) stem.erase(p);
     if (!c.Has("name")) u["name"] = AssetSafe(stem);
     if (!c.Has("contentFolder")) u["contentFolder"] = std::string("/Game/Shaderixel/") + c["name"].S();
@@ -147,7 +147,7 @@ void App::DrawUnrealExportDialog() {
     if (ImGui::Button("Exporter...", ImVec2(140 * dpi, 0))) {
         std::string f = platform::SaveFileDialog(hwnd, L"Description de matériau Shaderixel (*.sxmat.json)\0*.sxmat.json\0", L"sxmat.json");
         if (!f.empty()) {
-            ExportForUnreal(*v, Narrow(Utf8Path(f).parent_path().wstring()));
+            ExportForUnreal(*v, PathUtf8(Utf8Path(f).parent_path()));
             unrealDialog = false;
         }
     }

@@ -30,6 +30,8 @@ Le CLI est un exécutable console. L’aide, la version et la recherche d’inst
 
 Le serveur écoute sur `127.0.0.1`. Il expose MCP Streamable HTTP sur `/mcp` et l’API JSON du CLI sur `/v1`. **Copier la configuration MCP** fournit l’URL et ajoute un en-tête `Authorization` quand le profil exige un jeton. Le descripteur privé `%LOCALAPPDATA%\Shaderixel\Mcp\instance-PID.json` permet au CLI de choisir l’instance et de lire son jeton quand il existe. `SHADERIXEL_MCP_STATE_DIR` permet aux intégrateurs et aux tests de choisir un autre dossier d’état absolu. Les requêtes comportant un en-tête `Origin` sont refusées.
 
+Le même serveur publie `GET /.well-known/cymcp` sans jeton dans tous les profils. Cette annonce contient uniquement `protocol: "mcp"`, `name: "Shaderixel"`, la version du serveur MCP (celle du SDK), `path: "/mcp"` et `requiresToken` selon le profil actif. Elle ne contient ni secrets ni catalogue d’outils et n’est pas mise en cache. CyMCPHub gère le scan des ports et peut identifier un serveur protégé avant authentification. `/mcp` utilise son handler MCP dédié ; l’API `/v1` conserve les droits du profil et ses commandes existantes.
+
 | Profil MCP | Connexion | Opérations |
 | --- | --- | --- |
 | Free (par défaut) | Adresse seule | Toutes les opérations exposées |
@@ -73,13 +75,20 @@ Le cache de découverte a un TTL de 30 secondes. Le journal de changements du SD
 
 ## Build et vérification locale
 
-`build.bat Release` compile à partir du dépôt frère `CyMCPSDK`. Pour choisir un autre dossier, configure CMake avec `-DSX_CYMCP_SOURCE_DIR=CHEMIN`. Cette version embarque CyMCPSDK `0.7.2` au commit `e562c731a146d599e3404718ea8414bb5b96b66d`. CMake récupère la même révision sur GitHub si les sources locales sont absentes. `ShaderixelCli.exe version` indique la révision réellement compilée.
+`build.bat Release` compile à partir du dépôt frère `CyMCPSDK`. Pour choisir un autre dossier, configure CMake avec `-DSX_CYMCP_SOURCE_DIR=CHEMIN`. Cette version utilise CyMCPSDK `0.7.5` au commit `35d2d4fd85982d3d0ba278594e85fa37f325b4f2`, avec les corrections de découverte locale. CMake récupère cette révision sur GitHub si les sources locales sont absentes. `ShaderixelCli.exe version` indique la révision réellement compilée.
+
+Le transport HTTP nécessite une installation de développement libcurl avec TLS. CMake reconnaît l’installation Windows locale du SDK (`.tools/curl/windows-x64`) si elle existe. Sinon, fournis `-DCURL_ROOT=CHEMIN` ou `-DCMAKE_PREFIX_PATH=CHEMIN`. La compilation locale utilise libcurl statique avec Schannel ; pour une autre distribution, fournir les DLL et notices des dépendances TLS choisies. La licence curl est copiée dans `cymcp-licenses` et dans le paquet Shaderixel.
 
 ```powershell
+# Depuis un terminal développeur Visual Studio, activer le probe SDK :
+cmake -S . -B build/Release -G Ninja -DCMAKE_BUILD_TYPE=Release -DSX_BUILD_MCP_TESTS=ON
+cmake --build build/Release --target Shaderixel ShaderixelVk ShaderixelCli ShaderixelMcpProbe
 python tools/mcp/test_shaderixel_mcp.py build/Release
 python tools/mcp/test_shaderixel_mcp.py build/Release --backend vulkan
+# Optionnel : vérifier aussi la découverte réelle des ports dans CyMCPHub.
+python tools/mcp/test_shaderixel_mcp.py build/Release --hub D:/_Project/CyMCPHub/build/Release/CyMCPHubMcp.exe
 python tools/mcp/test_shaderixel_controls.py build/Release
 python tools/mcp/test_shaderixel_controls.py build/Release --backend vulkan
 ```
 
-Le test local lance des copies isolées de Shaderixel et un fournisseur HTTP simulé. Il vérifie les permissions, les opérations métier, le rendu par morceaux, le chat progressif, l’annulation et la restauration. Pour agir avec un outil d’une autre application, utilise le client MCP de cette application ou un client externe configuré. Le chat intégré ne charge pas de catalogues distants dans cette intégration.
+Le test local lance des copies isolées de Shaderixel et un fournisseur HTTP simulé. Il vérifie l’annonce publique, `probe_local_mcp`, les quatre profils enregistrés et les anciens réglages sans profil, les permissions de `/mcp` et `/v1`, les opérations métier, le rendu par morceaux, le chat progressif, l’annulation et la restauration. Pour agir avec un outil d’une autre application, utilise le client MCP de cette application ou un client externe configuré. Le chat intégré ne charge pas de catalogues distants dans cette intégration.

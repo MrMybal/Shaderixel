@@ -49,7 +49,7 @@ const char* kInterp[] = {"au plus proche", "bilinéaire", "bicubique"};
 
 std::string DirOf(const std::string& path) {
     auto p = Utf8Path(path).parent_path();
-    return Narrow(p.wstring());
+    return PathUtf8(p);
 }
 
 std::string Fmt(const char* f, ...) {
@@ -636,7 +636,7 @@ int App::ExecActionStep(DocView& v, const ActionStep& s) {
             if (!R.exportFolder.empty()) folder = R.exportFolder;  // batch destination wins
             // In a batch, the name comes from its pattern, with the sizes as they are now ({l} {h}).
             std::string stem = batch.running && batch.view == &v ? BatchName(batch.index, &d)
-                             : !R.exportStem.empty() ? R.exportStem : d.path.empty() ? d.Name() : Narrow(Utf8Path(d.path).stem().wstring());
+                             : !R.exportStem.empty() ? R.exportStem : d.path.empty() ? d.Name() : PathUtf8(Utf8Path(d.path).stem());
             if (folder.empty()) folder = d.path.empty() ? DirOf(settingsPath) : DirOf(d.path);
             std::string out = folder + "/" + stem + p["suffix"].S() + "." + fmt;
             WriteImageAs(v, out, fmt, p["quality"].I(92));
@@ -729,12 +729,12 @@ std::vector<std::string> App::BatchScan() const {
     }
     static const char* exts[] = {".png", ".jpg", ".jpeg", ".bmp", ".tga", ".psd", ".hdr", ".exr", ".sxl", ".gif", ".tif", ".tiff", ".webp"};
     auto consider = [&](const std::filesystem::path& p) {
-        std::string e = Lower(Narrow(p.extension().wstring()));
+        std::string e = Lower(PathUtf8(p.extension()));
         bool image = IsRawExtension(e);
         for (auto* x : exts) image |= e == x;
         if (!image) return;
         if (!want.empty() && std::find(want.begin(), want.end(), e) == want.end() && !(e == ".jpeg" && std::find(want.begin(), want.end(), ".jpg") != want.end())) return;
-        out.push_back(Narrow(p.wstring()));
+        out.push_back(PathUtf8(p));
     };
     std::error_code ec;
     if (B.source.empty()) return out;
@@ -752,8 +752,8 @@ std::string App::BatchName(size_t i, const Document* d) const {
     auto& B = batch;
     const std::string file = i < B.files.size() ? B.files[i] : "";
     auto fp = Utf8Path(file);
-    std::string stem = B.sourceKind == 1 && d ? (d->path.empty() ? d->Name() : Narrow(Utf8Path(d->path).stem().wstring())) : Narrow(fp.stem().wstring());
-    std::string ext = Lower(Narrow(fp.extension().wstring()));
+    std::string stem = B.sourceKind == 1 && d ? (d->path.empty() ? d->Name() : PathUtf8(Utf8Path(d->path).stem())) : PathUtf8(fp.stem());
+    std::string ext = Lower(PathUtf8(fp.extension()));
     if (!ext.empty() && ext[0] == '.') ext.erase(0, 1);
     char date[16] = "";
     {
@@ -766,7 +766,7 @@ std::string App::BatchName(size_t i, const Document* d) const {
     snprintf(n3, sizeof(n3), "%03zu", i + 1);
     const std::pair<const char*, std::string> tok[] = {
         {"{nom}", stem}, {"{n3}", n3}, {"{n}", std::to_string(i + 1)}, {"{l}", d ? std::to_string(d->Width()) : "L"}, {"{h}", d ? std::to_string(d->Height()) : "H"},
-        {"{dossier}", Narrow(fp.parent_path().filename().wstring())}, {"{ext}", ext}, {"{date}", date}};
+        {"{dossier}", PathUtf8(fp.parent_path().filename())}, {"{ext}", ext}, {"{date}", date}};
     std::string r = B.pattern.empty() ? "{nom}" : B.pattern;
     for (auto& [k, v] : tok)
         for (size_t at; (at = r.find(k)) != std::string::npos;) r.replace(at, strlen(k), v);
@@ -782,7 +782,8 @@ std::string App::BatchFolder(size_t i, const Document* d) const {
     std::string folder = B.dest;
     if (B.keepTree && B.subfolders) {
         auto rel = Utf8Path(file).parent_path().lexically_relative(Utf8Path(B.source));
-        std::string r = Narrow(rel.generic_wstring());
+        const auto bytes=rel.generic_u8string();
+        std::string r(bytes.begin(),bytes.end());
         if (!r.empty() && r != "." && r.rfind("..", 0) != 0) folder += "/" + r;
     }
     return folder;
@@ -897,7 +898,7 @@ void App::UpdateBatch() {
         }
         std::string ext = kBatchExt[std::clamp(B.format, 0, 8)];
         if (B.format == 7) {
-            ext = Lower(Narrow(Utf8Path(file).extension().wstring()));
+            ext = Lower(PathUtf8(Utf8Path(file).extension()));
             if (!ext.empty()) ext.erase(0, 1);
             if (ext == "jpeg") ext = "jpg";
             if (ext == "tiff") ext = "tif";

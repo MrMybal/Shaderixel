@@ -14,6 +14,10 @@
 
 #include <algorithm>
 #include <cstring>
+#ifndef _WIN32
+#include <SDL.h>
+#include <SDL_vulkan.h>
+#endif
 
 namespace sx::gpu {
 
@@ -101,7 +105,14 @@ bool Device::Init(HWND window) {
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "Shaderixel";
     app.apiVersion = VK_API_VERSION_1_3;
+#ifdef _WIN32
     std::vector<const char*> exts = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+#else
+    unsigned extCount = 0;
+    if (!SDL_Vulkan_GetInstanceExtensions(hwnd, &extCount, nullptr)) { Log("SDL Vulkan: %s", SDL_GetError()); return false; }
+    std::vector<const char*> exts(extCount);
+    SDL_Vulkan_GetInstanceExtensions(hwnd, &extCount, exts.data());
+#endif
     std::vector<const char*> layers;
     if (GetEnvironmentVariableA("SX_VK_VALIDATION", nullptr, 0) > 0) {
         u32 n = 0;
@@ -121,10 +132,14 @@ bool Device::Init(HWND window) {
     if (vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS) { Log("vkCreateInstance failed (Vulkan 1.3 driver?)"); return false; }
     volkLoadInstance(instance);
 
+#ifdef _WIN32
     VkWin32SurfaceCreateInfoKHR sci = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
     sci.hinstance = GetModuleHandleW(nullptr);
     sci.hwnd = hwnd;
     VK_CHECK(vkCreateWin32SurfaceKHR(instance, &sci, nullptr, &surface));
+#else
+    if (!SDL_Vulkan_CreateSurface(hwnd, instance, &surface)) { Log("SDL Vulkan surface: %s", SDL_GetError()); return false; }
+#endif
 
     // Physical device: prefer a discrete GPU with a graphics+compute queue that can present.
     u32 count = 0;
@@ -429,6 +444,7 @@ bool Device::InitImGui() {
     init.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
     init.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &swapFormat;
     // Secondary viewports (panels / windows outside the main window): Win32 surfaces.
+#ifdef _WIN32
     ImGui::GetPlatformIO().Platform_CreateVkSurface = [](ImGuiViewport* vp, ImU64 inst, const void* alloc, ImU64* out) -> int {
         VkWin32SurfaceCreateInfoKHR sci = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
         sci.hinstance = GetModuleHandleW(nullptr);
@@ -438,6 +454,7 @@ bool Device::InitImGui() {
         *out = (ImU64)s;
         return (int)r;
     };
+#endif
     return ImGui_ImplVulkan_Init(&init);
 }
 

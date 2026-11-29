@@ -152,8 +152,8 @@ void App::ExportAsRun(DocView& v, const std::string& basePath) {
     auto p = Utf8Path(basePath);
     auto J = std::make_shared<ExportAsJob>();
     J->view = &v;
-    J->dir = Narrow(p.parent_path().wstring());
-    const std::string stem = Narrow(p.stem().wstring());
+    J->dir = PathUtf8(p.parent_path());
+    const std::string stem = PathUtf8(p.stem());
     const char* ext = kExportFormats[std::clamp(E.format, 0, 4)];
     J->format = E.format;
     J->quality = E.quality;

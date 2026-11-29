@@ -1,3 +1,30 @@
 // Application resources: icon (exe, window) and the logo shown in the UI.
 1 ICON "shaderixel.ico"
 2 RCDATA "logo.png"
+
+#include <winver.h>
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION SX_VERSION_MAJOR,SX_VERSION_MINOR,SX_VERSION_PATCH,0
+ PRODUCTVERSION SX_VERSION_MAJOR,SX_VERSION_MINOR,SX_VERSION_PATCH,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS VS_FF_PRERELEASE
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+  BLOCK "040904b0"
+  BEGIN
+   VALUE "CompanyName", "MrMybal\0"
+   VALUE "FileDescription", "Shaderixel image editor\0"
+   VALUE "FileVersion", SX_APP_VERSION "\0"
+   VALUE "ProductName", "Shaderixel\0"
+   VALUE "ProductVersion", SX_APP_VERSION "\0"
+   VALUE "LegalCopyright", "Copyright (c) 2026 MrMybal and Shaderixel contributors\0"
+  END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+  VALUE "Translation", 0x0409, 1200
+ END
+END

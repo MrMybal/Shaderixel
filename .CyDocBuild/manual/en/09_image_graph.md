@@ -3,7 +3,7 @@ id: image-graph
 title: Main image graph
 description: The main graph connects complete images, channels, values and execution actions.
 section: Create / Graphs
-order: 8
+order: 60
 revision: fec167db155fe163
 ---
 

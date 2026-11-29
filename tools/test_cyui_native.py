@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +38,7 @@ def main():
         environment = dict(os.environ, SX_THEME=theme, SX_DENSITY=density, SX_DPI=dpi, SX_LANG=language, **extra)
         result = subprocess.run([str(build/binary), '--demo', demo, '--frames', '100', '--capture', str(capture)],
                                 cwd=work, env=environment, startupinfo=startup, capture_output=True, timeout=180)
+        shutil.copy2(build/'shaderixel.log', work/'shaderixel.log')
         log = (work/'shaderixel.log').read_text(encoding='utf-8', errors='replace')
         record = {'case': name, 'exit': result.returncode, 'capture': capture.exists(),
                   'ui_errors': log.count('[ui-error]')}
@@ -50,6 +52,7 @@ def main():
         work.mkdir(exist_ok=True)
         result = subprocess.run([str(build/binary), '--test-effects', '--frames', '3'], cwd=work,
                                 startupinfo=startup, capture_output=True, timeout=240)
+        shutil.copy2(build/'shaderixel.log', work/'shaderixel.log')
         log = (work/'shaderixel.log').read_text(encoding='utf-8', errors='replace')
         lines = [line for line in log.splitlines() if '[test-effects]' in line]
         failed = [line for line in log.splitlines() if '[test-' in line and 'FAILED' in line]

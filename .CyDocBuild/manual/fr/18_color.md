@@ -3,7 +3,7 @@ id: color
 title: Couleur, précision et cartes de données
 description: Un profil décrit l’interprétation des couleurs ; assigner une interprétation et convertir les pixels sont deux opérations.
 section: Créer / Photo et couleur
-order: 17
+order: 80
 sourceRevision: 20f44dcba8abc77c
 ---
 

@@ -1108,7 +1108,7 @@ void App::DrawSelectionMenu() {
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Sujet", nullptr, false, !subjectJob.active)) StartSelectSubject(*v, false);
-    ui::HelpTooltip("Modèle de segmentation (rembg, via Python) : le sujet principal, contour affiné ensuite.");
+    ui::HelpTooltip("Modèle partagé CyModelHub (rembg, via Python) : le sujet principal, contour affiné ensuite.");
     if (ImGui::MenuItem("Ciel", nullptr, false, !subjectJob.active)) StartSelectSubject(*v, true);
     if (subjectInstallPrompt || ImGui::GetIO().KeyShift)
         if (ImGui::MenuItem("Installer le modèle de sujet (rembg)...", nullptr, false, !subjectInstall.valid())) {

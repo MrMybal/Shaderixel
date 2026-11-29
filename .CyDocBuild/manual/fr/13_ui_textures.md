@@ -3,7 +3,7 @@ id: ui-textures
 title: Textures d'interface et découpes
 description: Utilisez 32 bits flottants pour UV et distances signées.
 section: Créer / Interfaces
-order: 12
+order: 140
 sourceRevision: 0efd2dbf1fc264ca
 ---
 

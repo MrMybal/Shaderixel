@@ -110,8 +110,7 @@ const char* OpDescription(const std::string& op) {
 // Sub-group in the add menu (Maths is long).
 // Library of effect functions: %LOCALAPPDATA%\\Shaderixel\\effect_functions\\<name>.json ({"name", "graph"}).
 std::string FunctionLibraryDir() {
-    const char* la = getenv("LOCALAPPDATA");
-    return la ? std::string(la) + "\\Shaderixel\\effect_functions" : std::string();
+    return UserDataDirectory("effect_functions");
 }
 
 std::vector<std::pair<std::string, std::string>> LibraryFunctions() {
@@ -128,8 +127,8 @@ std::vector<std::pair<std::string, std::string>> LibraryFunctions() {
         if (e.path().extension() != ".json") continue;
         std::string text;
         Json j;
-        if (!ReadTextFile(Narrow(e.path().wstring()), text) || !Json::Parse(text, j)) continue;
-        cache.push_back({j["name"].S(Narrow(e.path().stem().wstring())), j["graph"].Dump(0)});
+        if (!ReadTextFile(PathUtf8(e.path()), text) || !Json::Parse(text, j)) continue;
+        cache.push_back({j["name"].S(PathUtf8(e.path().stem())), j["graph"].Dump(0)});
     }
     std::sort(cache.begin(), cache.end());
     return cache;
@@ -146,7 +145,7 @@ bool SaveLibraryFunction(const std::string& name, const std::string& graphJson, 
     Json j = Json::Object();
     j["name"] = name;
     j["graph"] = g;
-    const std::string path = dir + "\\" + file + ".json", tmp = path + ".tmp";
+    const std::string path = dir + "/" + file + ".json", tmp = path + ".tmp";
     {
         std::ofstream f(Utf8Path(tmp), std::ios::binary);
         f << j.Dump(1);
@@ -806,7 +805,7 @@ void App::DrawEffectEditor() {
             if (ImGui::BeginPopup("##btexlib")) {
                 std::error_code ec;
                 for (auto& e : std::filesystem::directory_iterator(Utf8Path(Brushes().Dir() + "/textures"), ec)) {
-                    std::string rel = "textures/" + Narrow(e.path().filename().wstring());
+                    std::string rel = "textures/" + PathUtf8(e.path().filename());
                     if (ImGui::Selectable(rel.c_str(), rel == sel->text)) { sel->text = rel; changed = true; }
                 }
                 ImGui::EndPopup();

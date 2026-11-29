@@ -44,7 +44,13 @@ std::span<const McpAccessOption> McpAccessOptions();
 
 struct AiSettings {
     AiSettings();
+#ifdef _WIN32
     std::string python = "python";
+#else
+    std::string python = "python3";
+#endif
+    std::string modelHubService;  // optional; empty lets CyModelHub discover the service
+    std::string subjectModelId;   // explicit catalogue choice; empty selects the engine's exact model
     bool autoStart = false;
     cymcp::LocalAccessProfile mcpProfile;
     bool allowWrites = false;

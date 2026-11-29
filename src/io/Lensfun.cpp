@@ -303,15 +303,20 @@ LensProfile LensfunDb::Profile(const LensfunLens& lens, float focal, float apert
 std::string FindLensfunDir(const std::string& setting) {
     std::vector<std::string> dirs;
     if (!setting.empty()) dirs.push_back(setting);
-    if (const char* la = getenv("LOCALAPPDATA")) dirs.push_back(std::string(la) + "\\Shaderixel\\lensfun");
-    dirs.push_back(ExeDir() + "\\lensfun");
+    if (const char* la = getenv("LOCALAPPDATA")) dirs.push_back(std::string(la) + "/Shaderixel/lensfun");
+    dirs.push_back(ExeDir() + "/lensfun");
+#ifndef _WIN32
+    dirs.push_back("/usr/share/lensfun/version_1");
+    dirs.push_back("/usr/share/lensfun");
+    if(const char* h=getenv("HOME"))dirs.push_back(std::string(h)+"/.local/share/lensfun");
+#endif
     for (const char* pf : {"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"})
         if (const char* p = getenv(pf)) {
-            dirs.push_back(std::string(p) + "\\darktable\\share\\lensfun");
-            dirs.push_back(std::string(p) + "\\lensfun\\share\\lensfun");
-            dirs.push_back(std::string(p) + "\\RawTherapee\\share\\lensfun");
+            dirs.push_back(std::string(p) + "/darktable/share/lensfun");
+            dirs.push_back(std::string(p) + "/lensfun/share/lensfun");
+            dirs.push_back(std::string(p) + "/RawTherapee/share/lensfun");
         }
-    if (const char* la = getenv("LOCALAPPDATA")) dirs.push_back(std::string(la) + "\\lensfun");
+    if (const char* la = getenv("LOCALAPPDATA")) dirs.push_back(std::string(la) + "/lensfun");
     for (auto& d : dirs) {
         std::error_code ec;
         if (!fs::is_directory(Utf8Path(d), ec)) continue;

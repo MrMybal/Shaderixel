@@ -312,7 +312,7 @@ void App::TextPropertiesUI(DocView& v, Layer& l) {
         if (!first.empty()) l.name = first;
     }
     TrackUndo("Modifier le texte");
-    std::string fname = t.font.empty() ? "segoeui" : Narrow(Utf8Path(t.font).stem().wstring());
+    std::string fname = t.font.empty() ? "segoeui" : PathUtf8(Utf8Path(t.font).stem());
     if (ImGui::BeginCombo("Police", fname.c_str(), ImGuiComboFlags_HeightLarge)) {
         ImGui::InputTextWithHint("##ff", "Filtrer...", fontFilter, sizeof(fontFilter));
         for (auto& f : SystemFonts()) {

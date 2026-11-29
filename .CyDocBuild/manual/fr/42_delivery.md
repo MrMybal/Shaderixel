@@ -5,6 +5,8 @@ description: Gardez un original natif modifiable et exportez une livraison sépa
 section: Manuel
 order: 41
 parent: export
+previous: export
+next:
 sourceRevision: 840eb5f6e6ce6c7a
 ---
 

@@ -201,7 +201,7 @@ void App::DrawProjectionEditor(DocView& v, Id material) {
     bool changed = false;
     ImGui::SeparatorText("Projection (triplanaire)");
     std::string src = cp["source"].S();
-    const std::string shown = src.rfind("pattern:", 0) == 0 ? "Motif : " + src.substr(8) : Narrow(Utf8Path(src).filename().wstring());
+    const std::string shown = src.rfind("pattern:", 0) == 0 ? "Motif : " + src.substr(8) : PathUtf8(Utf8Path(src).filename());
     ImGui::TextDisabled("%s", shown.c_str());
     if (ImGui::SmallButton("Image...")) {
         std::string f = platform::OpenFileDialog(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
@@ -226,7 +226,7 @@ void App::DrawProjectionEditor(DocView& v, Id material) {
             ImGui::TextUnformatted(PbrChannelName(channel));
             ImGui::SameLine();
             auto file = cp["sources"][PbrChannelSuffix(channel)].S();
-            auto label = file.empty() ? std::string("Choisir...") : Narrow(Utf8Path(file).filename().wstring());
+            auto label = file.empty() ? std::string("Choisir...") : PathUtf8(Utf8Path(file).filename());
             if (ImGui::SmallButton(label.c_str())) {
                 auto chosen = platform::OpenFileDialog(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
                 if (!chosen.empty()) {
@@ -261,7 +261,7 @@ void App::DrawProjectionEditor(DocView& v, Id material) {
                 };
                 const auto selected = Utf8Path(file);
                 std::string stem;
-                if (identify(Narrow(selected.stem().wstring()), stem)<0) {
+                if (identify(PathUtf8(selected.stem()), stem)<0) {
                     Status("Utilisez un nom comme Bois_BaseColor.png, Bois_Roughness.png ou Bois_Normal.png");
                 } else {
                     std::error_code ec;
@@ -276,10 +276,10 @@ void App::DrawProjectionEditor(DocView& v, Id material) {
                     matches.push_back(selected);
                     for (const auto& path : matches) {
                         std::string base;
-                        const int c = identify(Narrow(path.stem().wstring()), base);
+                        const int c = identify(PathUtf8(path.stem()), base);
                         if (c<0 || base!=stem) continue;
                         const auto channel = (PbrChannel)c;
-                        const auto source = Narrow(path.wstring());
+                        const auto source = PathUtf8(path);
                         p["sources"][PbrChannelSuffix(channel)] = source;
                         projImages.erase(source);
                         if (std::find(addedChannels.begin(),addedChannels.end(),channel)==addedChannels.end()) addedChannels.push_back(channel);

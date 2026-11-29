@@ -7,7 +7,9 @@
 #include "gpu/ShaderSystem.h"
 #include "doc/EffectGraph.h"
 #include "ui/Lang.h"
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 
 #include <imgui_stdlib.h>
 
@@ -107,7 +109,7 @@ bool App::TipTexturesUI(BrushSettings& b, const BrushDef& td) {
         ImGui::SameLine();
         ImGui::BeginGroup();
         ImGui::TextUnformatted(td.textures[i].label.c_str());
-        ImGui::TextDisabled("%s", path.empty() ? "aucune image (blanc)" : Narrow(Utf8Path(path).filename().wstring()).c_str());
+        ImGui::TextDisabled("%s", path.empty() ? "aucune image (blanc)" : PathUtf8(Utf8Path(path).filename()).c_str());
         if (ImGui::SmallButton("Image...")) {
             std::string pick = platform::OpenFileDialog(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
             if (!pick.empty()) {
@@ -122,8 +124,8 @@ bool App::TipTexturesUI(BrushSettings& b, const BrushDef& td) {
         if (ImGui::BeginPopup("##texlib")) {
             std::error_code ec;
             for (auto& e : std::filesystem::directory_iterator(Utf8Path(Brushes().Dir() + "/textures"), ec)) {
-                std::string full = Narrow(e.path().wstring());
-                if (ImGui::Selectable(Narrow(e.path().filename().wstring()).c_str(), full == path)) {
+                std::string full = PathUtf8(e.path());
+                if (ImGui::Selectable(PathUtf8(e.path().filename()).c_str(), full == path)) {
                     if (b.tipTextures.size() <= i) b.tipTextures.resize(i + 1);
                     b.tipTextures[i] = full;
                     changed = true;

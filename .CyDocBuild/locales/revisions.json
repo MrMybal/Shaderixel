@@ -1,7 +1,7 @@
 {
   "getting_started": {
-    "source": "1b867e0fd375fb13",
-    "target": "a031e514f2f6589e"
+    "source": "a2d58e69fc1ab566",
+    "target": "83c193b925d1422b"
   },
   "workspace": {
     "source": "c59728de2eab8d0c",
@@ -40,8 +40,8 @@
     "target": "789f0f4f1a61adbe"
   },
   "libraries": {
-    "source": "ac541bb957af6384",
-    "target": "f5b792c794ccb67f"
+    "source": "63bfd6d7834b1ba0",
+    "target": "8d7b667291721117"
   },
   "pbr": {
     "source": "f3a2b1d625fa36cc",
@@ -56,8 +56,8 @@
     "target": "cc0b253dca4e82d1"
   },
   "ai": {
-    "source": "50d1c6d3a42b1b99",
-    "target": "4132f9b54f7608ed"
+    "source": "084bb030008d4b3c",
+    "target": "810d5779c1a1411b"
   },
   "export": {
     "source": "1d81da314fcf2b2e",
@@ -92,8 +92,8 @@
     "target": "ab10397d67aa6d58"
   },
   "troubleshooting": {
-    "source": "8e50c9e964ebb507",
-    "target": "c31d2d1ff593dd28"
+    "source": "bc3b32297476b65e",
+    "target": "1ea2fa9519e4b444"
   },
   "text_shapes": {
     "source": "7b75f4ecbc5653d9",
@@ -136,8 +136,8 @@
     "target": "d74b84f3b8014a6f"
   },
   "tutorials": {
-    "source": "a55fb344bc80fd7f",
-    "target": "29f38c642be00a52"
+    "source": "a5576b3514717e46",
+    "target": "fc36a1655ef95d9e"
   },
   "glossary": {
     "source": "fa315b3fba00d769",
@@ -152,8 +152,8 @@
     "target": "2575b5f743a2d01a"
   },
   "settings": {
-    "source": "238818a8c222359e",
-    "target": "1c4268bd2c48568b"
+    "source": "cfdb93054b9a71d3",
+    "target": "593fec7193d64471"
   },
   "builtin_nodes": {
     "source": "cbdf44d1624f2587",
@@ -168,12 +168,12 @@
     "target": "711f14b1fbad4b4e"
   },
   "recovery": {
-    "source": "24d1f4d8bc1febe1",
-    "target": "594d0447d2400db4"
+    "source": "dc27b328d5fbd7b1",
+    "target": "57f92cc01b685048"
   },
   "panels": {
-    "source": "0c5d1a28c8ce267a",
-    "target": "52b55d4e55a708e6"
+    "source": "dd31927e109de59a",
+    "target": "ec9f57c991fc0ae7"
   },
   "effect:art_crosshatch_shading": {
     "source": "24d97c8ed326c619",

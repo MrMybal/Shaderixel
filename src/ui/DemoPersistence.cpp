@@ -35,8 +35,8 @@ void App::DemoProjectPersistence() {
     if (phase == 0) {
         folder = std::filesystem::temp_directory_path() / ("shaderixel-io-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
         if (!std::filesystem::create_directory(folder)) { check(false, "private temporary directory"); finish(); return; }
-        project = Narrow((folder / "nested.sxl").wstring());
-        recovery = Narrow((folder / "recovered.sxl").wstring());
+        project = PathUtf8((folder / "nested.sxl"));
+        recovery = PathUtf8((folder / "recovered.sxl"));
         NewDocument(32, 32, Precision::Half16, DocMode::Layers, 3, "Nested save fixture");
         parent = Active();
         parent->doc->AddPixelLayer("Outer");

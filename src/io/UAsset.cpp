@@ -4,11 +4,16 @@
 
 #include <atomic>
 #include "core/Json.h"
+#include "core/AppPaths.h"
 #include "mesh/Mesh.h"
 #include "io/uasset/cyimg_plugin.h"
 
+#ifdef _WIN32
 #include <ShlObj.h>
+#endif
+#ifdef _WIN32
 #include <winioctl.h>
+#endif
 #include <stb_image.h>
 #include <algorithm>
 #include <chrono>
@@ -74,16 +79,13 @@ const CyImgHost kHost = {CYIMG_API_VERSION, sizeof(CyImgHost), HostTarget, HostC
 bool IsMeshClass(const std::string& c) { return c == "StaticMesh" || c == "SkeletalMesh"; }
 
 std::string LocalDir(const char* sub) {
-    PWSTR p = nullptr;
-    std::string out;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &p))) out = Narrow(p) + "\\Shaderixel\\" + sub;
-    CoTaskMemFree(p);
-    return out;
+    return UserDataDirectory(sub);
 }
 
 // Installed engines: version ("5.3") -> UnrealEditor-Cmd.exe (launcher manifest, then source builds).
 std::vector<std::pair<std::string, std::string>> Engines() {
     std::vector<std::pair<std::string, std::string>> out;
+#ifdef _WIN32
     std::string text;
     Json j;
     if (ReadTextFile("C:\\ProgramData\\Epic\\UnrealEngineLauncher\\LauncherInstalled.dat", text) && Json::Parse(text, j))
@@ -104,16 +106,21 @@ std::vector<std::pair<std::string, std::string>> Engines() {
             if (RegEnumValueW(key, i, name, &nl, nullptr, &type, (BYTE*)value, &vl) != ERROR_SUCCESS) break;
             if (type != REG_SZ) continue;
             std::string loc = Narrow(value);
-            if (fs::exists(Utf8Path(loc + "\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe"))) out.push_back({Narrow(name), loc + "\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe"});
+            if (fs::exists(Utf8Path(loc + "/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"))) out.push_back({Narrow(name), loc + "/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"});
         }
         RegCloseKey(key);
     }
+#else
+    std::vector<std::filesystem::path> roots={"/opt/UnrealEngine","/opt/unreal-engine"};
+    if(const char* h=getenv("HOME"))roots.emplace_back(std::string(h)+"/UnrealEngine");
+    for(auto& root:roots){auto exe=root/"Engine/Binaries/Linux/UnrealEditor-Cmd";if(fs::is_regular_file(exe))out.push_back({"",PathUtf8(exe)});}
+#endif
     return out;
 }
 
 std::pair<int, int> Version(const std::string& v) {
     int a = 0, b = 0;
-    if (sscanf_s(v.c_str(), "%d.%d", &a, &b) < 1) return {0, 0};
+    if (sscanf(v.c_str(), "%d.%d", &a, &b) < 1) return {0, 0};
     return {a, b};
 }
 
@@ -138,6 +145,7 @@ std::string PickEngine(const std::string& association, const std::string& packag
 // NTFS junction (like mklink /J: no administrator rights needed), set directly on an empty folder with
 // FSCTL_SET_REPARSE_POINT: no command line, so no cmd.exe expansion of % or quotes in the paths.
 bool Junction(const fs::path& link, const fs::path& target) {
+#ifdef _WIN32
     std::error_code ec;
     std::wstring abs = fs::absolute(target, ec).lexically_normal().wstring();
     if (ec || abs.empty()) return false;
@@ -173,10 +181,14 @@ bool Junction(const fs::path& link, const fs::path& target) {
         return false;
     }
     return fs::exists(link, ec);
+#else
+    std::error_code ec;fs::create_directory_symlink(fs::absolute(target),link,ec);return !ec;
+#endif
 }
 
 // Real path of an existing folder (resolves redirections such as packaged-app AppData virtualization).
 fs::path FinalPath(const fs::path& p) {
+#ifdef _WIN32
     HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE) return p;
     std::wstring buf(32768, L'\0');
@@ -186,6 +198,9 @@ fs::path FinalPath(const fs::path& p) {
     buf.resize(n);
     if (buf.rfind(L"\\\\?\\", 0) == 0) buf.erase(0, 4);
     return fs::path(buf);
+#else
+    std::error_code ec;auto resolved=fs::weakly_canonical(p,ec);return ec?p:resolved;
+#endif
 }
 
 std::string Stamp(const std::string& path) {
@@ -200,7 +215,7 @@ std::string CacheBase(const std::string& path) {
     for (unsigned char c : path) { h ^= c; h *= 1099511628211ull; }
     char hex[24];
     snprintf(hex, sizeof(hex), "%016llx", (unsigned long long)h);
-    return LocalDir("UAssetCache") + "\\" + hex;
+    return LocalDir("UAssetCache") + "/" + hex;
 }
 
 const char* kExportScript = R"PY(
@@ -320,9 +335,13 @@ bool LoadUAssetImage(const std::string& path, std::vector<u8>& rgba, u32& w, u32
     CyImgContext ctx;
     const CyImgPlugin* plugin = CyImg_GetPlugin();
     // The reader decodes PNG / JPEG payloads with WIC: COM on this thread.
+#ifdef _WIN32
     const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#endif
     int r = plugin->decode(&kHost, &ctx, Widen(path).c_str());
+#ifdef _WIN32
     if (SUCCEEDED(com)) CoUninitialize();
+#endif
     if (r != CYIMG_OK || ctx.bgra.empty()) {
         if (error) *error = ctx.error.empty() ? std::string("texture illisible") : Narrow(ctx.error);
         return false;
@@ -347,7 +366,7 @@ bool LoadUAssetImage(const std::string& path, std::vector<u8>& rgba, u32& w, u32
 void ApplyUAssetMaterials(const std::string& glb, MeshData& mesh) {
     std::string text;
     Json j;
-    const std::string table = Narrow(Utf8Path(glb).replace_extension(".materials.json").wstring());
+    const std::string table = PathUtf8(Utf8Path(glb).replace_extension(".materials.json"));
     if (!ReadTextFile(table, text) || !Json::Parse(text, j)) return;
     for (auto& m : mesh.materials) {
         const Json& e = j[m.name];
@@ -384,9 +403,9 @@ bool ConvertUAssetMesh(const std::string& path, std::string& glbOut, std::string
     // The Content folder of its project (or of the engine) and the package name.
     fs::path input = fs::absolute(Utf8Path(path)), content;
     for (auto p = input.parent_path(); !p.empty() && p != p.parent_path(); p = p.parent_path())
-        if (_wcsicmp(p.filename().c_str(), L"Content") == 0) { content = p; break; }
+        if (_stricmp(PathUtf8(p.filename()).c_str(), "Content") == 0) { content = p; break; }
     if (content.empty()) return fail("le .uasset doit rester dans le dossier Content de son projet (avec ses dépendances)");
-    const bool engine = _wcsicmp(content.parent_path().filename().c_str(), L"Engine") == 0;
+    const bool engine = _stricmp(PathUtf8(content.parent_path().filename()).c_str(), "Engine") == 0;
     std::string association;
     if (!engine) {
         std::error_code ec;
@@ -394,13 +413,14 @@ bool ConvertUAssetMesh(const std::string& path, std::string& glbOut, std::string
             if (e.path().extension() == ".uproject") {
                 std::string text;
                 Json j;
-                if (ReadTextFile(Narrow(e.path().wstring()), text) && Json::Parse(text, j)) association = j["EngineAssociation"].S("");
+                if (ReadTextFile(PathUtf8(e.path()), text) && Json::Parse(text, j)) association = j["EngineAssociation"].S("");
                 break;
             }
     }
     fs::path rel = fs::relative(input, content);
     rel.replace_extension();
-    const std::string package = (engine ? "/Engine/" : "/Game/") + Narrow(rel.generic_wstring());
+    const auto relative=rel.generic_u8string();
+    const std::string package = (engine ? "/Engine/" : "/Game/") + std::string(relative.begin(),relative.end());
     const std::string editor = PickEngine(association, info.engine);
     if (editor.empty()) return fail("aucun Unreal Editor installé pour ce projet (" + (association.empty() ? info.engine : association) + ")");
 
@@ -425,7 +445,14 @@ bool ConvertUAssetMesh(const std::string& path, std::string& glbOut, std::string
         }
     auto cleanup = [&]() {
         if (GetEnvironmentVariableA("SHADERIXEL_KEEP_UASSET_JOB", nullptr, 0) > 0) return;  // diagnosis
-        for (auto& m : mounts) RemoveDirectoryW(m.c_str());  // the link only, never the project's files
+        for (auto& m : mounts) {
+#ifdef _WIN32
+            RemoveDirectoryW(m.c_str());
+#else
+            std::error_code error;
+            fs::remove(m, error); // unlink only, never recurse into the project's files
+#endif
+        }
         std::error_code e2;
         bool linksGone = true;
         for (auto& m : mounts) linksGone &= !fs::exists(m, e2);
@@ -435,16 +462,16 @@ bool ConvertUAssetMesh(const std::string& path, std::string& glbOut, std::string
     {
         Json r = Json::Object();
         r["package"] = package;
-        r["target"] = Narrow(target.wstring());
-        r["error"] = Narrow(err.wstring());
+        r["target"] = PathUtf8(target);
+        r["error"] = PathUtf8(err);
         r["textures"] = base + "_tex";
         r["materials"] = base + ".materials.json";
         std::ofstream(req, std::ios::binary) << r.Dump(1);
         std::ofstream(job / "Preview.uproject", std::ios::binary)
             << "{\"FileVersion\":3,\"Plugins\":[{\"Name\":\"PythonScriptPlugin\",\"Enabled\":true},{\"Name\":\"GLTFExporter\",\"Enabled\":true}]}";
-        std::ofstream(script, std::ios::binary) << "REQUEST = " << Py(Narrow(req.wstring())) << "\n" << kExportScript;
+        std::ofstream(script, std::ios::binary) << "REQUEST = " << Py(PathUtf8(req)) << "\n" << kExportScript;
     }
-    if (progress) progress("Conversion par " + Narrow(Utf8Path(editor).parent_path().parent_path().parent_path().parent_path().filename().wstring()) + "...");
+    if (progress) progress("Conversion par " + PathUtf8(Utf8Path(editor).parent_path().parent_path().parent_path().parent_path().filename()) + "...");
     std::wstring cmd = L"\"" + Widen(editor) + L"\" \"" + (job / "Preview.uproject").wstring() + L"\" -run=pythonscript -script=\"" + script.wstring() +
                        L"\" -unattended -nosplash -NoSound -NoSourceControl -NoShaderCompile -NoSave -nullrhi -ddc=NoShared -abslog=\"" +
                        (job / "unreal.log").wstring() + L"\" -UserDir=\"" + (job / "User").wstring() + L"\"";
@@ -493,7 +520,7 @@ bool ConvertUAssetMesh(const std::string& path, std::string& glbOut, std::string
     CloseHandle(pi.hProcess);
     if (!fs::exists(target)) {
         std::string why;
-        ReadTextFile(Narrow(err.wstring()), why);
+        ReadTextFile(PathUtf8(err), why);
         fs::copy_file(job / "unreal.log", Utf8Path(base + ".log"), fs::copy_options::overwrite_existing, ec);  // for diagnosis
         cleanup();
         return fail("Unreal n'a pas exporté le maillage" + (why.empty() ? " (code " + std::to_string(code) + ")" : " : " + why));

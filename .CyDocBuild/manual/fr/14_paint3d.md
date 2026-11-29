@@ -3,7 +3,7 @@ id: paint3d
 title: Paint 3D, matériaux et cuisson
 description: 1.
 section: Créer / Peinture 3D
-order: 13
+order: 120
 sourceRevision: 4a383d092b35cc7d
 ---
 

@@ -97,7 +97,8 @@ class SiteChecks(unittest.TestCase):
         release = json.loads((ROOT/'website/release.json').read_text(encoding='utf-8'))
         self.assertEqual(release['version'], (ROOT/'VERSION').read_text().strip())
         self.assertEqual(release['status'], 'alpha')
-        self.assertEqual(release['platform'], 'Windows x64')
+        self.assertEqual(release['platforms'], ['Windows x64', 'Linux x64'])
+        self.assertEqual(set(release['assets']), {'installer', 'portable', 'linux_run', 'linux_deb', 'linux_portable'})
         for asset in release['assets'].values():
             self.assertEqual(asset['url'], 'https://github.com/MrMybal/Shaderixel/releases/download/' + release['tag'] + '/' + asset['name'])
             self.assertGreater(asset['size'], 0)

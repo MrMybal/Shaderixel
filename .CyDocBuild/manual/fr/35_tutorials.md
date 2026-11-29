@@ -1,16 +1,31 @@
 ---
 id: tutorials
 title: Projets guidés
-description: Ces exercices utilisent les effets et fonctions livrés.
-section: Manuel
-order: 34
-parent: getting-started
-sourceRevision: a55fb344bc80fd7f
+description: Choisir parmi sept exercices pratiques avec prérequis, fichiers modifiables et résultats attendus.
+section: Apprendre par la pratique
+order: 20
+previous: painting
+next: export
+sourceRevision: a5576b3514717e46
 ---
 
 Ces exercices utilisent les effets et fonctions livrés. Six documents contiennent des sources procédurales et leurs graphes : ils s'ouvrent sans photo, ressource téléchargée ni serveur IA. Remplacez ensuite la source d'entraînement par votre image. Ouvrir un exemple ne déclenche ni export ni outil IA.
 
 Aide > Projets d’exercice ouvre une copie non enregistrée dans Shaderixel ; utilisez Enregistrer sous pour conserver votre travail. La page CyDoc télécharge un fichier .sxl local à ouvrir dans Shaderixel. Conservez le dossier Documentation complet près de l’exécutable. Aide > Projets guidés ramène ici ; le sommaire de la page permet de choisir l’exercice.
+
+Prérequis : savoir ouvrir et enregistrer un document et sélectionner un nœud dans le [graphe principal](doc:image-graph). Les noms de presets ci-dessous sont ceux de la bibliothèque. Commencez avec une source procédurale d’entraînement avant de la remplacer par votre image.
+
+| Objectif | Exercice | Nécessaire |
+| --- | --- | --- |
+| Premier exercice de peinture | [2. Convertir un fond](doc:tutorials#2-turn-a-procedural-layer-into-paintable-pixels) | Fichier d’entraînement fourni |
+| Panneau d’interface redimensionnable | [1. Skin nine-slice](doc:tutorials#1-resize-an-interface-skin-without-stretching-its-corners) | Fichier fourni, précision flottante |
+| Canaux d’une matière | [3. Inspection PBR](doc:tutorials#3-inspect-photo-derived-pbr-maps-before-export) | Fichier fourni |
+| Premier plan transparent | [4. Incrustation couleur](doc:tutorials#4-key-a-colored-background-and-inspect-the-matte) | Fichier fourni |
+| Image exportée plus grande | [5. Agrandissement local](doc:tutorials#5-upscale-locally-then-compare-the-optional-ai-path) | Fichier fourni ; IA facultative |
+| Variantes d’exposition | [6. Variantes photo](doc:tutorials#6-develop-an-image-and-export-exposure-alternatives) | Fichier fourni ; votre photo est facultative |
+| Résultat IA conservé | [7. Workflow ComfyUI](doc:tutorials#7-run-a-comfyui-workflow-without-confusing-preview-and-result) | Vos serveur, modèles et workflow API |
+
+Pour chaque exercice, comparez le résultat visible au **résultat attendu** avant de poursuivre. Enregistrez une copie native avant de remplacer une source. Un paragraphe de diagnostic suit immédiatement la procédure.
 
 ## 1. Redimensionner un skin sans étirer ses coins {#1-resize-an-interface-skin-without-stretching-its-corners}
 
@@ -46,12 +61,9 @@ Objectif : peindre sur un fond généré tout en gardant un original récupérab
 {"id": "layers", "src": "assets/manual/layers_fr.png", "alt": "Le contenu devient des pixels ; les réglages de composition restent éditables.", "controls": "minimal"}
 ```
 
-1. Sélectionnez Editable gradient dans Calques. Modifiez couleurs ou angle dans Propriétés et enregistrez une copie de travail .sxl.
-2. Ajoutez éventuellement un filtre de calque. Il fera partie du contenu intégré par la conversion.
-3. Choisissez Calque > Convertir en calque de pixels, la commande du menu contextuel ou le bouton de Propriétés. Attendez la fin de la conversion.
-4. Choisissez Pinceau, une couleur visible et tracez. Si vous éditiez un masque, sélectionnez la vignette image ; retirez une sélection de pixels involontaire.
-5. Modifiez opacité ou mode de fusion pour vérifier qu'ils agissent toujours sur le calque converti.
-6. Annulez le trait puis la conversion. Les paramètres du dégradé redeviennent éditables. Enregistrez une version procédurale distincte si vous en aurez besoin après fermeture de la session d'annulation.
+```steps
+{"items": [{"title": "Ouvrir une copie de travail", "body": "Sélectionnez Editable gradient dans Calques. Modifiez couleurs ou angle dans Propriétés et enregistrez une copie de travail .sxl.", "result": "Le dégradé change et votre copie de travail .sxl est enregistrée."}, {"title": "Ajouter un filtre", "body": "Ajoutez éventuellement un filtre de calque. Il fera partie du contenu intégré par la conversion.", "result": "Le filtre modifie le dégradé rendu et reste modifiable."}, {"title": "Convertir le calque", "body": "Choisissez Calque > Convertir en calque de pixels, la commande du menu contextuel ou le bouton de Propriétés. Attendez la fin de la conversion.", "result": "Le calque sélectionné devient un calque de pixels peignable."}, {"title": "Peindre un trait", "body": "Choisissez Pinceau, une couleur visible et tracez. Si vous éditiez un masque, sélectionnez la vignette image ; retirez une sélection de pixels involontaire.", "result": "Un trait visible apparaît sur le contenu de l’image.", "troubleshooting": "Vérifiez verrou du calque, vignette image/masque, sélection et opacité du pinceau ; consultez le [diagnostic de peinture](doc:recovery#nothing-paints-or-transforms)."}, {"title": "Vérifier la composition", "body": "Modifiez opacité ou mode de fusion pour vérifier qu'ils agissent toujours sur le calque converti.", "result": "L’opacité et le mode de fusion modifient toujours la composition du calque converti."}, {"title": "Restaurer le calque procédural", "body": "Annulez le trait puis la conversion. Les paramètres du dégradé redeviennent éditables. Enregistrez une version procédurale distincte si vous en aurez besoin après fermeture de la session d'annulation.", "result": "Annuler le trait puis la conversion restaure les paramètres modifiables du dégradé."}]}
+```
 
 Résultat attendu : le calque sélectionné devient un calque de pixels et accepte la peinture. Contenu rendu, transformation et filtres sont intégrés ; masque, opacité et fusion restent éditables. Les calques voisins ne sont pas fusionnés. L'action Bake du graphe conserve un résultat image et correspond à une autre commande.
 

@@ -10,7 +10,9 @@
 #include "ui/Theme.h"
 #include "ui/Lang.h"
 
+#ifdef _WIN32
 #include <shellapi.h>
+#endif
 #include <imgui_internal.h>
 #include <algorithm>
 #include <cmath>
@@ -107,8 +109,7 @@ const std::vector<RawPreset>& BuiltinRawPresets() {
 }
 
 std::string RawPresetDir() {
-    const char* la = getenv("LOCALAPPDATA");
-    return la ? std::string(la) + "\\Shaderixel\\photo_raw_presets" : std::string();
+    return UserDataDirectory("photo_raw_presets");
 }
 
 // Parameters of a preset are applied over the defaults; white balance and exposure are kept unless the
@@ -134,8 +135,7 @@ std::string Lower(std::string s) {
 }
 
 std::string LensfunUserDir() {
-    const char* la = getenv("LOCALAPPDATA");
-    return la ? std::string(la) + "\\Shaderixel\\lensfun" : std::string();
+    return UserDataDirectory("lensfun");
 }
 
 }  // namespace
@@ -232,7 +232,7 @@ bool App::LensfunPickerUI(EffectInstance& fx, const Document* doc) {
         if (ImGui::Button("Choisir un autre dossier...")) {
             std::string f = platform::OpenFileDialog(hwnd, L"Un fichier de la base lensfun (*.xml)\0*.xml\0");
             if (!f.empty()) {
-                lensfunDir = Narrow(Utf8Path(f).parent_path().wstring());
+                lensfunDir = PathUtf8(Utf8Path(f).parent_path());
                 SaveAiSettings();
                 EnsureLensfun(true);
             }
@@ -245,7 +245,7 @@ bool App::LensfunPickerUI(EffectInstance& fx, const Document* doc) {
     if (ImGui::SmallButton("Dossier...")) {
         std::string f = platform::OpenFileDialog(hwnd, L"Un fichier de la base lensfun (*.xml)\0*.xml\0");
         if (!f.empty()) {
-            lensfunDir = Narrow(Utf8Path(f).parent_path().wstring());
+            lensfunDir = PathUtf8(Utf8Path(f).parent_path());
             SaveAiSettings();
             EnsureLensfun(true);
         }
@@ -485,7 +485,7 @@ void App::PhotoRawToAction(DocView& v, Layer& l, bool openBatch) {
     p["settings"] = PhotoRawSettings(*fx);
     p["auto"] = false;
     p["lens"] = lens && lens->enabled;
-    std::string base = "Photo RAW - " + (v.doc->path.empty() ? v.doc->Name() : Narrow(Utf8Path(v.doc->path).stem().wstring()));
+    std::string base = "Photo RAW - " + (v.doc->path.empty() ? v.doc->Name() : PathUtf8(Utf8Path(v.doc->path).stem()));
     std::string name = base;
     for (int k = 2;; ++k) {
         bool used = false;
@@ -522,7 +522,7 @@ void App::PhotoRawPresetsUI(EffectInstance& fx, DocView& v) {
             cache.clear();
             std::error_code ec;
             for (auto& e : fs::directory_iterator(Utf8Path(RawPresetDir()), ec))
-                if (e.path().extension() == ".json") cache.push_back({Narrow(e.path().stem().wstring()), Narrow(e.path().wstring())});
+                if (e.path().extension() == ".json") cache.push_back({PathUtf8(e.path().stem()), PathUtf8(e.path())});
         }
         user = cache;
     }
@@ -618,7 +618,7 @@ void App::PhotoRawPresetsUI(EffectInstance& fx, DocView& v) {
             std::string name = C.presetName;
             for (auto& ch : name)
                 if (strchr("\\/:*?\"<>|", ch)) ch = '_';
-            std::ofstream(Utf8Path(RawPresetDir() + "\\" + name + ".json"), std::ios::binary) << j.Dump(1);
+            std::ofstream(Utf8Path(RawPresetDir() + "/" + name + ".json"), std::ios::binary) << j.Dump(1);
             Status("Préréglage enregistré : " + name);
             C.presetName[0] = 0;
             ImGui::CloseCurrentPopup();

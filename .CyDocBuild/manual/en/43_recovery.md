@@ -1,14 +1,20 @@
 ---
 id: recovery
 title: Diagnose, recover and manage performance
-description: Start with the smallest check that distinguishes the likely causes.
+description: Find a blank result’s cause, restore editable work and reduce memory pressure.
 section: Handbook
 order: 42
 parent: troubleshooting
-revision: 24d1f4d8bc1febe1
+revision: dc27b328d5fbd7b1
 ---
 
 Start with the smallest check that distinguishes the likely causes. Preserve the editable file before destructive experiments. Undo, snapshots, exported images and saved native versions serve different purposes.
+
+Start here when a preview is blank. Follow the checks in order and stop as soon as the expected image returns. The illustration below remains available for a wider overview.
+
+```diagram
+{"type": "flow", "title": "Find a blank result’s cause", "description": "Check the view, editing target, output connection, execution state and shader resources. Each box links to its diagnostic section.", "nodes": [{"id": "view", "label": "Final view and channel", "x": 20, "y": 20, "width": 310, "link": "doc:recovery#empty-or-unexpected-image"}, {"id": "target", "label": "Visible, unlocked target", "x": 20, "y": 110, "width": 310, "link": "doc:recovery#nothing-paints-or-transforms"}, {"id": "output", "label": "Connected image output", "x": 20, "y": 200, "width": 310, "link": "doc:recovery#empty-or-unexpected-image"}, {"id": "execution", "label": "Live input or retained result?", "x": 20, "y": 290, "width": 310, "link": "doc:recovery#empty-or-unexpected-image"}, {"id": "shader", "label": "Shader errors and resources", "x": 20, "y": 380, "width": 310, "link": "doc:recovery#shader-compilation-or-missing-resources"}], "edges": [{"from": "view", "to": "target"}, {"from": "target", "to": "output"}, {"from": "output", "to": "execution"}, {"from": "execution", "to": "shader"}]}
+```
 
 ```image
 {"id": "recovery", "src": "assets/manual/recovery_en.png", "alt": "Check view, target, connections and retained results before export", "controls": "minimal"}

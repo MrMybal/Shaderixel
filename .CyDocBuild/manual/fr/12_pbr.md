@@ -3,7 +3,7 @@ id: pbr
 title: Cartes PBR depuis une photo
 description: Une photo mélange couleur de matière et éclairage.
 section: Créer / Matériaux
-order: 11
+order: 100
 sourceRevision: f3a2b1d625fa36cc
 ---
 

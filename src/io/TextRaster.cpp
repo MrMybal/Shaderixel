@@ -5,7 +5,9 @@
 #include <stb_truetype.h>
 #pragma warning(pop)
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -160,6 +162,7 @@ u64 TextStyle::Hash() const {
 const std::vector<FontEntry>& SystemFonts() {
     static std::vector<FontEntry> fonts = [] {
         std::vector<FontEntry> out;
+#ifdef _WIN32
         wchar_t* windir = nullptr;
         size_t len = 0;
         _wdupenv_s(&windir, &len, L"WINDIR");
@@ -170,8 +173,17 @@ const std::vector<FontEntry>& SystemFonts() {
             auto ext = e.path().extension().wstring();
             for (auto& c : ext) c = (wchar_t)towlower(c);
             if (ext != L".ttf" && ext != L".otf") continue;
-            out.push_back({Narrow(e.path().stem().wstring()), Narrow(e.path().wstring())});
+            out.push_back({PathUtf8(e.path().stem()), PathUtf8(e.path())});
         }
+#else
+        std::error_code ec;
+        std::vector<fs::path> roots={"/usr/share/fonts","/usr/local/share/fonts"};
+        if(const char* home=getenv("HOME")) {roots.emplace_back(std::string(home)+"/.local/share/fonts");roots.emplace_back(std::string(home)+"/.fonts");}
+        for(auto& dir:roots) for(auto& e:fs::recursive_directory_iterator(dir,fs::directory_options::skip_permission_denied,ec)) {
+            auto ext=e.path().extension().string();for(auto& c:ext)c=tolower((unsigned char)c);
+            if(ext==".ttf" || ext==".otf") out.push_back({PathUtf8(e.path().stem()),PathUtf8(e.path())});
+        }
+#endif
         std::sort(out.begin(), out.end(), [](const FontEntry& a, const FontEntry& b) { return a.name < b.name; });
         return out;
     }();
@@ -179,9 +191,14 @@ const std::vector<FontEntry>& SystemFonts() {
 }
 
 std::string DefaultFontPath() {
+#ifndef _WIN32
+    for(const auto* f:{"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf","/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf"}) if(fs::exists(f))return f;
+    const auto& fonts=SystemFonts();return fonts.empty()?std::string{}:fonts[0].path;
+#else
     for (auto& f : SystemFonts()) if (f.name == "segoeui") return f.path;
     for (auto& f : SystemFonts()) if (f.name == "arial") return f.path;
     return SystemFonts().empty() ? std::string() : SystemFonts().front().path;
+#endif
 }
 
 namespace {

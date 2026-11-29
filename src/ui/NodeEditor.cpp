@@ -1,3 +1,4 @@
+#include <utility>
 // Node graph editor (custom ImDrawList widget): pan/zoom, links, live thumbnails.
 #include "ui/App.h"
 #include "ui/Lang.h"
@@ -68,7 +69,7 @@ NodeTag NodeTypeTag(Document& d, const Node& n) {
             if (l && (l->kind == LayerKind::Text || l->kind == LayerKind::Shape)) return draw;
             if (l && l->kind == LayerKind::Smart) {
                 SmartObject* so = d.GetSmart(l->smart);
-                std::string ext = so ? Narrow(Utf8Path(so->linkedPath).extension().wstring()) : "";
+                std::string ext = so ? PathUtf8(Utf8Path(so->linkedPath).extension()) : "";
                 if (so && (so->child || so->childOpen || ext == ".sxl" || ext == ".sx3d")) return sub;
             }
             return image;

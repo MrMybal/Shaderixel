@@ -79,7 +79,7 @@ void App::ApplyLibraryEffect(DocView& v, const std::string& id, FxApply how) {
         r.erase(std::remove(r.begin(), r.end(), id), r.end());
         r.insert(r.begin(), id);
         if (r.size() > 24) r.resize(24);
-        std::ofstream f(Utf8Path(ExeDir() + "/effect_recent.txt"));
+        std::ofstream f(Utf8Path(AppConfigDirectory() + "/effect_recent.txt"));
         for (auto& x : r) f << x << "\n";
     }
     EffectInstance fx;
@@ -338,7 +338,7 @@ void App::DrawEffectBrowser() {
     if (!ImGui::Begin("Effets", PanelFlag("Effets"))) { ImGui::End(); return; }
     PopOutCorner("Effets");
     auto& B = fxBrowser;
-    const std::string favPath = ExeDir() + "/effect_favorites.txt";
+    const std::string favPath = AppConfigDirectory() + "/effect_favorites.txt";
     if (!B.favLoaded) {
         B.favLoaded = true;
         std::ifstream f(Utf8Path(favPath));
@@ -367,7 +367,7 @@ void App::DrawEffectBrowser() {
     (void)flowChip;
     if (!B.recentLoaded) {
         B.recentLoaded = true;
-        std::ifstream f(Utf8Path(ExeDir() + "/effect_recent.txt"));
+        std::ifstream f(Utf8Path(AppConfigDirectory() + "/effect_recent.txt"));
         for (std::string line; std::getline(f, line);) if (!line.empty()) B.recent.push_back(line);
     }
     ImGui::SetNextItemWidth(130 * dpi);
@@ -394,7 +394,7 @@ void App::DrawEffectBrowser() {
         }
         if (B.refKind == 2 && !B.refPath.empty()) {
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", Narrow(Utf8Path(B.refPath).filename().wstring()).c_str());
+            ImGui::TextDisabled("%s", PathUtf8(Utf8Path(B.refPath).filename()).c_str());
         }
     }
     if (v) {

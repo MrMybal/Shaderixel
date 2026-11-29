@@ -175,6 +175,8 @@ AiSettings::AiSettings() : mcpProfile(LocalAccessProfile::free) {}
 Json AiSettings::ToJson() const {
     Json j = Json::Object();
     j["python"] = python;
+    j["modelHubService"] = modelHubService;
+    j["subjectModelId"] = subjectModelId;
     j["autoStart"] = autoStart;
     for (const auto& option : McpAccessOptions())
         if (option.profile == mcpProfile) j["mcpProfile"] = option.id;
@@ -210,6 +212,8 @@ Json AiSettings::ToJson() const {
 void AiSettings::FromJson(const Json& j) {
     const AiSettings d;
     python = j["python"].S(d.python);
+    modelHubService = j["modelHubService"].S(d.modelHubService);
+    subjectModelId = j["subjectModelId"].S(d.subjectModelId);
     autoStart = j["autoStart"].B(d.autoStart);
     mcpProfile = d.mcpProfile;
     if (j.Has("mcpProfile")) {
@@ -380,12 +384,22 @@ bool AiBridge::StartMcp(std::string& error) {
                                             request.value("cursor", std::string()), context);
             return cymcp::dispatch_app(*sdk->registry, request, context);
         };
+        cymcp::LocalMcpEndpoint advertisement;
+        advertisement.name = "Shaderixel";
+        advertisement.version = cymcp::version;
+        // Profiles restart the transport, so workers use this immutable snapshot.
+        advertisement.requires_token = [required = sdk->access.require_token] { return required; };
+        advertisement.handler = [this](const cymcp::Json& request, const cymcp::CallContext& context) {
+            return sdk->mcp->handle(request, context);
+        };
         if (sdk->access.require_token) {
             sdk->token = cymcp::random_token();
-            sdk->http = std::make_unique<cymcp::LocalHttpServer>(sdk->token, endpoint);
+            sdk->http = std::make_unique<cymcp::LocalHttpServer>(
+                sdk->token, endpoint, 4, cymcp::provider_message_limit, advertisement);
         } else {
             sdk->http = std::make_unique<cymcp::LocalHttpServer>(
-                cymcp::LocalHttpServer::UnauthenticatedLoopback{}, endpoint);
+                cymcp::LocalHttpServer::UnauthenticatedLoopback{}, endpoint,
+                4, cymcp::provider_message_limit, advertisement);
         }
         const int port = sdk->http->start();
         sdk->url = "http://127.0.0.1:" + std::to_string(port);

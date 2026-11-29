@@ -145,9 +145,9 @@ void App::ExportComps(DocView& v, const std::string& basePath) {
     // One image per comp: <base>_<comp name>.<ext>; the current comp is restored after.
     Document& d = *v.doc;
     auto base = Utf8Path(basePath);
-    std::string ext = Narrow(base.extension().wstring());
+    std::string ext = PathUtf8(base.extension());
     if (ext.empty()) ext = ".png";
-    std::string stem = Narrow(base.parent_path().wstring()) + "/" + Narrow(base.stem().wstring());
+    std::string stem = PathUtf8(base.parent_path()) + "/" + PathUtf8(base.stem());
     DocState keep = d.S();
     int n = 0;
     for (auto& c : keep.comps) {
@@ -324,9 +324,9 @@ void App::ExportArtboards(DocView& v, const std::string& basePath) {
     gpu::Texture* img = v.renderer.EvaluateComplete(d, *ctx);
     if (!img) return;
     auto base = Utf8Path(basePath);
-    std::string ext = Narrow(base.extension().wstring());
+    std::string ext = PathUtf8(base.extension());
     if (ext.empty()) ext = ".png";
-    std::string stem = Narrow(base.parent_path().wstring()) + "/" + Narrow(base.stem().wstring());
+    std::string stem = PathUtf8(base.parent_path()) + "/" + PathUtf8(base.stem());
     auto rb = v.renderer.ExportRGBA8(*ctx, img);
     int n = 0;
     for (auto& l : d.S().layers) {

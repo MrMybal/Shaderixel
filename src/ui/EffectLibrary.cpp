@@ -380,7 +380,7 @@ int FormatLibraryCode(const std::string& dir) {
     std::error_code ec;
     for (auto& entry : std::filesystem::directory_iterator(Utf8Path(dir), ec)) {
         if (entry.path().extension() != ".slang") continue;
-        const std::string path = Narrow(entry.path().wstring());
+        const std::string path = PathUtf8(entry.path());
         std::string text;
         if (!ReadTextFile(path, text)) continue;
         std::string out, body;

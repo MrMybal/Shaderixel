@@ -1,0 +1,144 @@
+{
+  "$schema": "https://raw.githubusercontent.com/MrMybal/CyInstaller/main/schema/cyinstaller.schema.json",
+  "schema_version": 1,
+  "app": {
+    "id": "mrmybal.shaderixel",
+    "name": "Shaderixel Alpha",
+    "file_name": "Shaderixel",
+    "publisher": "MrMybal",
+    "description": {
+      "en": "Layered image editing, shaders and 3D painting",
+      "fr": "Images en calques, shaders et peinture 3D"
+    },
+    "homepage": "https://github.com/MrMybal/Shaderixel",
+    "icon": "assets/shaderixel.ico",
+    "license": "assets/LICENSE"
+  },
+  "source": {
+    "github": "MrMybal/Shaderixel"
+  },
+  "platforms": {
+    "windows": {
+      "archs": [
+        "x64"
+      ],
+      "min_os": "10.0.19041",
+      "main_executable": "Shaderixel.exe"
+    },
+    "linux": {
+      "archs": [
+        "x64"
+      ],
+      "main_executable": "Shaderixel"
+    }
+  },
+  "install": {
+    "scopes": [
+      "user"
+    ],
+    "default_scope": "user",
+    "default_dir": {
+      "user": "{programs}/Shaderixel Alpha CyInstaller"
+    },
+    "allow_custom_dir": true,
+    "launch_after_install": true
+  },
+  "paths": {
+    "config": "{appdata}/Shaderixel",
+    "data": "{localappdata}/Shaderixel",
+    "cache": "{localappdata}/ShaderixelCache",
+    "logs": "{localappdata}/ShaderixelLogs"
+  },
+  "files": {
+    "mutable": [
+      "shaders/effects/user_*",
+      "shaders/effects/blend_user_*",
+      "shaders/brushes/user_*",
+      "shaders/brushes/abr_*",
+      "shaders/brushes/textures/abr/**"
+    ],
+    "exclude": [
+      "shaderixel_settings.json",
+      "shaderixel_layout*.ini",
+      "shaderixel_search.json",
+      "shaderixel_actions.json",
+      "plugins_settings.json",
+      "plugins_disabled.txt",
+      "recent.txt",
+      "explorer.json",
+      "shaderixel.log",
+      "shadercache/**",
+      "_cyinstall/**"
+    ]
+  },
+  "options": [
+    {
+      "id": "desktop_shortcut",
+      "type": "bool",
+      "label": {
+        "en": "Desktop shortcut",
+        "fr": "Raccourci sur le bureau"
+      },
+      "default": false
+    }
+  ],
+  "integration": {
+    "shortcuts": [
+      {
+        "location": "start_menu",
+        "name": "{app.name}",
+        "target": "{install_dir}/{app.main_executable}",
+        "working_dir": "{install_dir}"
+      },
+      {
+        "location": "desktop",
+        "name": "{app.name}",
+        "target": "{install_dir}/{app.main_executable}",
+        "working_dir": "{install_dir}",
+        "option": "desktop_shortcut"
+      }
+    ]
+  },
+  "processes": {
+    "close_strategy": "graceful",
+    "graceful_timeout_s": 120
+  },
+  "update": {
+    "channels": [
+      "stable",
+      "beta"
+    ],
+    "default_channel": "beta",
+    "check_interval_hours": 24,
+    "auto_download": false,
+    "confirm_startup": true,
+    "confirm_attempts": 3
+  },
+  "signing": {
+    "mode": "github"
+  },
+  "portable": {
+    "windows": true,
+    "linux": true,
+    "config": "UserData/config",
+    "data": "UserData/data",
+    "cache": "UserData/cache",
+    "logs": "UserData/logs",
+    "preserve": [
+      "exports"
+    ]
+  },
+  "linux_packages": {
+    "run": true,
+    "deb": {
+      "enabled": true,
+      "package": "mrmybal.shaderixel",
+      "maintainer": "CyberAlien <9800352+MrMybal@users.noreply.github.com>",
+      "section": "graphics",
+      "depends": "libc6 (>= 2.39), libstdc++6, libgcc-s1, libvulkan1, libx11-6, libxext6, libxrender1, libxfixes3, libxcursor1, libxrandr2, libxi6, libxss1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libdrm2, libgbm1, libegl1, libgl1, libdbus-1-3, libsystemd0, zenity, ffmpeg",
+      "apt": {
+        "enabled": false
+      }
+    }
+  }
+}

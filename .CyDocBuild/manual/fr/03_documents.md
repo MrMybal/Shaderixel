@@ -5,6 +5,8 @@ description: Gardez un original natif pour l’édition et des exports distincts
 section: Manuel
 order: 2
 parent: getting-started
+previous: workspace
+next: layers
 sourceRevision: 68f1807994532397
 ---
 

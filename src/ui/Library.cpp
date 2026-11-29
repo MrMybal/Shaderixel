@@ -148,7 +148,7 @@ bool App::LibrarySavePopup(const char* popupId, LibKind k, const std::string& de
         ImGui::InputText("Catégorie", &category);
         std::string path = LibraryPath(k, name);
         int state = LibraryState(path);
-        std::string file = Narrow(Utf8Path(path).filename().wstring());
+        std::string file = PathUtf8(Utf8Path(path).filename());
         if (state == 2) ImGui::TextColored(ImVec4(1, 0.6f, 0.3f, 1), "%s : protégé, choisissez un autre nom", file.c_str());
         else if (state == 1) ImGui::Checkbox(("Remplacer " + file).c_str(), &replace);
         else ImGui::TextDisabled("%s", file.c_str());
@@ -158,7 +158,7 @@ bool App::LibrarySavePopup(const char* popupId, LibKind k, const std::string& de
         if (ImGui::Button("Enregistrer", ImVec2(-1, 0))) {
             if (SaveToLibrary(k, name, category, text, lock, replace, &error)) {
                 saved = true;
-                if (savedId) *savedId = Narrow(Utf8Path(path).stem().wstring());
+                if (savedId) *savedId = PathUtf8(Utf8Path(path).stem());
                 ImGui::CloseCurrentPopup();
             }
         }

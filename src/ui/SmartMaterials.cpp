@@ -421,8 +421,7 @@ std::vector<std::string> App::SmartMaterialDirs() {
 std::string App::SmartMaterialUserDir() {
     // The user's library (SX_SMARTUSERDIR: another folder, for tests).
     if (const char* t = getenv("SX_SMARTUSERDIR"); t && *t) return t;
-    const char* la = getenv("LOCALAPPDATA");
-    return la ? std::string(la) + "/Shaderixel/SmartMaterials" : std::string();
+    return UserDataDirectory("SmartMaterials");
 }
 
 gpu::Texture* App::SmartMaterialThumb(DocView&, const std::string& name) {

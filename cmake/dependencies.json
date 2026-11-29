@@ -1,11 +1,28 @@
 {
   "cyui": {
     "repository": "https://github.com/MrMybal/CyUI.git",
-    "revision": "8367401fe45fc22bfed5e227cb3de343177f676b"
+    "revision": "1e9ed1f5fb6981fb54644184766c44a3cb93691e"
+  },
+  "cymodelhub": {
+    "repository": "https://github.com/MrMybal/CyModelHub.git",
+    "revision": "bda477b76f563fef6b02213fe630a87530399c9f"
   },
   "cydoc": {
     "repository": "https://github.com/MrMybal/CyDoc.git",
-    "revision": "6ddf9a582defb2f11fbb3f992afef6f98dcadc93",
-    "version": "0.1.0"
+    "revision": "9837f815cdaa67e3206f68e15d04f4700f040dbf",
+    "version": "0.2.0"
+  },
+  "bcdec": {
+    "repository": "https://github.com/iOrange/bcdec",
+    "revision": "80859ed3b7afb1c527a2a99d70c61457bea72d0c",
+    "files": {
+      "bcdec.h": "134520764d96f70a27db814173616c89ad85db95fbd3328417c7a8c77e7ca189",
+      "LICENSE": "2414c782587f6e96661cb0d19d752432ddecfcc1a221b4cb12bc2253a54dc5ac"
+    }
+  },
+  "slang_linux": {
+    "version": "2026.19",
+    "url": "https://github.com/shader-slang/slang/releases/download/v2026.19/slang-2026.19-linux-x86_64-glibc-2.28.tar.gz",
+    "sha256": "bd7afcb0956dee9304f44ed115e9aaa7140704271b5c3294bcb237e3ae67adc7"
   }
 }

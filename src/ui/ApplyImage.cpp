@@ -25,9 +25,9 @@ void App::DrawApplyImageDialog() {
     for (DocView* s : same) found |= s == A.source;
     if (!found) A.source = v, A.layer = 0;
     ImGui::SetNextItemWidth(250 * dpi);
-    if (ImGui::BeginCombo("Source", A.source->doc->path.empty() ? "(document sans nom)" : Narrow(Utf8Path(A.source->doc->path).filename().wstring()).c_str())) {
+    if (ImGui::BeginCombo("Source", A.source->doc->path.empty() ? "(document sans nom)" : PathUtf8(Utf8Path(A.source->doc->path).filename()).c_str())) {
         for (DocView* s : same) {
-            const std::string n = s->doc->path.empty() ? "(document sans nom)" : Narrow(Utf8Path(s->doc->path).filename().wstring());
+            const std::string n = s->doc->path.empty() ? "(document sans nom)" : PathUtf8(Utf8Path(s->doc->path).filename());
             ImGui::PushID(s);
             if (ImGui::Selectable(n.c_str(), s == A.source)) { A.source = s; A.layer = 0; }
             ImGui::PopID();

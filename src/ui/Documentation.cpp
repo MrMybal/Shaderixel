@@ -2,8 +2,12 @@
 #include "ui/ManualRoutes.h"
 #include "ui/CyDocLink.h"
 #include <imgui.h>
+#ifdef _WIN32
 #include <windows.h>
+#endif
+#ifdef _WIN32
 #include <shlwapi.h>
+#endif
 #include <algorithm>
 #include <cctype>
 #include <vector>
@@ -51,6 +55,7 @@ std::string ManualUrl(const std::filesystem::path& index, std::string_view langu
     std::string_view topic, std::string_view section, std::string_view media) {
     const int page=ManualPageIndex(topic);
     if (page<0 || index.empty()) return {};
+#ifdef _WIN32
     const auto path=std::filesystem::absolute(index).lexically_normal().wstring();
     DWORD size=static_cast<DWORD>(path.size()*3+32);
     std::wstring wide(size,L'\0');
@@ -70,6 +75,16 @@ std::string ManualUrl(const std::filesystem::path& index, std::string_view langu
     if (bytes<=0) return {};
     std::string encoded(bytes,'\0');
     WideCharToMultiByte(CP_UTF8,0,escaped.data(),static_cast<int>(escaped.size()),encoded.data(),bytes,nullptr,nullptr);
+#else
+    const auto path=std::filesystem::absolute(index).lexically_normal().generic_u8string();
+    std::string encoded="file://";
+    constexpr char hex[]="0123456789ABCDEF";
+    for(auto c:path) {
+        const auto v=static_cast<unsigned char>(c);
+        if((v>='a'&&v<='z')||(v>='A'&&v<='Z')||(v>='0'&&v<='9')||v=='/'||v=='-'||v=='_'||v=='.'||v=='~')encoded+=static_cast<char>(v);
+        else {encoded+='%';encoded+=hex[v>>4];encoded+=hex[v&15];}
+    }
+#endif
     std::vector<std::pair<std::string,std::string>> state;
     if (!media.empty()) state.emplace_back("media",media);
     return cydoc_native::link(encoded,ResolveManualLanguage(language),kManualPages[page].route,section,state);

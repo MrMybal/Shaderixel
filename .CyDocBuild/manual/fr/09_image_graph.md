@@ -3,7 +3,7 @@ id: image-graph
 title: Graphe d'images principal
 description: Le graphe principal relie images complètes, canaux, valeurs et actions d'exécution.
 section: Créer / Graphes
-order: 8
+order: 60
 sourceRevision: fec167db155fe163
 ---
 

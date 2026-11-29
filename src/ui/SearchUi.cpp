@@ -13,7 +13,7 @@ namespace sx {
 
 namespace {
 std::string IndexFile(const std::string& settingsPath) {
-    return Narrow(Utf8Path(settingsPath).parent_path().wstring()) + "\\shaderixel_search.json";
+    return PathUtf8(Utf8Path(settingsPath).parent_path()) + "/shaderixel_search.json";
 }
 // Dock space of a side tab (same ids as Workspace.cpp).
 ImGuiID SideTabDock(int i) {

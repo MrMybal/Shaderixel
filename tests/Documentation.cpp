@@ -34,13 +34,18 @@ int RunDocumentationTests() {
         check(ManualPageIndex(page.route)>=0,"every canonical ID resolves");
         check(!page.route.empty() && page.route.find(':')==std::string_view::npos,"CyDoc stable ID syntax");
     }
+#ifdef _WIN32
     auto url=ManualUrl(L"C:\\Shaderixel Help\\été #1\\index.html","fr-CA","effect:ui_uv_nine_slice","parameters","nine-slice");
     check(url.starts_with("file:///C:/"),"Windows file URI");
+#else
+    auto url=ManualUrl(std::filesystem::path(u8"/tmp/Shaderixel Help/\u00e9t\u00e9 #1/index.html"),"fr-CA","effect:ui_uv_nine_slice","parameters","nine-slice");
+    check(url.starts_with("file:///tmp/"),"Linux file URI");
+#endif
     check(url.find("%20")!=std::string::npos && url.find("%23")!=std::string::npos,"spaces and file hash escaped");
     check(url.find("%C3%A9")!=std::string::npos,"UTF-8 path escaped");
     check(url.ends_with("#/fr/effect-ui-uv-nine-slice/parameters?media=nine-slice"),"section and media deep link");
     check(url.find('\0')==std::string::npos,"no embedded terminator");
-    check(ManualUrl(L"C:\\Help\\index.html","en","unknown").empty(),"unknown URI rejected");
+    check(ManualUrl(std::filesystem::path("Help/index.html"),"en","unknown").empty(),"unknown URI rejected");
     DocumentationState state;
     check(state.Navigate("ui_textures#nine-slice"),"section navigation");
     check(state.anchor=="nine-slice" && state.focus,"section request");

@@ -1,5 +1,5 @@
 set(SX_CYMCP_SOURCE_DIR "${CMAKE_SOURCE_DIR}/../CyMCPSDK" CACHE PATH "Local CyMCPSDK source checkout")
-set(SX_CYMCP_PIN "e562c731a146d599e3404718ea8414bb5b96b66d")
+set(SX_CYMCP_PIN "35d2d4fd85982d3d0ba278594e85fa37f325b4f2")
 
 # Add only the modules used by the editor. Local models use existing model servers.
 set(CYMCP_BUILD_HTTP ON)
@@ -15,6 +15,12 @@ set(CYMCP_BUILD_CHAT_APP OFF)
 
 if(EXISTS "${SX_CYMCP_SOURCE_DIR}/CMakeLists.txt")
     get_filename_component(SX_CYMCP_SOURCE_DIR "${SX_CYMCP_SOURCE_DIR}" REALPATH)
+    # SDK 0.7.4+ uses libcurl. Prefer its local Windows development install when
+    # present; explicit CURL_ROOT/CURL_DIR choices continue to take precedence.
+    if(WIN32 AND NOT DEFINED CURL_ROOT AND NOT DEFINED CURL_DIR AND
+       EXISTS "${SX_CYMCP_SOURCE_DIR}/.tools/curl/windows-x64/lib/cmake/CURL/CURLConfig.cmake")
+        set(CURL_ROOT "${SX_CYMCP_SOURCE_DIR}/.tools/curl/windows-x64")
+    endif()
     add_subdirectory("${SX_CYMCP_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/cymcp" EXCLUDE_FROM_ALL)
 else()
     include(FetchContent)
@@ -46,6 +52,6 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/generated/ShaderixelMcpVersion.h"
     CONTENT "#pragma once\n#define SX_CYMCP_REVISION \"@SX_CYMCP_REVISION@\"\n" @ONLY)
 set(SX_CYMCP_NOTICES "${CMAKE_BINARY_DIR}/cymcp-licenses")
 foreach(notice IN ITEMS LICENSE THIRD_PARTY_NOTICES.md third_party/nlohmann/LICENSE.MIT
-        third_party/httplib/LICENSE third_party/picosha2/LICENSE)
+        third_party/httplib/LICENSE third_party/picosha2/LICENSE third_party/curl/COPYING)
     configure_file("${SX_CYMCP_SOURCE_DIR}/${notice}" "${SX_CYMCP_NOTICES}/${notice}" COPYONLY)
 endforeach()

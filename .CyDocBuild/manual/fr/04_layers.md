@@ -3,7 +3,9 @@ id: layers
 title: Calques, filtres et conversion en pixels
 description: Les compositions de calques enregistrent des variantes d’état : visibilité, opacité, fusion, activation des filtres et placement des objets dynamiques.
 section: Créer / Retouche 2D
-order: 3
+order: 40
+previous: documents
+next: painting
 sourceRevision: bd823e511906b3db
 ---
 

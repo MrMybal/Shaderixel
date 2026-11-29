@@ -3,7 +3,7 @@ id: authoring
 title: Créer des effets et presets réutilisables
 description: Un effet est un shader .slang ; une fonction de graphe est du JSON .sxfn.
 section: Créer / Effets personnalisés
-order: 21
+order: 160
 sourceRevision: 39222f681dd674a9
 ---
 

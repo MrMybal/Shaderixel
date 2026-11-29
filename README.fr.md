@@ -12,8 +12,8 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de l’application</sub><br><a href="LICENSE"><strong>GPL-3.0-or-later</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.1.0-alpha.20261120</strong></a><br><strong>ALPHA</strong></p>
-      <p><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261120/Shaderixel-0.1.0-alpha.20261120-windows-x64-setup.exe"><strong>Installeur Windows x64</strong></a><br><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261120/Shaderixel-0.1.0-alpha.20261120-windows-x64.zip">ZIP portable</a></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.1.0-alpha.20261128</strong></a><br><strong>ALPHA</strong></p>
+      <p><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-setup.exe"><strong>Installeur Windows x64</strong></a><br><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-portable.zip">ZIP portable</a></p>
     </td>
   </tr>
 </table>
@@ -26,7 +26,7 @@ modifiables, assemblez des traitements dans un graphe ou créez vos propres effe
 HLSL/Slang. La peinture 3D et les outils PBR prolongent ce travail de l’image
 jusqu’à une matière appliquée sur un maillage.
 
-> **ALPHA · 0.1.0-alpha.20261120**
+> **ALPHA · 0.1.0-alpha.20261128**
 >
 > Une version expérimentale destinée aux essais et aux retours. Les fonctions et
 > les formats de projet peuvent évoluer. Conservez des copies modifiables de vos
@@ -100,10 +100,14 @@ et champs de distance signée. Consultez le
 
 [Ouvrir le manuel français](https://mrmybal.github.io/Shaderixel/Documentation.html#/fr/getting-started)
 ou [le lire en anglais](https://mrmybal.github.io/Shaderixel/Documentation.html#/en/getting-started).
-Le lecteur CyDoc comprend navigation, recherche, illustrations, schémas,
-références des presets et API, ainsi que des graphes de fonctions interactifs.
-**Ctrl+K** ouvre la recherche. Les images s’agrandissent dans la fenêtre du
-lecteur ; **Échap** ferme l’agrandissement.
+Le lecteur **CyDoc 0.2.0** propose un parcours de découverte,
+[sept exercices guidés](https://mrmybal.github.io/Shaderixel/Documentation.html#/fr/tutorials),
+un [dépannage par symptôme](https://mrmybal.github.io/Shaderixel/Documentation.html#/fr/troubleshooting)
+et les références des presets/API. **Ctrl+K** recherche
+pages et sections avec des filtres de contenu et de langage de code. Images et
+schémas s’agrandissent dans le lecteur ; **Échap** les referme. Les graphes des
+fonctions enregistrées proposent une vue textuelle avec recherche et un mode
+**Explorer le graphe** explicite. **Mon espace** regroupe signets et notes.
 
 **Aide > Documentation** et **F1** ouvrent le fichier embarqué
 `Documentation/Documentation.html` par une URL locale `file://`, avec une aide
@@ -123,37 +127,55 @@ Une installation neuve démarre en **anglais**. Changez la langue depuis
 
 Windows 10 version 2004 ou ultérieure est requis. Utilisez un GPU et un pilote
 compatibles Direct3D 12 pour `Shaderixel.exe`, ou Vulkan pour `ShaderixelVk.exe`.
-Aucun paquet macOS ou Linux n’est actuellement publié.
+Les paquets Linux x64 natifs ciblent Ubuntu 24.04 ou une distribution compatible. Aucun paquet macOS n’est publié.
 
-1. [Télécharger l’installeur alpha](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261120/Shaderixel-0.1.0-alpha.20261120-windows-x64-setup.exe).
+1. [Télécharger l’installeur alpha](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-setup.exe).
 2. Lancez l’assistant d’installation. Il installe pour votre compte Windows, sans
-   droits administrateur, et ajoute les raccourcis D3D12/Vulkan au menu Démarrer.
+   droits administrateur, et ajoute le raccourci principal au menu Démarrer ; ShaderixelVk.exe est également fourni.
 3. Lancez Shaderixel et ouvrez une image ou l’un des exemples fournis.
 
-Le dossier proposé est `%LOCALAPPDATA%\Programs\Shaderixel Alpha`, avec un
+Le dossier proposé est `%LOCALAPPDATA%\Programs\Shaderixel Alpha CyInstaller`, avec un
 raccourci de bureau optionnel. Bibliothèques d’exécution, effets, fonctions,
 exemples, documentation hors ligne et notices de licence sont inclus.
 L’installeur démarre en anglais et propose aussi le français.
 
-Vous pouvez également [télécharger le ZIP portable](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261120/Shaderixel-0.1.0-alpha.20261120-windows-x64.zip),
+Vous pouvez également [télécharger le ZIP portable](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-portable.zip),
 l’extraire intégralement dans un dossier accessible en écriture et lancer l’un
 des deux exécutables. Conservez les répertoires fournis ensemble.
-Les [notes de publication et fichiers SHA-256](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261120)
+Les [notes de publication et fichiers SHA-256](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261128)
 accompagnent les deux téléchargements. La désinstallation passe par
 **Paramètres Windows > Applications** ; fichiers personnels et réglages sont conservés.
 
+### Linux x64
+
+Choisissez le [setup hors ligne .run](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64-setup.run),
+le [paquet Debian/Ubuntu .deb](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64.deb) ou le
+[ZIP portable géré](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64-portable.zip).
+L’application native utilise Vulkan et demande un pilote compatible. La cible est
+Ubuntu 24.04 ou un système compatible glibc 2.39+. Le `.deb` s’installe sous
+`/opt/mrmybal.shaderixel` et utilise les données XDG habituelles par utilisateur ;
+le `.run` et le portable ont leur propre disposition. Aucun dépôt APT éditeur
+n’est ajouté. CyInstaller peut vérifier un futur `.deb` GitHub et demander à APT
+d’installer ce fichier local. Gardez le même format installé lors des mises à jour.
+
+Les copies portables Linux conservent **UserData/** près de `Shaderixel` et incluent
+**CyInstallerUpdate**. Extrayez avec un outil qui préserve les droits d’exécution,
+puis gardez le dossier complet. Consultez le [guide Linux](docs/LINUX.fr.md).
+
 ### Mises à jour
 
-Shaderixel peut rechercher les versions GitHub au démarrage. Ouvrez
-**Aide > Rechercher des mises à jour...** pour lancer une recherche, régler cette
-préférence ou inclure les versions alpha. L’application vérifie taille et SHA-256
-avant de proposer **Installer et redémarrer**. Les documents modifiés passent par
-les choix d’enregistrement, d’abandon ou d’annulation. Une recherche échouée hors
-ligne peut être relancée.
+**Aide > Rechercher des mises à jour** utilise le moteur CyInstaller de cette
+installation ou copie portable. La release choisit explicitement le **mode GitHub** :
+le dépôt public configuré, HTTPS et les empreintes SHA-256 assurent la vérification.
+Aucune signature Ed25519 ni clé privée de signature n’est utilisée.
 
-Le premier installeur du 2026-11-03 n’a pas de système de mise à jour. Installez
-manuellement une alpha plus récente une fois pour activer les recherches suivantes.
-Le canal public ne demande aucun compte GitHub.
+Le premier basculement depuis Inno Setup ou une ancienne copie portable non gérée
+demande l’installateur hors ligne ou une nouvelle extraction portable dans un dossier
+vide distinct. Importez explicitement les préférences avec l’outil de migration.
+Une installation locale déjà fondée sur Ed25519 ou une autorité racine refuse ce
+retour au mode GitHub par une mise à jour ordinaire : utilisez une installation
+neuve distincte et conservez ses données. La fermeture suit le parcours normal
+enregistrer/abandonner/annuler. Consultez le [guide CyInstaller](docs/CYINSTALLER.fr.md).
 
 ## Assistant IA, CLI et MCP
 
@@ -180,6 +202,9 @@ document actif :
 
 ## Sources, compilation et bibliothèques nécessaires
 
+Le [guide Linux natif](docs/LINUX.fr.md) décrit le build SDL2/Vulkan, les chemins
+XDG, le setup CyInstaller `.run`, les tests isolés et les limites actuelles.
+
 <details>
 <summary>Compiler Shaderixel sous Windows</summary>
 
@@ -189,7 +214,15 @@ Node/npm génèrent le manuel CyDoc pendant le développement ; ils ne sont pas
 nécessaires pour le lire ou lancer l’éditeur. La compilation demande l’accès
 au dépôt CyUI verrouillé par le projet. CMake compile CyMCPSDK depuis un dépôt
 local voisin s’il est disponible, ou depuis une révision GitHub fixée. Réglez
-`SX_CYMCP_SOURCE_DIR` pour choisir un autre dossier local.
+`SX_CYMCP_SOURCE_DIR` pour choisir un autre dossier local. Le transport HTTP du
+SDK utilise libcurl avec TLS ; fournissez `CURL_ROOT` si CMake ne trouve pas
+l’installation de développement (celle du SDK local est reconnue automatiquement).
+
+CyModelHub est intégré comme bibliothèque cliente C++20 uniquement. CMake préfère
+les sources voisines `../CyModelHub` (`SX_CYMODELHUB_SOURCE_DIR`), avec une révision
+Git fixée en secours. Installez son service séparément ; son chemin facultatif se
+règle dans les panneaux IA ou avec `CYMODELHUB_SERVICE`. Le catalogue partagé est
+accessible dans ces panneaux et la sélection du sujet lit l'entrée ONNX prête du Hub.
 
 ```bat
 git clone https://github.com/MrMybal/Shaderixel.git
@@ -235,18 +268,16 @@ Le SDK Vulkan n’est pas requis ; l’exécution demande un pilote compatible.
 Les profils XML Lensfun sont fournis séparément. Placez-les dans
 `%LOCALAPPDATA%\Shaderixel\lensfun`, ou choisissez leur dossier dans l’application.
 
-Pour créer un installeur, installez [Inno Setup 7](https://jrsoftware.org/isdl.php)
-et utilisez un nom de paquet et de version encore inutilisé :
+Les nouveaux installeurs sont produits localement avec le moteur CyInstaller publié et vérifié par SHA-256, en mode explicite `signing.mode: github`, sans clé de signature :
 
 ```bat
-python tools/package.py --source-only-unreal --name Shaderixel-0.1.0-alpha.20261120-windows-x64
-python tools/build_installer.py --package dist/Shaderixel-0.1.0-alpha.20261120-windows-x64 --version 0.1.0-alpha.20261120
+python tools/package.py --source-only-unreal --name Shaderixel-0.1.0-alpha.20261128-windows-x64
+python tools/build_cyinstaller.py --package dist/Shaderixel-0.1.0-alpha.20261128-windows-x64
 ```
 
-Ajoutez `--iscc <chemin-vers-ISCC.exe>` si Inno Setup n’est pas détecté.
-L’outil recompile les deux moteurs graphiques et produit un EXE et son fichier
-SHA-256 dans `dist/`. Le plugin Unreal est fourni sous forme de sources à compiler
-pour le moteur visé ; consultez son [README](unreal/ShaderixelLink/README.md).
+Le [guide CyInstaller](docs/CYINSTALLER.fr.md) décrit les fichiers complets, la vérification GitHub et la migration
+et les tests. Le plugin Unreal reste fourni sous forme de sources à compiler pour
+le moteur visé ; consultez son [README](unreal/ShaderixelLink/README.md).
 
 </details>
 
@@ -270,10 +301,12 @@ conditions d’Epic.
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [CyUI](https://github.com/MrMybal/CyUI) | [MIT](https://github.com/MrMybal/CyUI/blob/8367401fe45fc22bfed5e227cb3de343177f676b/LICENSE) | Modules natifs sélectionnés ; l’accès aux sources demande une autorisation sur le dépôt. Licence livrée dans `licences/cyui/LICENSE`. |
+| [Client C++ CyModelHub](https://github.com/MrMybal/CyModelHub) | [MIT](https://github.com/MrMybal/CyModelHub/blob/bda477b76f563fef6b02213fe630a87530399c9f/LICENSE-MIT) | Bibliothèque cliente uniquement ; service installé séparément. Notices dans `licences/cymodelhub/`. |
+| [CyUI 1.3.0](https://github.com/MrMybal/CyUI) | [MIT](https://github.com/MrMybal/CyUI/blob/1e9ed1f5fb6981fb54644184766c44a3cb93691e/LICENSE) | Modules natifs sélectionnés ; l’accès aux sources demande une autorisation sur le dépôt. Licence livrée dans `licences/cyui/LICENSE`. |
+| JetBrains Mono Regular 2.304 | [SIL OFL 1.1](https://github.com/MrMybal/CyUI/blob/1e9ed1f5fb6981fb54644184766c44a3cb93691e/third_party/jetbrains-mono/OFL.txt) | Police de code embarquée par CyUI Core ; notice livrée dans `licences/cyui/third_party/jetbrains-mono/OFL.txt`. |
 | [Dear ImGui](https://github.com/ocornut/imgui) | [MIT](https://github.com/ocornut/imgui/blob/docking/LICENSE.txt) | Interface native et intégration Windows, avec les correctifs de Shaderixel. |
-| [ImGuiColorTextEdit](https://github.com/goossens/ImGuiColorTextEdit) | [MIT et notices CyUI](https://github.com/MrMybal/CyUI/blob/8367401fe45fc22bfed5e227cb3de343177f676b/THIRD_PARTY_NOTICES.md) | Éditeur de source via CyUI CodeEditor ; notice sous `licences/cyui/third_party/texteditor/`. |
-| [Lexilla](https://github.com/ScintillaOrg/lexilla), [Scintilla](https://github.com/mirror/scintilla) et [SciTE](https://github.com/mirror/scite) | [Conditions permissives de type HPND et notices](https://github.com/MrMybal/CyUI/blob/8367401fe45fc22bfed5e227cb3de343177f676b/THIRD_PARTY_NOTICES.md) | Analyseurs sélectionnés, en-têtes publics et mots-clés via CyUI ; aucune interface d’éditeur Scintilla n’est liée. |
+| [ImGuiColorTextEdit](https://github.com/goossens/ImGuiColorTextEdit) | [MIT et notices CyUI](https://github.com/MrMybal/CyUI/blob/1e9ed1f5fb6981fb54644184766c44a3cb93691e/THIRD_PARTY_NOTICES.md) | Éditeur de source via CyUI CodeEditor ; notice sous `licences/cyui/third_party/texteditor/`. |
+| [Lexilla](https://github.com/ScintillaOrg/lexilla), [Scintilla](https://github.com/mirror/scintilla) et [SciTE](https://github.com/mirror/scite) | [Conditions permissives de type HPND et notices](https://github.com/MrMybal/CyUI/blob/1e9ed1f5fb6981fb54644184766c44a3cb93691e/THIRD_PARTY_NOTICES.md) | Analyseurs sélectionnés, en-têtes publics et mots-clés via CyUI ; aucune interface d’éditeur Scintilla n’est liée. |
 | [Slang](https://github.com/shader-slang/slang) | [Apache-2.0 WITH LLVM-exception](https://github.com/shader-slang/slang/blob/master/LICENSE), avec notices des composants | Compilation des shaders à l’exécution et DLL associées ; conserver `licences/slang_LICENSES/`. |
 | [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) | [Licence et notices des composants](https://github.com/microsoft/DirectXShaderCompiler/blob/main/LICENSE.TXT) | Compilation des shaders ; DLL DXC/DXIL issues du SDK Windows, dont les conditions de redistribution s’appliquent aussi. |
 | [stb](https://github.com/nothings/stb) | [MIT ou domaine public / Unlicense](https://github.com/nothings/stb/blob/master/LICENSE) | Utilitaires d’images et de polices, avec notices dans les sources fournies. |
@@ -289,7 +322,7 @@ conditions d’Epic.
 
 | Bibliothèque · sources | Licence · texte | Utilisation / périmètre |
 | --- | --- | --- |
-| [CyDoc](https://github.com/MrMybal/CyDoc) | [MIT](https://github.com/MrMybal/CyDoc/blob/6ddf9a582defb2f11fbb3f992afef6f98dcadc93/LICENSE) | Lecteur hors ligne embarqué ; modules image, gallery et graph. Aucun lecteur de maillage ni Three.js n’est nécessaire. |
+| [CyDoc](https://github.com/MrMybal/CyDoc) | [MIT](https://github.com/MrMybal/CyDoc/blob/9837f815cdaa67e3206f68e15d04f4700f040dbf/LICENSE) | Lecteur hors ligne embarqué ; modules image, gallery et graph. Aucun lecteur de maillage ni Three.js n’est nécessaire. |
 | [marked](https://github.com/markedjs/marked) | [MIT](https://github.com/markedjs/marked/blob/v17.0.1/LICENSE.md) | Compilation Markdown à la génération documentaire. |
 | [PrismJS](https://github.com/PrismJS/prism) | [MIT](https://github.com/PrismJS/prism/blob/v1.30.0/LICENSE) | Coloration du code à la génération. |
 | [esbuild](https://github.com/evanw/esbuild) | [MIT](https://github.com/evanw/esbuild/blob/v0.25.12/LICENSE.md) | Assemblage documentaire pendant la compilation. |

@@ -5,7 +5,7 @@ description: Recherchez une famille dans la Bibliothèque de nœuds.
 section: Manuel
 order: 10
 parent: image-graph
-sourceRevision: ac541bb957af6384
+sourceRevision: 63bfd6d7834b1ba0
 ---
 
 Recherchez une famille dans la Bibliothèque de nœuds. La référence Effets décrit les métadonnées et valeurs initiales des shaders livrés. Fonctions décrit les .sxfn, broches, variables exposées et événements. Ces références sont générées depuis les fichiers distribués.
@@ -31,3 +31,6 @@ Un sous-graphe direct suit ses entrées. Un outil d'export ou d'IA agit sur un �
 [PBR](doc:pbr)
 [Textures UI](doc:ui-textures)
 [IA et agrandissement](doc:ai)
+
+
+Dans la référence d’une fonction, le graphe interactif montre les connexions enregistrées sans les exécuter. Ouvrez **Vue textuelle : nœuds et connexions** pour rechercher noms, rôles et ports ; choisissez **Afficher** pour centrer un nœud. **Explorer le graphe** active déplacement, zoom à la molette et navigation clavier ; Échap revient à la lecture. En mode lecture, la molette fait défiler le manuel.

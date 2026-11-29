@@ -339,7 +339,7 @@ void App::PollTurntable() {
         if (T.gif && !T.gifw && T.error.empty()) {
             T.gifw = std::make_unique<GifWriter>();
             std::string err;
-            if (!T.gifw->Open(Narrow((base.parent_path() / base.stem()).wstring()) + ".gif", (u32)T.fps, 720, &err)) {
+            if (!T.gifw->Open(PathUtf8((base.parent_path() / base.stem())) + ".gif", (u32)T.fps, 720, &err)) {
                 T.gifw.reset();
                 T.error = "GIF : " + err;
             }
@@ -348,7 +348,7 @@ void App::PollTurntable() {
         if (T.png) {
             char num[16];
             snprintf(num, sizeof(num), "_%04d.png", T.written + 1);
-            const std::string file = Narrow((base.parent_path() / base.stem()).wstring()) + num;
+            const std::string file = PathUtf8((base.parent_path() / base.stem())) + num;
             stbi_write_png(file.c_str(), rb.width, rb.height, 4, rb.data.data(), rb.width * 4);
         }
         ++T.written;

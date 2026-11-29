@@ -68,7 +68,7 @@
 - Opérations MCP : graphe nodal (graph_info, node_add/link/update/delete), graphes d’effets visuels (effect_graph_ops/get/set avec compilation), tracé depuis la sélection : **fait**
 
 ### Multi-plateforme
-- Backend Vulkan : **fait** (ShaderixelVk.exe sous Windows, mêmes shaders via SPIR-V ; écarts avec D3D12 limités à la précision numérique). Format `.sxl` v2 portable (deflate maison, morceaux en parallèle ; v1 XPRESS toujours lisible sous Windows) : **fait**. Surfaces creuses Vulkan (images à résidence partielle) : **fait** (16K : 8,35 → 4,8 Go). Reste : couche plateforme Linux (fenêtre, dialogues, stylet), backend Metal (macOS)
+- Backend Vulkan : **fait** (ShaderixelVk.exe sous Windows, Shaderixel sous Linux, mêmes shaders via SPIR-V ; écarts avec D3D12 limités à la précision numérique). Format `.sxl` v2 portable (deflate maison, morceaux en parallèle ; v1 XPRESS toujours lisible sous Windows) : **fait**. Surfaces creuses Vulkan (images à résidence partielle) : **fait** (16K : 8,35 → 4,8 Go). Couche Linux native SDL2/POSIX, codecs et setup CyInstaller local : voir [le guide Linux](LINUX.fr.md). Reste : stylet Linux, détection automatique du profil ICC de l'écran, validation matérielle/Wayland, backend Metal (macOS).
 
 ### Espace de travail
 - Colonne de droite en onglets (Général, Outils, Effets, Fusion, Peinture, 3D), chacun avec son propre agencement de panneaux : **fait**

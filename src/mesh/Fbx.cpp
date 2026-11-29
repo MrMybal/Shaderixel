@@ -24,7 +24,7 @@ bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
         return false;
     }
     out = MeshData{};
-    out.name = Narrow(Utf8Path(path).stem().wstring());
+    out.name = PathUtf8(Utf8Path(path).stem());
     // Scene materials -> MeshData materials (index by material element).
     std::vector<int> matIndex(scene->materials.count, -1);
     for (size_t i = 0; i < scene->materials.count; ++i) {

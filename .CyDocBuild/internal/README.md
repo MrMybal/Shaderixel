@@ -14,7 +14,7 @@ Assets, locale catalogs, adapters and build dependencies belong in `.CyDocBuild/
 Only `Documentation/Documentation.html`, `DocAI.md` and all of `DocData/` are
 distributed. Never add internal reports or AI instructions to public content.
 
-CyDoc 0.1.0 is pinned to `6ddf9a582defb2f11fbb3f992afef6f98dcadc93` in
+CyDoc 0.2.0 is pinned to `9837f815cdaa67e3206f68e15d04f4700f040dbf` in
 `cmake/dependencies.json`. Use the documented Git checkout, build and local
 `npm pack` distribution. There is no dependency on an npm registry publication
 of CyDoc. The lockfile verifies the resulting archive. A fresh bootstrap needs
@@ -34,6 +34,16 @@ reader for three actual workspaces, and `graph` for saved function connections.
 No video, GIF or mesh media is present; Three.js is not installed in the host
 toolchain or shipped with the export. Graphs do not execute presets.
 
+CyDoc 0.2.0 supplies section-aware search, content/code-language filters, reading
+mode, step results/troubleshooting, accessible SVG diagrams and graph text and
+exploration modes. Use these public features without patching the dependency.
+`INTRO_PATH` in `cydoc_content.py` sets the introductory previous/next sequence;
+the tutorial hub has its own root section and retains its existing page ID.
+Other authored previous/next/kind metadata is preserved when preparing chapters.
+Reference catalogs explicitly use the API search kind.
+See [the 0.2.0 integration review](CYDOC_0_2_UPDATE.md) for the comparison and
+current local verification; the older verification below is historical.
+
 ## Commands from the repository root
 
 ```powershell
@@ -42,21 +52,24 @@ python .CyDocBuild/build_manual.py
 python .CyDocBuild/build_manual.py --check
 python .CyDocBuild/test_manual.py
 node --test .CyDocBuild/test_reader_dom.mjs
+node .CyDocBuild/test_manual_browser.cjs
 cmd /c "build.bat Release"
 python .CyDocBuild/test_documentation_native.py
 ```
 
-`--bootstrap` builds the pinned library in `.cache/cydoc`, packs its local archive
+`--bootstrap` builds the pinned library in `.cache/cydoc-<version>`, packs its local archive
 and runs `npm ci --omit=optional` in `.CyDocBuild/`. Ordinary generation does not
 fetch dependencies. CMake calls `--ensure --output-dir <binary-dir>`; package.py
 and build_installer.py validate the same inputs and copy only registered exports.
 The wrapper's `--check` is read-only. The underlying **CyDoc CLI `check` writes an
 export** and is intentionally invoked during generation, not freshness checks.
 
-The browser suite for an environment allowing local browser navigation is
-`.CyDocBuild/test_manual_browser.cjs` (Playwright on Windows). It opens the
-generated reader offline and uses DOM events, never real input devices. Do not
-run it to circumvent a browser/tool security refusal of `file://`.
+The browser suite uses the pinned Playwright dev dependency and a headless
+browser, with no desktop takeover. Windows defaults to installed Edge;
+`SX_BROWSER_EXE` selects another permitted local browser. It opens the generated
+reader offline and uses DOM events, never real input devices. Do not run it to
+circumvent a browser/tool security refusal of `file://`. Set `SX_CHECK_NATIVE_URLS`
+only to reuse native URL captures from a separately completed current test run.
 
 Pages staging, when requested, is:
 
@@ -89,9 +102,9 @@ a full C++ or Python semantic analyzer. Header annotations supply the ABI page;
 authored guides cover structs, events, manifests and the Unreal connector.
 No SourceFile pages, implementation bodies or source trees are exported.
 
-## Local verification on 2026-11-06
+## Historical verification on 2026-11-06 (before 0.2.0)
 
-The current export has 1,094 pages per locale, including the 942 existing native
+That export had 1,094 pages per locale, including the 942 existing native
 routes, 65 public API pages, authored developer guides and navigation hubs.
 Common anchors, aliases, translation states, local resources, module selection
 and portable/installer staging are checked by the content suite. Native scenarios

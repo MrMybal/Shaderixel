@@ -1,64 +1,59 @@
 ---
 id: getting-started
 title: Prise en main
-description: Le manuel couvre les procédures et références des effets/fonctions livrés, outils, pinceaux, commandes enregistrées et opérations de nœuds intégrées.
+description: Découvrir les éditeurs, créer une première image et choisir un parcours pratique.
 section: Bien démarrer
 order: 0
-sourceRevision: 1b867e0fd375fb13
+previous:
+next: workspace
+sourceRevision: a2d58e69fc1ab566
 ---
 
-Le manuel couvre les procédures et références des effets/fonctions livrés, outils, pinceaux, commandes enregistrées et opérations de nœuds intégrées. Les ressources ajoutées par l’utilisateur peuvent en différer.
-
-La recherche globale, en haut, affiche les résultats pendant la saisie. Ctrl+K ouvre le dialogue de recherche.
-
-## Trouver une procédure complète {#find-a-complete-procedure-or-reference}
-
-Les projets guidés proposent sept exercices et six documents ouvrables. L’index des nœuds distingue graphes image, shaders par pixel et exécution. Le répertoire explique chaque panneau/dialogue enregistré. Réglages couvre interface, tablette, mémoire, IA et mises à jour ; Livraison et Récupération décrivent contrôles finaux et dépannage.
-
-[Tous les nœuds intégrés](doc:builtin-nodes)
-[Panneaux et dialogues](doc:panels)
-[Réglages et mises à jour](doc:settings)
-[Livraison des assets](doc:delivery)
-[Diagnostic et récupération](doc:recovery)
-
-Shaderixel est un éditeur d'images sur GPU. Vous pouvez composer avec une pile de calques ou un graphe d'images. Le graphe d'effet, distinct de ce dernier, décrit le calcul effectué à l'intérieur d'un seul effet.
+Shaderixel est un éditeur d’images sur GPU pour peindre, composer et créer des textures. Commencez avec des calques modifiables, reliez des opérations sur des images complètes dans le graphe principal ou construisez le calcul par pixel d’un effet dans l’éditeur d’effets distinct. Paint 3D prolonge ce travail vers les matériaux sur un maillage.
 
 ```image
-{"id": "layers-view", "src": "assets/manual/layers_view_fr.png", "alt": "Travail en calques : canevas, graphe généré et propriétés éditables.", "controls": "minimal"}
+{"id":"layers-view","src":"assets/manual/layers_view_fr.png","alt":"Travail en calques : canevas, graphe généré et propriétés modifiables.","controls":"minimal"}
 ```
 
-Aide > Documentation ou F1 ouvre ce manuel sans connexion Internet. La recherche couvre le guide et la référence des effets et fonctions livrés. Les presets ajoutés par l'utilisateur ne figurent pas automatiquement dans cette référence.
+Commencez par l’exercice de cinq minutes ci-dessous, puis utilisez **Suivant** pour découvrir espace de travail, documents, calques, peinture, projets guidés et livraison. L’arbre de navigation reste disponible pour consulter directement une référence.
 
-F1 tient compte du panneau actif : un effet sélectionné ouvre sa fiche, tandis qu'un outil de peinture ou un éditeur ouvre son chapitre. Propriétés propose aussi Aide sur la sélection, comme le menu contextuel d'un nœud du graphe. Une fonction inconnue ou renommée renvoie au chapitre des bibliothèques ; un effet personnalisé renvoie à la création d'effets. Aide > Documentation rouvre la dernière page demandée depuis l’application. L’historique du navigateur et Mon espace permettent de reprendre la lecture dans le manuel.
+**Utiliser ce manuel.** Aide > Documentation et F1 ouvrent le manuel local complet. F1 tient compte de l’éditeur actif, de l’outil ou de l’effet sélectionné ; Propriétés > Aide sur la sélection et le menu contextuel d’un nœud proposent la même référence. Aide > Documentation rouvre la dernière page demandée depuis l’application. Une fonction inconnue renvoie aux bibliothèques ; un effet personnalisé renvoie à la création d’effets.
 
-CyDoc ouvre le manuel local complet dans le navigateur, sans serveur ni Internet. Le sommaire mène aux sections ; le sélecteur propose anglais/français. Le zoom du navigateur règle la taille de lecture. Les images s’agrandissent dans la fenêtre ; Échap les réduit. Mon espace et Reprendre la lecture conservent les données si le stockage local est disponible.
+La recherche en haut trouve les pages et les sections correspondantes ; Ctrl+K ouvre le dialogue de recherche. Filtrez par type de contenu ou langage de code, puis effacez les filtres pour élargir la recherche. L’anglais et le français partagent les mêmes adresses de pages et de sections. Le mode lecture masque la navigation ; Mon espace conserve signets et notes si le stockage local est disponible. Le zoom du navigateur règle la taille du texte. Images et schémas s’agrandissent dans la fenêtre ; Échap ferme l’agrandissement.
 
 ## Installer et démarrer {#install-and-launch}
 
-Utilisez l'installateur Windows x64 ou extrayez le ZIP portable dans un dossier accessible en écriture. Shaderixel.exe exige Windows 10 version 2004 ou ultérieure et un GPU D3D12 ; ShaderixelVk.exe utilise un pilote Vulkan compatible. L'installation par utilisateur contient les bibliothèques nécessaires et n'exige pas de droits administrateur.
+Utilisez l’installateur Windows x64 ou extrayez le ZIP portable complet dans un dossier accessible en écriture. Shaderixel.exe exige Windows 10 version 2004 ou ultérieure et un GPU D3D12 ; ShaderixelVk.exe utilise un pilote Vulkan compatible. L’installation par utilisateur contient les bibliothèques nécessaires et n’exige pas de droits administrateur. Les paquets Linux x64 natifs comprennent un .run hors ligne, un .deb Debian/Ubuntu et un ZIP portable géré, pour Ubuntu 24.04 ou un système compatible avec pilote Vulkan.
 
-Aide > Rechercher des mises à jour consulte le canal GitHub public. Recherche au démarrage et préversions se règlent dans ce panneau. Gardez les projets éditables séparés des images de livraison et rassemblez leurs fichiers liés.
+Aide > Rechercher des mises à jour utilise le moteur CyInstaller installé pour la recherche, la vérification, l’installation et le retour arrière. Les copies portables gérées conservent updater et dossiers UserData localement et se mettent à jour directement. Pour migrer depuis Inno Setup ou un ancien portable non géré, utilisez une nouvelle installation/extraction dans un dossier vide distinct et importez explicitement les préférences. Le mode GitHub vérifie les téléchargements HTTPS et les SHA-256 ; cette distribution n’utilise pas de signature Ed25519. Gardez vos projets modifiables et leurs ressources liées séparément de l’application installée.
 
 ## Une première image en cinq minutes {#first-image-in-five-minutes}
 
-1. Choisissez Fichier > Nouveau, réglez largeur, hauteur et précision, puis le mode Calques. Vous pouvez aussi ouvrir une image avec Ctrl+O.
-2. Sélectionnez un calque de pixels, choisissez Pinceau (B), une couleur de premier plan, puis peignez.
-3. Appliquez un effet comme filtre de calque. Modifiez ses paramètres dans Propriétés et désactivez-le pour comparer.
-4. Ajoutez un masque pour cacher une partie du calque. Cliquez de nouveau sur la vignette de l'image avant de peindre en couleur.
-5. Enregistrez le document natif avec Ctrl+S. Utilisez Fichier > Exporter ou Exporter sous pour livrer une image.
+Prérequis : Shaderixel est ouvert, un dossier de projet est accessible en écriture et le mode Calques est sélectionné. Aucun service IA, téléchargement de ressource ni connaissance des graphes n’est nécessaire.
 
-Le damier représente la transparence. Un calque de pixels vide doit recevoir de la peinture ou un remplissage pour devenir visible.
+```steps
+{"items": [{"title": "Créer un canevas", "body": "Choisissez Fichier > Nouveau, réglez largeur, hauteur et précision, puis le mode Calques. Vous pouvez aussi ouvrir une image avec Ctrl+O.", "result": "Un onglet de document et son canevas apparaissent.", "troubleshooting": "Si le canevas est caché, rétablissez son panneau depuis Fenêtre ; consultez l’[espace de travail](doc:workspace)."}, {"title": "Peindre un trait visible", "body": "Sélectionnez un calque de pixels, choisissez Pinceau (B), une couleur de premier plan, puis peignez.", "result": "Le trait apparaît sur ce calque.", "troubleshooting": "Vérifiez verrou, visibilité, opacité et vignette de l’image. Retirez une sélection involontaire ; consultez la [peinture](doc:painting)."}, {"title": "Garder un effet modifiable", "body": "Ajoutez un effet comme filtre de calque. Modifiez un paramètre dans Propriétés, puis désactivez et réactivez le filtre pour comparer.", "result": "L’apparence change et le calque peint d’origine reste disponible.", "troubleshooting": "Sélectionnez le calque et le filtre voulus ; consultez les [calques](doc:layers)."}, {"title": "Masquer une partie du calque", "body": "Ajoutez un masque de calque et peignez en noir sur sa vignette. Sélectionnez de nouveau la vignette de l’image pour peindre en couleur.", "result": "La zone masquée disparaît sans effacer le contenu du calque.", "troubleshooting": "Si tout le calque disparaît, vérifiez remplissage et opacité du masque ; consultez les [masques](doc:masks)."}, {"title": "Enregistrer le projet et exporter une image", "body": "Appuyez sur Ctrl+S pour enregistrer un document natif .sxl. Utilisez Fichier > Exporter ou Exporter sous pour écrire un PNG dans le dossier choisi.", "result": "Vous disposez d’un projet modifiable et d’une image séparée qui se rouvre avec les dimensions et l’alpha attendus.", "troubleshooting": "Un export n’enregistre pas le projet natif. Si le PNG diffère, vérifiez la [livraison](doc:delivery) avant de le remplacer."}]}
+```
+
+Le damier représente la transparence. Le projet natif .sxl conserve le travail modifiable ; le PNG est une image de livraison. Exporter ne remplace pas l’enregistrement du projet modifiable.
 
 ## Choisir son point de départ {#choose-a-starting-point}
 
-- Photo : ouvrez l'image et essayez Photo Essentials Develop.
-- Matière : reliez une image à PBR Photo to Maps dans le graphe principal.
-- Interface : utilisez un document 32 bits flottants et UI UV Nine Slice Panel.
-- Peinture de modèle : créez un projet Paint 3D et choisissez ou importez un maillage.
+| Votre objectif | Commencer ici | Poursuivre avec |
+| --- | --- | --- |
+| Peindre ou composer une image | [Calques](doc:layers) et [peinture](doc:painting) | [Convertir un fond et peindre](doc:tutorials#2-turn-a-procedural-layer-into-paintable-pixels) |
+| Corriger une photo | [Parcours photo](doc:photo) | [Variantes d’exposition](doc:tutorials#6-develop-an-image-and-export-exposure-alternatives) |
+| Créer une matière depuis une photo | [Cartes PBR](doc:pbr) | [Inspecter les cartes avant export](doc:tutorials#3-inspect-photo-derived-pbr-maps-before-export) |
+| Redimensionner une interface | [Textures d’interface](doc:ui-textures), en précision 32 bits flottants | [Exercice nine-slice](doc:tutorials#1-resize-an-interface-skin-without-stretching-its-corners) |
+| Peindre un modèle | [Paint 3D](doc:paint3d) | [UV et cuisson des cartes du maillage](doc:uv-baker) |
+| Assembler des traitements | [Graphe image principal](doc:image-graph) | [Fonctions et exécution](doc:automation) |
 
-Les noms anglais des presets sont conservés pour les retrouver dans la bibliothèque. Les explications du manuel suivent la langue choisie.
+## Trouver une procédure complète {#find-a-complete-procedure-or-reference}
 
-[Espace de travail](doc:workspace)
-[Graphe d'images](doc:image-graph)
-[Cartes PBR depuis une photo](doc:pbr)
-[Textures d'interface](doc:ui-textures)
+Les [projets guidés](doc:tutorials) proposent sept exercices et six fichiers d’entraînement modifiables. L’[espace de travail](doc:workspace) présente les éditeurs. La référence couvre les effets/fonctions livrés, outils, pinceaux, commandes enregistrées et nœuds intégrés ; les presets ajoutés par l’utilisateur peuvent différer.
+
+- [Nœuds intégrés](doc:builtin-nodes) : distinguer données image, shaders par pixel et exécution explicite.
+- [Panneaux et dialogues](doc:panels) : trouver un contrôle ou rétablir un panneau.
+- [Réglages et mises à jour](doc:settings) : langue, tablette, historique et installation.
+- [Livraison des assets](doc:delivery) : dimensions, canaux, précision et applications destinataires.
+- [Dépannage](doc:troubleshooting) et [diagnostic et récupération](doc:recovery) : partir du symptôme visible.

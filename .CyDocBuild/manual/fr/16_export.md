@@ -3,7 +3,9 @@ id: export
 title: Export et livraison
 description: Enregistrez d'abord le projet natif.
 section: Livrer
-order: 15
+order: 200
+previous: tutorials
+next: delivery
 sourceRevision: 1d81da314fcf2b2e
 ---
 
