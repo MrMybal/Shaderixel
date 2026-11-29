@@ -41,10 +41,12 @@ links directly to `Documentation.html#/en/<page>` or `#/fr/<page>`.
 Old root `#/en/<page>`, `#en/<page>` and French equivalents redirect to that reader.
 
 The existing Pages workflow stages this combined site, then tests the output.
-For a local release without Actions, build and test the static output locally;
-the generated `.nojekyll` permits direct Pages deployment from a static branch.
-Creating or previewing the local site does not publish it. Keep the workflow
-disabled during the release push and restore its previous state afterward.
+For a release without Actions, build and test the static output locally and keep
+it for a later authorized Pages deployment. GitHub can schedule its managed
+`pages-build-deployment` Actions workflow even for a prebuilt `.nojekyll` branch;
+do not request a Pages build or change its source during such a release.
+Creating or previewing the local site does not publish it. Disable only workflows
+triggered by the release push and restore their previous state afterward.
 
 `release.json` pins the actual alpha and all five Windows/Linux downloads. Update
 it deliberately when the application release changes; the static check checks it
