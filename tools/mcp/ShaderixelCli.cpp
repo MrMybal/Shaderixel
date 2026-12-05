@@ -2,6 +2,7 @@
 #include "ShaderixelMcpVersion.h"
 
 #include <cymcp/http.hpp>
+#include "ai/Trace.h"
 #ifdef _WIN32
 #include <wincrypt.h>
 #else
@@ -278,6 +279,8 @@ int wmain(int argc, wchar_t** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
+    sx::mcp::TraceSession trace;
+    CYMCP_INSIGHT_SCOPE("Shaderixel/CLI");
     try {
 #ifdef _WIN32
         std::vector<std::string> encoded;for(int i=0;i<argc;++i)encoded.push_back(Utf8(argv[i]));

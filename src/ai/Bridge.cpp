@@ -1,10 +1,13 @@
 #include "ai/Bridge.h"
 #include "ai/McpPaths.h"
+#include "ai/ToolSurface.h"
+#include "core/AppPaths.h"
 
 #include <cymcp/changes.hpp>
 #include <cymcp/http.hpp>
 #include <cymcp/mcp.hpp>
 #include <cymcp/performance.hpp>
+#include <cymcp/insight.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -112,6 +115,8 @@ struct AiBridge::Sdk {
     std::shared_ptr<cymcp::ResourceRegistry> resources;
     std::shared_ptr<cymcp::ChangeFeed> changes;
     std::shared_ptr<cymcp::PerformanceMonitor> performance;
+    std::shared_ptr<const cymcp::Registry> gateway, exposed;
+    bool codeMode = false, documentationIndex = false;
     std::unique_ptr<cymcp::McpServer> mcp;
     std::unique_ptr<cymcp::LocalHttpServer> http;
     fs::path state, connection;
@@ -120,6 +125,7 @@ struct AiBridge::Sdk {
     cymcp::LocalAccessSettings access = cymcp::local_access_settings(LocalAccessProfile::free);
 
     cymcp::Json Invoke(const std::string& name, const cymcp::Json& arguments, const cymcp::CallContext& ctx) {
+        CYMCP_INSIGHT_SCOPE("Shaderixel/Operation");
         auto cancellation = ctx.cancellation.child();
         cancellation.deadline = std::min(cancellation.deadline, cymcp::Clock::now() + 120s);
         auto promise = std::make_shared<std::promise<AiResult>>();
@@ -170,7 +176,7 @@ struct AiBridge::Sdk {
 
 std::span<const McpAccessOption> McpAccessOptions() { return accessOptions; }
 
-AiSettings::AiSettings() : mcpProfile(LocalAccessProfile::free) {}
+AiSettings::AiSettings() : mcpProfile(LocalAccessProfile::free), codeMode(mcp::CodeModeAvailable()) {}
 
 Json AiSettings::ToJson() const {
     Json j = Json::Object();
@@ -183,6 +189,9 @@ Json AiSettings::ToJson() const {
     j["allowWrites"] = allowWrites;
     j["allowFiles"] = allowFiles;
     j["compactTools"] = compactTools;
+    j["codeMode"] = codeMode;
+    j["documentationIndex"] = documentationIndex;
+    j["documentationEntries"] = documentationEntries;
     j["spoolResults"] = spoolResults;
     j["cacheDiscovery"] = cacheDiscovery;
     j["notifyChanges"] = notifyChanges;
@@ -225,6 +234,9 @@ void AiSettings::FromJson(const Json& j) {
     allowWrites = j["allowWrites"].B(d.allowWrites);
     allowFiles = j["allowFiles"].B(d.allowFiles);
     compactTools = j["compactTools"].B(d.compactTools);
+    codeMode = j["codeMode"].B(d.codeMode);
+    documentationIndex = j["documentationIndex"].B(d.documentationIndex);
+    documentationEntries = j.Has("documentationEntries") ? j["documentationEntries"] : d.documentationEntries;
     spoolResults = j["spoolResults"].B(d.spoolResults);
     cacheDiscovery = j["cacheDiscovery"].B(d.cacheDiscovery);
     notifyChanges = j["notifyChanges"].B(d.notifyChanges);
@@ -254,6 +266,9 @@ AiBridge::AiBridge() : sdk(std::make_unique<Sdk>(*this)) {}
 AiBridge::~AiBridge() { Shutdown(); }
 
 void AiBridge::Configure(const AiSettings& settings) {
+    CYMCP_INSIGHT_SCOPE("Shaderixel/ConfigureTools");
+    sdk->codeMode = settings.codeMode;
+    sdk->documentationIndex = settings.documentationIndex;
     sdk->access = cymcp::local_access_settings(settings.mcpProfile);
     allowWrites = settings.allowWrites;
     allowFiles = settings.allowFiles;
@@ -282,28 +297,19 @@ void AiBridge::Configure(const AiSettings& settings) {
         sdk->registry->set_change_feed(sdk->changes);
         sdk->resources->set_change_feed(sdk->changes);
     }
-    auto help = std::make_shared<const std::string>(
-        "Shaderixel: use document_info to inspect the active document. List effects before adding a filter. "
-        "Controlled access profiles apply the write and file permissions from the Assistant panel. "
-        "Save explicitly. Editing tools never save automatically. "
-        "The render tool returns a private PNG resource; use its manifest to read all chunks.");
-    cymcp::Resource guide;
-    guide.uri = "shaderixel://assistant/guide";
-    guide.name = "Shaderixel operation guide";
-    guide.description = "Document, effect, saving and render guidance";
-    guide.size = help->size();
-    guide.cache_ttl = sdk->cacheDiscovery ? 30s : 0s;
-    guide.read = [help](size_t offset, size_t length, const cymcp::CallContext&) {
-        return offset >= help->size() ? std::string{} : help->substr(offset, length);
-    };
-    sdk->resources->add(std::move(guide));
+    cymcp::ToolGatewayOptions gatewayOptions;
+    if (settings.documentationIndex)
+        gatewayOptions = mcp::Documentation(ApplicationDirectory() / "Documentation",
+            ToSdk(settings.documentationEntries), sdk->resources);
+    sdk->gateway = mcp::Tools(sdk->registry, sdk->resources, std::move(gatewayOptions), settings.codeMode);
+    sdk->exposed = (settings.compactTools || settings.codeMode || settings.documentationIndex) ? sdk->gateway : sdk->registry;
     using J = cymcp::Json;
     sdk->registry->add({"shaderixel.resource_read", "Read a Shaderixel resource or one chunk of a retained result by URI",
         {{"type", "object"}, {"properties", {{"uri", {{"type", "string"}}}}}, {"required", {"uri"}}},
         {{"type", "object"}}, true, [resources = sdk->resources](const J& parameters, const cymcp::CallContext& context) {
             return resources->read(parameters.at("uri").get<std::string>(), context);
         }});
-    sdk->registry->add({"shaderixel.resource_grep", "Search text in the registered Shaderixel guide. Use the returned cursor for another page.",
+    sdk->registry->add({"shaderixel.resource_grep", "Search registered Shaderixel documentation. For retained results, context and pagination use cy_resources_grep.",
         {{"type", "object"}, {"properties", {{"text", {{"type", "string"}}}, {"cursor", {{"type", "string"}}}}}, {"required", {"text"}}},
         {{"type", "object"}}, true, [resources = sdk->resources](const J& parameters, const cymcp::CallContext& context) {
             return resources->grep(parameters.at("text").get<std::string>(), true, parameters.value("cursor", std::string()), context);
@@ -316,9 +322,12 @@ void AiBridge::Register(AiOperation op) {
     if (!op.inputSchema.Has("properties")) op.inputSchema["properties"] = Json::Object();
     const std::string id = op.id;
     try {
-        sdk->registry->add({id, op.description, ToSdk(op.inputSchema),
+        cymcp::Operation operation{id, op.description, ToSdk(op.inputSchema),
             op.outputSchema.IsObject() ? ToSdk(op.outputSchema) : OutputSchema(id),
-            !op.write, [this, id](const cymcp::Json& args, const cymcp::CallContext& c) { return sdk->Invoke(id, args, c); }});
+            !op.write, [this, id](const cymcp::Json& args, const cymcp::CallContext& c) { return sdk->Invoke(id, args, c); }};
+        sdk->registry->add(operation);
+        operation.name = mcp::DomainName(id);
+        if (operation.name != id) sdk->registry->add(std::move(operation));
     } catch (const std::exception& e) {
         // An older native plugin can still run locally. Invalid schemas must not enter MCP.
         Log("MCP registration %s: %s", id.c_str(), e.what());
@@ -334,11 +343,12 @@ void AiBridge::Unregister(const std::string& id) {
     ops.erase(it);
     try { sdk->registry->remove(id); }
     catch (const cymcp::Error&) { return; }  // Invalid legacy plugin schemas were never added.
+    const auto domain = mcp::DomainName(id);
+    if (domain != id) sdk->registry->remove(domain);
 }
 
 std::shared_ptr<const cymcp::Registry> AiBridge::ChatTools(bool compact) const {
-    if (!compact) return sdk->registry;
-    return cymcp::ToolGateway(sdk->registry, {}, sdk->resources).tools();
+    return (compact || sdk->codeMode || sdk->documentationIndex) ? sdk->gateway : sdk->registry;
 }
 
 std::shared_ptr<cymcp::PerformanceMonitor> AiBridge::Performance() const { return sdk->performance; }
@@ -371,17 +381,21 @@ bool AiBridge::StartMcp(std::string& error) {
         options.changes = sdk->changes;
         options.performance = sdk->performance;
         options.cache_ttl = sdk->cacheDiscovery ? 30s : 0s;
-        sdk->mcp = std::make_unique<cymcp::McpServer>(*sdk->registry, "Shaderixel", options);
+        sdk->mcp = std::make_unique<cymcp::McpServer>(*sdk->exposed, "Shaderixel", options);
         const auto endpoint = [this](const cymcp::Json& request, const cymcp::CallContext& context) -> cymcp::Json {
             if (request.contains("jsonrpc")) return sdk->mcp->handle(request, context);
             const auto method = request.value("method", std::string());
-            if (method == "describe" && request.contains("name"))
-                return sdk->registry->describe(request.at("name").get<std::string>());
+            if (method == "describe" && request.contains("name")) {
+                const auto name = request.at("name").get<std::string>();
+                return (name.starts_with("cy_") ? sdk->gateway : sdk->registry)->describe(name);
+            }
             if (method == "read") return sdk->resources->read(request.at("uri").get<std::string>(), context);
             if (method == "resources") return sdk->resources->list();
             if (method == "grep")
                 return sdk->resources->grep(request.at("text").get<std::string>(), request.value("ignoreCase", false),
                                             request.value("cursor", std::string()), context);
+            if (method == "invoke" && request.value("name", std::string()).starts_with("cy_"))
+                return cymcp::dispatch_app(*sdk->gateway, request, context);
             return cymcp::dispatch_app(*sdk->registry, request, context);
         };
         cymcp::LocalMcpEndpoint advertisement;

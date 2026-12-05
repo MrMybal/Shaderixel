@@ -14,6 +14,7 @@
 #include "io/PsdImport.h"
 #include "core/SysStats.h"
 #include "platform/Splash.h"
+#include <cymcp/core.hpp>
 
 #ifdef _WIN32
 #include <shellapi.h>
@@ -208,7 +209,13 @@ bool App::Init() {
         if (paths.managed && !fs::exists(paths.config / folder) && fs::is_directory(paths.root / folder))
             fs::copy(paths.root / folder, paths.config / folder, fs::copy_options::recursive);
     LoadAiSettings();
-    bridge.Configure(aiSettings);
+    try { bridge.Configure(aiSettings); }
+    catch (const std::exception& e) {
+        const auto message = "MCP configuration: " + cymcp::redact_error_message(e.what());
+        Log("%s", message.c_str());
+        MessageBoxW(nullptr, Widen(message).c_str(), L"Shaderixel MCP", MB_OK | MB_ICONERROR);
+        return false;
+    }
     if (const char* forced = getenv("SX_LANG")) uiLanguage = forced;  // tests
     if (uiLanguage.empty()) uiLanguage = "en";
     if (!SetLanguage(uiLanguage)) {

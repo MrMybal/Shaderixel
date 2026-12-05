@@ -56,6 +56,9 @@ struct AiSettings {
     bool allowWrites = false;
     bool allowFiles = false;
     bool compactTools = true;
+    bool codeMode = false;
+    bool documentationIndex = true;
+    Json documentationEntries = Json::Array();
     bool spoolResults = true;
     bool cacheDiscovery = true;
     bool notifyChanges = true;

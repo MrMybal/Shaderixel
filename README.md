@@ -12,8 +12,8 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Application license</sub><br><a href="LICENSE"><strong>GPL-3.0-or-later</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.1.0-alpha.20261128</strong></a><br><strong>ALPHA</strong></p>
-      <p><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-setup.exe"><strong>Windows x64 installer</strong></a><br><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-portable.zip">Portable ZIP</a></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.1.0-alpha.20261205</strong></a><br><strong>ALPHA</strong></p>
+      <p><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-win-x64-setup.exe"><strong>Windows x64 installer</strong></a><br><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-win-x64-portable.zip">Portable ZIP</a></p>
     </td>
   </tr>
 </table>
@@ -25,7 +25,7 @@ creators. Paint and composite with editable layers, assemble image operations
 in a node graph, or create your own HLSL/Slang effects. Paint 3D and PBR tools
 extend the workflow from an image to a material on a mesh.
 
-> **ALPHA · 0.1.0-alpha.20261128**
+> **ALPHA · 0.1.0-alpha.20261205**
 >
 > An experimental release for testing and feedback. Features and project formats
 > may change. Keep editable copies of important work and read the
@@ -127,7 +127,7 @@ Windows 10 version 2004 or later is required. Use a GPU and driver compatible
 with Direct3D 12 for `Shaderixel.exe`, or Vulkan for `ShaderixelVk.exe`.
 Native Linux x64 packages target Ubuntu 24.04 or a compatible distribution. No macOS package is published.
 
-1. [Download the alpha installer](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-setup.exe).
+1. [Download the alpha installer](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-win-x64-setup.exe).
 2. Run the setup wizard. It installs for your Windows account, without
    administrator rights, and adds the main Start menu shortcut; ShaderixelVk.exe is also included.
 3. Start Shaderixel and open an image or one of the supplied examples.
@@ -142,18 +142,18 @@ is not required. Existing installations keep their recorded location. See the
 [supported folder change procedure](docs/CYINSTALLER.md#installation-location)
 before moving an installed copy; do not rename its folder manually.
 
-Alternatively, [download the portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-portable.zip),
+Alternatively, [download the portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-win-x64-portable.zip),
 extract the complete archive into a writable folder and run either executable.
 Keep the supplied directories together. Managed portable copies store settings, libraries, cache and logs in **UserData/** and include their own **CyInstallerUpdate.exe**. Each copy can update and move independently.
-[Release notes and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261128)
+[Release notes and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261205)
 accompany both downloads. Uninstall through **Windows Settings > Apps**;
 user-created files and settings are retained.
 
 ### Linux x64
 
-Use the [offline .run setup](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64-setup.run),
-[Debian/Ubuntu .deb](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64.deb) or
-[managed portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64-portable.zip).
+Use the [offline .run setup](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-linux-x64-setup.run),
+[Debian/Ubuntu .deb](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-linux-x64.deb) or
+[managed portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-linux-x64-portable.zip).
 The native application uses Vulkan; a compatible driver is required. Ubuntu 24.04
 or a compatible glibc 2.39+ system is the build target. The `.deb` uses the normal
 per-user XDG data paths and installs under `/opt/mrmybal.shaderixel`; `.run` and
@@ -203,10 +203,14 @@ Use Visual Studio 2022 with the C++ desktop tools, Windows SDK, CMake 3.24+ and
 Ninja, plus Git, Python 3.9+, Node.js 22+ and npm. Node/npm generate the CyDoc
 manual during development; they are not needed to read it or run the editor.
 Source builds require access to the pinned CyUI repository. CMake compiles
-CyMCPSDK from a sibling checkout when available, with a pinned GitHub revision
+CyMCPSDK 0.8.0 from a sibling checkout when available, with a pinned GitHub revision
 as the fallback. Set `SX_CYMCP_SOURCE_DIR` to use another local checkout. SDK HTTP
 transport requires libcurl with TLS; set `CURL_ROOT` if CMake cannot find its
 development installation (the local SDK installation is detected automatically).
+On-demand discovery includes categories and native paged result grep. Optional
+`CYMCP_BUILD_CODE_MODE=ON` embeds JavaScript orchestration; `CYMCP_ENABLE_INSIGHT=ON`
+enables a shared application-owned trace session. Code Mode and the documentation index are enabled by default; tracing defaults to OFF. Runtime
+settings and documentation links are described in [the MCP guide](docs/ASSISTANT_MCP.fr.md).
 
 CyModelHub is embedded as a C++20 client only. CMake prefers the sibling
 `../CyModelHub` sources (`SX_CYMODELHUB_SOURCE_DIR`), with the pinned Git revision
@@ -261,8 +265,8 @@ Lensfun XML profiles are supplied separately. Place them under
 New installers are built locally with the published, SHA-256-verified CyInstaller engine and explicit `signing.mode: github`, without a signing key:
 
 ```bat
-python tools/package.py --source-only-unreal --name Shaderixel-0.1.0-alpha.20261128-windows-x64
-python tools/build_cyinstaller.py --package dist/Shaderixel-0.1.0-alpha.20261128-windows-x64
+python tools/package.py --source-only-unreal --name Shaderixel-0.1.0-alpha.20261205-windows-x64
+python tools/build_cyinstaller.py --package dist/Shaderixel-0.1.0-alpha.20261205-windows-x64
 ```
 
 See the [CyInstaller guide](docs/CYINSTALLER.md) for complete assets, GitHub verification,

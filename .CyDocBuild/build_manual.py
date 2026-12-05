@@ -31,7 +31,10 @@ def build_lock():
         try:
             LOCK.mkdir()
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError) as error:
+            # Windows may report ACCESS_DENIED for a lock directory held by WSL.
+            if isinstance(error,PermissionError) and not LOCK.is_dir():
+                raise
             if time.monotonic()>deadline:
                 raise RuntimeError('CyDoc build lock is still held; check other build processes: '+str(LOCK))
             time.sleep(0.25)
@@ -100,6 +103,11 @@ def copy_manual(destination):
     for source,relative in [('guide.html','Guide.html'),('manual.html','docs/manual/index.html')]:
         target=destination/relative;target.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(WORK/'compatibility'/source,target)
+    # Explicit offline MCP resources, separate from CyDoc's browser bundles.
+    shutil.copy2(ROOT/'docs/AI_GUIDE.md',destination/'Documentation/AssistantGuide.md')
+    for language in ('en','fr'):
+        body='\n\n'.join(p.read_text(encoding='utf-8') for p in sorted((MANUAL/language).glob('*.md')))
+        (destination/'Documentation'/f'Manual.{language}.md').write_text(body,encoding='utf-8')
 
 
 @locked

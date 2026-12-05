@@ -192,13 +192,33 @@ struct AssistantUi {
             if (connection.provider_id == "anthropic") connection.provider.api_key = EnvSet("ANTHROPIC_API_KEY");
             if (connection.provider_id == "openrouter") connection.provider.api_key = EnvSet("OPENROUTER_API_KEY");
         }
-        if (connection.provider_id == "claude-code") {
+        const auto catalogue = providers->describe();
+        std::string transport;
+        for (const auto& descriptor : catalogue)
+            if (descriptor.at("id") == connection.provider_id) transport = descriptor.at("transport").get<std::string>();
+        if (connection.provider_id == "claude-code" || transport == "acp-v1-stdio") {
             std::string failure;
             if (!bridge.StartMcp(failure)) throw cymcp::Error("NetworkError", failure);
-            connection.provider.settings["mcp_servers"] =
-                cymcp::parse_json(bridge.McpConfiguration()).at("mcpServers");
-        } else {
+            const auto servers = cymcp::parse_json(bridge.McpConfiguration()).at("mcpServers");
+            if (connection.provider_id == "claude-code") connection.provider.settings["mcp_servers"] = servers;
+            else {
+                const auto& local = servers.at("shaderixel");
+                cymcp::Json headers = cymcp::Json::array();
+                if (local.contains("headers"))
+                    for (const auto& entry : local.at("headers").items())
+                        headers.push_back({{"name", entry.key()}, {"value", entry.value()}});
+                connection.provider.settings["mcp_servers"] = cymcp::Json::array({
+                    {{"type", "http"}, {"name", "shaderixel"}, {"url", local.at("url")}, {"headers", headers}}});
+            }
+        } else if (connection.provider_id == "codex" || transport == "responses-sse" ||
+                   transport == "messages-sse" || transport == "chat-completions-sse" || transport == "chat-ndjson") {
             connection.provider.tools = bridge.ChatTools(settings.compactTools);
+            connection.provider.settings["deferred_tools"] = false; // The application already selects its gateway.
+        } else {
+            // CLI adapters cannot accept host tools. Their native MCP configuration
+            // must be supplied by the user; never fall back to another provider.
+            std::string failure;
+            if (!bridge.StartMcp(failure)) throw cymcp::Error("NetworkError", failure);
         }
         const auto endpoint = connection.provider.settings.value("base_url", std::string());
         const auto state = mcplocal::StateDirectory();
@@ -374,7 +394,13 @@ void App::DrawAiPanel() {
         }
         if (ImGui::Checkbox("Démarrage auto du serveur", &aiSettings.autoStart)) SaveAiSettings();
         if (ImGui::TreeNode("Optimisations MCP")) {
-            if (ImGui::Checkbox("Découverte à la demande dans le chat", &aiSettings.compactTools)) SaveAiSettings();
+            if (ImGui::Checkbox("Découverte à la demande", &aiSettings.compactTools)) SaveAiSettings();
+#ifdef CYMCP_HAS_CODE_MODE
+            if (ImGui::Checkbox("Code Mode embarqué", &aiSettings.codeMode)) SaveAiSettings();
+#else
+            ImGui::TextDisabled("Code Mode : non compilé");
+#endif
+            if (ImGui::Checkbox("Index de documentation à la demande", &aiSettings.documentationIndex)) SaveAiSettings();
             if (ImGui::Checkbox("Stockage sur disque des gros résultats", &aiSettings.spoolResults)) SaveAiSettings();
             if (ImGui::Checkbox("Cache de découverte", &aiSettings.cacheDiscovery)) SaveAiSettings();
             if (ImGui::Checkbox("Notifications du catalogue et des ressources", &aiSettings.notifyChanges)) SaveAiSettings();

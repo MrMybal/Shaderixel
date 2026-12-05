@@ -2,7 +2,7 @@
 
 [English](CYINSTALLER.md) · [Français](CYINSTALLER.fr.md)
 
-Shaderixel 0.1.0-alpha.20261128 utilise le moteur CyInstaller 0.1.0 publié.
+Shaderixel 0.1.0-alpha.20261205 utilise le moteur CyInstaller 0.1.1 publié.
 L’identifiant permanent reste `mrmybal.shaderixel` et le dépôt public de
 distribution reste [MrMybal/Shaderixel](https://github.com/MrMybal/Shaderixel).
 Les versions du moteur et de l’application sont indépendantes.
@@ -130,8 +130,8 @@ qu’à la fabrication ; aucun identifiant n’est enregistré dans le logiciel 
 ```text
 python tools/fetch_cyinstaller.py --platform win-x64
 python .CyDocBuild/build_manual.py
-python tools/package.py --source-only-unreal --name Shaderixel-0.1.0-alpha.20261128-windows-x64
-python tools/build_cyinstaller.py --package dist/Shaderixel-0.1.0-alpha.20261128-windows-x64
+python tools/package.py --source-only-unreal --name Shaderixel-0.1.0-alpha.20261205-windows-x64
+python tools/build_cyinstaller.py --package dist/Shaderixel-0.1.0-alpha.20261205-windows-x64
 ```
 
 Sous Linux, utilisez `tools/build_cyinstaller_linux.py` avec le build natif et le

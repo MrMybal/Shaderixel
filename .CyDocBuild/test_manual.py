@@ -250,6 +250,12 @@ class ManualTests(unittest.TestCase):
             for name in ('portable','installer'):
                 target=Path(folder)/name;copy_manual(target)
                 actual={p.relative_to(target/'Documentation').as_posix():p.read_bytes() for p in (target/'Documentation').rglob('*') if p.is_file()}
+                self.assertEqual(actual.pop('AssistantGuide.md'),(ROOT/'docs/AI_GUIDE.md').read_bytes())
+                for language in ('en','fr'):
+                    manual=actual.pop(f'Manual.{language}.md').decode('utf-8')
+                    self.assertGreater(len(manual),100000)
+                    self.assertIn('{#assistant-tools}',manual)
+                    self.assertIn('id: getting-started',manual)
                 self.assertEqual(actual,expected)
                 self.assertFalse((target/'.CyDocBuild').exists())
                 self.assertTrue((target/'Guide.html').exists())

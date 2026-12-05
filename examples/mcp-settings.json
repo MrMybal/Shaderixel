@@ -1,0 +1,12 @@
+{
+  "ai": {
+    "compactTools": true,
+    "codeMode": true,
+    "documentationIndex": true,
+    "documentationEntries": [],
+    "mcpProfile": "local_controlled",
+    "allowWrites": false,
+    "allowFiles": false,
+    "spoolResults": true
+  }
+}

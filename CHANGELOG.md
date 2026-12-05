@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.0-alpha.20261205] - 2026-12-05
+<!-- cyinstaller: severity=recommended -->
+
+- Embedded Code Mode and the on-demand documentation index are enabled by default; builds without Code Mode retain the standard gateway.
+
+- CyMCPSDK 0.8.0: on-demand MCP/chat discovery, domain categories with compatible legacy names, native result grep with retained pages, optional embedded Code Mode and lazy offline documentation resources.
+- Optional shared CyInsightLib tracing with static scope names and application-owned session lifetime; portable integration tests for Windows, Linux and Android.
+
 ## [0.1.0-alpha.20261128] - 2026-11-28
 <!-- cyinstaller: severity=recommended -->
 ### Added

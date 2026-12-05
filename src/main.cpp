@@ -1,4 +1,5 @@
 #include "ui/App.h"
+#include "ai/Trace.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -44,6 +45,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
     if (argv) LocalFree(argv);
 #endif
+    sx::mcp::TraceSession trace;
+    CYMCP_INSIGHT_SCOPE("Shaderixel/Run");
     sx::App app;
     return app.Run();
 }
@@ -53,6 +56,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 int main() {
     std::setlocale(LC_CTYPE, "");
     signal(SIGPIPE, SIG_IGN);
+    sx::mcp::TraceSession trace;
+    CYMCP_INSIGHT_SCOPE("Shaderixel/Run");
     sx::App app;
     return app.Run();
 }

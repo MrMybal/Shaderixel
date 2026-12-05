@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.1.0-alpha.20261205 · Orchestration embarquée de l’assistant
+
+- CyMCPSDK 0.8.0, Code Mode embarqué et documentation à la demande activés par défaut.
+- Recherche par catégorie, chargement des schémas utiles et grep paginé des résultats conservés sans réexécution.
+- Noms `shaderixel.*`, profils d’accès et choix explicites des utilisateurs préservés.
+- Paquets Windows et Linux natifs recompilés localement, avec manuel hors ligne et mécanisme CyInstaller de mise à jour et de retour arrière.
+
+[Release](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261205)
+
+
 ## 0.1.0-alpha.20261128 · Alpha Windows et Linux natif
 
 - Moteur CyInstaller 0.1.0 publié ; mode GitHub explicite avec HTTPS et SHA-256, sans signature Ed25519 ni clé de signature.

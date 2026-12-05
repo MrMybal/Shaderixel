@@ -1,7 +1,7 @@
 {
-  "version": "0.1.0-alpha.20261128",
-  "tag": "v0.1.0-alpha.20261128",
-  "url": "https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261128",
+  "version": "0.1.0-alpha.20261205",
+  "tag": "v0.1.0-alpha.20261205",
+  "url": "https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261205",
   "status": "alpha",
   "platforms": [
     "Windows x64",
@@ -9,29 +9,29 @@
   ],
   "assets": {
     "installer": {
-      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-setup.exe",
-      "name": "Shaderixel-0.1.0-alpha.20261128-win-x64-setup.exe",
-      "size": 144493056
+      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-win-x64-setup.exe",
+      "name": "Shaderixel-0.1.0-alpha.20261205-win-x64-setup.exe",
+      "size": 146270208
     },
     "portable": {
-      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-win-x64-portable.zip",
-      "name": "Shaderixel-0.1.0-alpha.20261128-win-x64-portable.zip",
-      "size": 136093132
+      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-win-x64-portable.zip",
+      "name": "Shaderixel-0.1.0-alpha.20261205-win-x64-portable.zip",
+      "size": 137783152
     },
     "linux_run": {
-      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64-setup.run",
-      "name": "Shaderixel-0.1.0-alpha.20261128-linux-x64-setup.run",
-      "size": 110038434
+      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-linux-x64-setup.run",
+      "name": "Shaderixel-0.1.0-alpha.20261205-linux-x64-setup.run",
+      "size": 111536749
     },
     "linux_deb": {
-      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64.deb",
-      "name": "Shaderixel-0.1.0-alpha.20261128-linux-x64.deb",
-      "size": 84386128
+      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-linux-x64.deb",
+      "name": "Shaderixel-0.1.0-alpha.20261205-linux-x64.deb",
+      "size": 85436018
     },
     "linux_portable": {
-      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261128/Shaderixel-0.1.0-alpha.20261128-linux-x64-portable.zip",
-      "name": "Shaderixel-0.1.0-alpha.20261128-linux-x64-portable.zip",
-      "size": 110938434
+      "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.1.0-alpha.20261205/Shaderixel-0.1.0-alpha.20261205-linux-x64-portable.zip",
+      "name": "Shaderixel-0.1.0-alpha.20261205-linux-x64-portable.zip",
+      "size": 112389345
     }
   }
 }

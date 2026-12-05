@@ -130,6 +130,8 @@ class Mcp:
         self.headers['Mcp-Session-Id'] = headers['Mcp-Session-Id']
         self.headers['MCP-Protocol-Version'] = reply['result']['protocolVersion']
         self.call('notifications/initialized', {}, notification=True)
+        catalogue = self.call('tools/list')[0]['result']['tools']
+        self.gateway = 'cy_tools_call' in {tool['name'] for tool in catalogue}
 
     def call(self, method, params=None, notification=False):
         self.sequence += 1
@@ -142,11 +144,13 @@ class Mcp:
             return (json.loads(body) if body else None), response.headers
 
     def tool(self, operation, **arguments):
+        if self.gateway and not operation.startswith('cy_'):
+            operation, arguments = 'cy_tools_call', {'name': operation, 'arguments': arguments}
         value = self.call('tools/call', {'name': operation, 'arguments': arguments})[0]
         return value['result']
 
 
-def phase_fixture(build, test_root, fixture, mock, backend, *, access_profile=None, chat=False):
+def phase_fixture(build, test_root, fixture, mock, backend, *, access_profile=None, chat=False, code_mode=False, defaults=False):
     profile = test_root / (access_profile or 'legacy-free')
     profile.mkdir()
     source_name = ('ShaderixelVk.exe' if backend == 'vulkan' else 'Shaderixel.exe') if os.name == 'nt' else 'Shaderixel'
@@ -157,6 +161,11 @@ def phase_fixture(build, test_root, fixture, mock, backend, *, access_profile=No
         shutil.copytree(build / 'lib', profile / 'lib')
     exe = profile / source_name
     shutil.copy2(build / source_name, exe)
+    (profile / 'Documentation').mkdir()
+    for name in ('AssistantGuide.md', 'DocAI.md', 'Manual.en.md', 'Manual.fr.md', 'Documentation.html'):
+        source = build / 'Documentation' / name
+        if source.is_file():
+            shutil.copy2(source, profile / 'Documentation' / name)
     shutil.copytree(ROOT / 'library/lang', profile / 'lang')
     shutil.copytree(build / 'plugins', profile / 'plugins')
     shader_folder = profile / 'shaders'
@@ -172,12 +181,17 @@ def phase_fixture(build, test_root, fixture, mock, backend, *, access_profile=No
             'assistantModel': MODEL,
             'assistantEndpoint': f'http://127.0.0.1:{mock.server_port}/v1',
             'compactTools': True,
+            'codeMode': code_mode,
+            'documentationIndex': True,
             'keepChatHistory': True,
             'contextKiB': 8,
             'measureCalls': True,
             'spoolResults': True,
         },
     }
+    if defaults:
+        settings['ai'].pop('codeMode', None)
+        settings['ai'].pop('documentationIndex', None)
     if access_profile is not None:
         settings['ai']['mcpProfile'] = access_profile
     config = profile if os.name == 'nt' else profile / 'config/Shaderixel'
@@ -196,12 +210,12 @@ def phase_fixture(build, test_root, fixture, mock, backend, *, access_profile=No
     return profile, state, report, env, arguments
 
 
-def check_instance(build, test_root, fixture, mock, backend, access_profile, hub=None, probe_executable=None):
+def check_instance(build, test_root, fixture, mock, backend, access_profile, hub=None, probe_executable=None, code_mode=False, defaults=False):
     chat_enabled = access_profile is None
     require_token = access_profile in ('protected', 'token_only')
     controlled = access_profile in ('protected', 'local_controlled')
     profile, state, report, env, argv = phase_fixture(
-        build, test_root, fixture, mock, backend, access_profile=access_profile, chat=chat_enabled)
+        build, test_root, fixture, mock, backend, access_profile=access_profile, chat=chat_enabled, code_mode=code_mode, defaults=defaults)
     cli = build / ('ShaderixelCli' + SUFFIX)
     with (profile / 'process.log').open('wb') as log:
         proc = subprocess.Popen(argv, cwd=profile, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -231,8 +245,8 @@ def check_instance(build, test_root, fixture, mock, backend, access_profile, hub
             assert connection['url'].startswith('http://127.0.0.1:')
             assert ('token' in connection) == require_token
             version = command('version')
-            assert version['sdkVersion'] == '0.7.5', version
-            assert version['sdkRevision'] == '35d2d4fd85982d3d0ba278594e85fa37f325b4f2', version
+            assert version['sdkVersion'] == '0.8.0', version
+            assert version['sdkRevision'] == '721df76c33e49d7d7b05bb55dc388e2b2207184b', version
             def advertisement_ready():
                 assert proc.poll() is None, 'Shaderixel exited before its MCP listener became ready'
                 try:
@@ -285,9 +299,34 @@ def check_instance(build, test_root, fixture, mock, backend, access_profile, hub
             client = Mcp(connection)
             assert ('Authorization' in client.headers) == require_token
             catalog = client.call('tools/list')[0]['result']['tools']
-            assert 'shaderixel.document_info' in {t['name'] for t in catalog}, catalog
+            assert len(catalog) == (6 if code_mode else 5), catalog
+            gateway_schema = command('describe', 'cy_tools_search')
+            assert {'categories', 'documentation'} <= set(gateway_schema['inputSchema']['properties']['view']['enum'])
             listed = command('list')['operations']
-            assert {t['name'] for t in listed} == {t['name'] for t in catalog}
+            discovered_tools = []
+            cursor = None
+            while True:
+                page = client.tool('cy_tools_search', **({'cursor': cursor} if cursor else {}))['structuredContent']
+                discovered_tools.extend(page['tools'])
+                cursor = page.get('nextCursor')
+                if cursor is None:
+                    break
+            assert {t['name'] for t in listed} == {t['name'] for t in discovered_tools}
+            categories = client.tool('cy_tools_search', view='categories')['structuredContent']
+            assert categories['total_functions'] == len(listed), categories
+            assert {'document', 'layer', 'shaderixel'} <= {c['name'] for c in categories['categories']}, categories
+            selected = client.tool('cy_tools_search', category='document', query='info')['structuredContent']
+            assert any(t['name'] == 'document.info' for t in selected['tools']), selected
+            docs = client.tool('cy_tools_search', view='documentation')['structuredContent']['documentation']
+            assert next(d for d in docs if d['kind'] == 'ai')['readable']
+            assert next(d for d in docs if d['format'] == 'cydoc')['readable'] is False
+            guide = client.tool('cy_resources_read', uri='shaderixel://assistant/guide')
+            assert 'Shaderixel assistant guide' in json.dumps(guide), guide
+            assert all(d['readable'] for d in docs if d['format'] == 'markdown'), docs
+            manual = client.tool('cy_resources_read', uri='shaderixel://documentation/manual-en')
+            assert 'firstUri' in json.dumps(manual), manual
+            manual_grep = client.tool('cy_resources_grep', uri='shaderixel://documentation/manual-en', text='Shaderixel', limit=1)
+            assert manual_grep['structuredContent']['matches'], manual_grep
             schema = command('describe', 'shaderixel.document_info')
             assert schema['outputSchema']['properties']['layers']['type'] == 'array'
             assert command('instances')[0]['pid'] == proc.pid
@@ -324,6 +363,18 @@ def check_instance(build, test_root, fixture, mock, backend, access_profile, hub
                 return value if not reply.get('isError') and value.get('width') == 768 else None
 
             doc = wait_for(opened)
+            assert client.tool('document.info')['structuredContent']['width'] == 768
+            grep_options = {'text': 'name', 'limit': 1, 'context_lines': 1, 'ignore_case': True}
+            page = client.tool('cy_tools_call', name='effect.list', arguments={'limit': 3}, grep=grep_options)['structuredContent']
+            retained = page['resource']['uri']
+            hits = len(page['matches'])
+            while page.get('nextCursor'):
+                page = client.tool('cy_resources_grep', uri=retained, cursor=page['nextCursor'], **grep_options)['structuredContent']
+                hits += len(page['matches'])
+            assert hits >= 3, hits
+            if code_mode:
+                chain = client.tool('cy_tools_execute', code="const d = await tools.call('document.info', {}); const e = await tools.call('effect.list', {limit:2}); return {width:d.width,count:e.effects.length};")
+                assert chain['structuredContent'] == {'calls': 2, 'result': {'width': 768, 'count': 2}}, chain
             info = command('--instance', str(proc.pid), 'invoke', 'shaderixel.document_info', '-', input='{}')
             assert doc['name'] == info['name'] and info['width'] == 768
             if controlled:
@@ -333,6 +384,11 @@ def check_instance(build, test_root, fixture, mock, backend, access_profile, hub
                 command('invoke', 'shaderixel.document_save', '-',
                         input=json.dumps({'path': str(profile / 'forbidden.sxl')}), error='AccessDenied')
                 assert not (profile / 'forbidden.sxl').exists()
+                denied_alias = client.tool('layer.add', kind='pixel', name='forbidden')
+                assert denied_alias.get('isError') and 'AccessDenied' in json.dumps(denied_alias)
+                if code_mode:
+                    denied_script = client.tool('cy_tools_execute', code="try { await tools.call('layer.add', {kind:'pixel',name:'forbidden'}); } catch(e) { return e.code; }")
+                    assert denied_script['structuredContent'] == {'calls': 1, 'result': 'AccessDenied'}, denied_script
                 if 'shaderixel.ui_input' in {t['name'] for t in catalog}:
                     command('invoke', 'shaderixel.ui_input', '-', input='{"actions":[{"action":"key","key":"z"}]}',
                             error='AccessDenied')
@@ -352,7 +408,8 @@ def check_instance(build, test_root, fixture, mock, backend, access_profile, hub
             if access_profile == 'protected':
                 effects = command('invoke', 'shaderixel.effects_list', '-', input='{"limit":3}')
                 assert len(effects['effects']) == 3 and effects['nextOffset'] == 3
-                assert command('grep', 'calques')['matches'] == []  # the guide uses English
+                assert command('invoke', 'cy_resources_grep', '-', input=json.dumps(
+                    {'text': 'calques', 'uri': 'shaderixel://assistant/guide'}))['matches'] == []
                 assert command('grep', 'document')['matches']
                 render = command('invoke', 'shaderixel.render')
                 uri = render['reference']['uri']
@@ -401,6 +458,8 @@ def main():
     parser.add_argument('--backend', choices=('d3d12', 'vulkan'), default='d3d12')
     parser.add_argument('--probe', type=Path, help='Test-only native discovery probe kept outside the distributed payload')
     parser.add_argument('--hub', type=Path, help='Optional CyMCPHubMcp executable for real port discovery')
+    parser.add_argument('--code-mode', action='store_true', help='Exercise the embedded gateway (requires a Code Mode build)')
+    parser.add_argument('--defaults', action='store_true', help='Verify startup without explicit Code Mode or documentation settings')
     args = parser.parse_args()
     build = args.build.resolve()
     test_root = Path(tempfile.mkdtemp(prefix='mcp-e2e-', dir=build))
@@ -421,7 +480,7 @@ def main():
             (None, 'legacy settings use Free, tokenless read and write, validation, CLI and chat'),
         ):
             check_instance(build, test_root, fixture, mock, args.backend, access_profile,
-                           args.hub.resolve() if args.hub else None, args.probe.resolve() if args.probe else None)
+                           args.hub.resolve() if args.hub else None, args.probe.resolve() if args.probe else None, args.code_mode, args.defaults)
             print(f'{args.backend} / {access_profile or "Free"}: {checks}', flush=True)
 
 

@@ -50,6 +50,9 @@ def stage_payload(package, build, stage, crt=None):
                             ignore=shutil.ignore_patterns('__pycache__', '*.pdb', '*.ilk', '*.log', '_espace_*.ini', 'shadercache', '_cyinstall'))
     for name in BINARIES:
         shutil.copy2(build / name, stage / name)
+    # Instrumented builds share one optional runtime across application and SDK.
+    if (build / 'CyInsightLib.dll').is_file():
+        shutil.copy2(build / 'CyInsightLib.dll', stage / 'CyInsightLib.dll')
     # Match the shared-model command line expected by the new executables, even
     # when the reusable content package predates the CyModelHub integration.
     (stage / 'ai').mkdir(exist_ok=True)

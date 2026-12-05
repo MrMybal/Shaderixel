@@ -22,8 +22,9 @@ def engine(platform, directory=None):
     lock=json.loads((ROOT/'.cyinstaller/engine-lock.json').read_text(encoding='utf-8'))
     name='cyinstall-'+platform+'.zip'
     asset=lock['assets'][name]
-    archive=CACHE/name
-    CACHE.mkdir(parents=True,exist_ok=True)
+    version_cache=CACHE/lock['tag']
+    archive=version_cache/name
+    version_cache.mkdir(parents=True,exist_ok=True)
     if not archive.is_file():
         class Redirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self,request,fp,code,msg,headers,url):
@@ -44,7 +45,7 @@ def engine(platform, directory=None):
         if hashlib.sha256(data).hexdigest()!=asset['sha256']:raise ValueError('CyInstaller download SHA-256 mismatch')
         archive.write_bytes(data)
     if sha256(archive)!=asset['sha256']:raise ValueError('Pinned CyInstaller archive was modified')
-    destination=Path(directory).resolve() if directory else CACHE/platform
+    destination=Path(directory).resolve() if directory else version_cache/platform
     destination.mkdir(parents=True,exist_ok=True)
     suffix='.exe' if platform.startswith('win-') else ''
     with zipfile.ZipFile(archive) as package:

@@ -429,7 +429,7 @@ def main():
         shutil.rmtree(dist)
     os.makedirs(dist)
     for f in os.listdir(BUILD):
-        if f.lower().endswith(('.exe', '.dll')):
+        if f.lower().endswith(('.exe', '.dll')) and f not in ('ShaderixelMcpGatewayTests.exe', 'ShaderixelMcpProbe.exe'):
             shutil.copy2(os.path.join(BUILD, f), dist)
     copy_readme(dist)
     shutil.copy2(os.path.join(ROOT, 'docs', 'ASSISTANT_MCP.fr.md'), os.path.join(dist, 'Assistant-MCP.fr.md'))
