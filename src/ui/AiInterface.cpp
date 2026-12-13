@@ -53,6 +53,50 @@ bool ActionWithoutFiles(const std::string& command) {
     return false;
 }
 
+Json CommandSchema(const std::string& command) {
+    using namespace ai;
+    Json schema = Schema({});
+    auto& p = schema["properties"];
+    if (command == "image_size" || command == "fit_crop" || command == "canvas_size") {
+        const int low = command == "canvas_size" ? -16384 : 1;
+        p["w"] = p["h"] = Range("integer", low, 16384);
+        if (command != "canvas_size") p["interp"] = Range("integer", 0, 2);
+    }
+    if (command == "image_size") {
+        p["mode"] = Enum({"pixels", "percent", "fit"});
+        p["pct"] = Range("number", 0.01, 10000);
+        p["enlarge"] = T("boolean");
+    } else if (command == "fit_crop") {
+        p["square"] = T("boolean");
+        p["size"] = Range("integer", 1, 16384);
+    } else if (command == "canvas_size") {
+        p["relative"] = T("boolean");
+        p["anchor"] = Range("integer", 0, 8);
+    } else if (command == "rotate") {
+        p["op"] = Range("integer", 0, 4);
+        p["op"]["description"] = "0 horaire, 1 antihoraire, 2 demi-tour, 3 miroir horizontal, 4 vertical";
+    } else if (command == "rotate_arbitrary") {
+        p["angle"] = T("number");
+        p["edges"] = Range("integer", 0, 2);
+    } else if (command == "filter") {
+        p["effect"] = T("string");
+        p["destructive"] = T("boolean");
+        p["params"] = T("array", "Tableaux de composantes par paramètre, dans l'ordre de la définition");
+    } else if (command == "select") p["what"] = Enum({"all", "none", "invert"});
+    else if (command == "new_layer") p["name"] = T("string");
+    else if (command == "layer_props") {
+        p["opacity"] = Range("number", 0, 1);
+        p["blend"] = Range("integer", 0, int(BlendMode::Count) - 1);
+        p["visible"] = T("boolean");
+    } else if (command == "fill") p["color"] = T("array", "RVB ou RVBA");
+    else if (command == "photo_raw") {
+        p["settings"] = T("object");
+        p["auto"] = p["lens"] = T("boolean");
+    }
+    schema["additionalProperties"] = false;
+    return schema;
+}
+
 Json ActionCommands() {
     Json result = Json::Array();
     for (int i = 0; i < ActionCmdCount(); ++i) {
@@ -62,6 +106,7 @@ Json ActionCommands() {
         item["label"] = ActionCmdLabel(id);
         item["defaults"] = ActionDefaultParams(id);
         item["runnable"] = ActionWithoutFiles(id);
+        if (ActionWithoutFiles(id)) item["operation"] = "action." + id;
         result.Push(std::move(item));
     }
     return result;
@@ -171,7 +216,8 @@ void App::RegisterAiInterface() {
             const auto kind = args["kind"].S();
             if (label.empty()) return AiResult::Fail("InvalidParameters", "Libellé obligatoire");
             const SearchEntry* target = nullptr;
-            for (const auto* item : search.Query(label, 2048)) {
+            for (const auto& [key, entry] : search.Entries()) {
+                const auto* item = &entry;
                 if (kind != SearchKind(item->kind) || (item->label != label && Tr(item->label) != label)) continue;
                 if (args.Has("path")) {
                     if (args["path"].Size() != item->path.size()) continue;
@@ -192,7 +238,8 @@ void App::RegisterAiInterface() {
             pending.done = false;
             pending.poll = [result = std::move(result)](AiResult& out) {
                 if (GlobalSearch::Get().Navigating()) return false;
-                out = AiResult::Ok(result);
+                if (!GlobalSearch::Get().NavigationReached()) out = AiResult::Fail("Unavailable", "Commande ou contrôle indisponible dans cette vue");
+                else out = AiResult::Ok(result);
                 return true;
             };
             return pending;
@@ -414,9 +461,7 @@ void App::RegisterAiInterface() {
             return AiResult::Ok(std::move(r));
         }});
 
-    bridge.Register({"shaderixel.action_run", "Exécute sur le document actif une commande de actions_list (redimensionnement, rotation, fusion, filtre, etc.) ou une action enregistrée. Utilise le moteur d’actions de Shaderixel.",
-        Schema({{"command", T("string")}, {"arguments", T("object")}, {"index", Range("integer", 0, 65535)}, {"scope", Enum({"builtin", "saved"})}}), true, {},
-        [this](const Json& args, const std::string&) {
+    auto runAction = [this](const Json& args, const std::string&) {
             auto* view = Active();
             if (!view) return AiResult::Fail("NoDocument", "Aucun document ouvert");
             std::vector<ActionStep> steps;
@@ -430,6 +475,8 @@ void App::RegisterAiInterface() {
                 const auto& source = args["scope"].S("saved") == "builtin" ? BuiltinActions() : actions;
                 const auto index = static_cast<size_t>(args["index"].Num(65536));
                 if (index >= source.size()) return AiResult::Fail("InvalidParameters", "Action introuvable");
+                if (args.Has("expectedName") && args["expectedName"].S() != source[index].name)
+                    return AiResult::Fail("InvalidParameters", "La liste des actions a changé");
                 steps = source[index].steps;
                 name = source[index].name;
             }
@@ -450,7 +497,23 @@ void App::RegisterAiInterface() {
                 return true;
             };
             return result;
-        }});
+        };
+    const auto result = Schema({{"action", T("string")}}, {"action"});
+    bridge.Register({"shaderixel.action_run", "Exécute une commande de action.list ou une action enregistrée sur le document actif.",
+        Schema({{"command", T("string")}, {"arguments", T("object")}, {"index", Range("integer", 0, 65535)},
+                {"scope", Enum({"builtin", "saved"})}, {"expectedName", T("string")}}),
+        true, {}, runAction, result});
+    for (int i = 0; i < ActionCmdCount(); ++i) {
+        const std::string id = ActionCmdId(i);
+        if (!ActionWithoutFiles(id)) continue;
+        bridge.Register({"shaderixel.action_" + id, std::string(ActionCmdLabel(id)) + " (document actif, voir action.list pour les valeurs par défaut).",
+            CommandSchema(id), true, {}, [runAction, id](const Json& params, const std::string& workspace) {
+                Json call = Json::Object();
+                call["command"] = id;
+                call["arguments"] = params;
+                return runAction(call, workspace);
+            }, result});
+    }
 }
 
 }  // namespace sx

@@ -354,6 +354,29 @@ void AlignParamPins(const Node& cn) {
     else n.inputChannel.clear();
 }
 
+void SetEffectParamPin(Node& n, int parameter, bool visible) {
+    if (n.kind != NodeKind::Effect) return;
+    AlignParamPins(n);
+    auto def = n.fx.Def();
+    if (!def || parameter < 0 || parameter >= int(def->params.size())) return;
+    const auto type = def->params[parameter].type;
+    if (type == ParamType::Curve || type == ParamType::Lut) return;
+    auto found = std::find(n.paramPins.begin(), n.paramPins.end(), parameter);
+    if (visible == (found != n.paramPins.end())) return;
+    const size_t count = def->inputs.size() + n.paramPins.size();
+    n.inputs.resize(count, 0);
+    if (n.inputChannel.size() > count) n.inputChannel.resize(count);
+    if (visible) {
+        n.paramPins.push_back(parameter);
+        n.inputs.push_back(0);
+    } else {
+        const auto pin = def->inputs.size() + (found - n.paramPins.begin());
+        n.paramPins.erase(found);
+        n.inputs.erase(n.inputs.begin() + pin);
+        if (pin < n.inputChannel.size()) n.inputChannel.erase(n.inputChannel.begin() + pin);
+    }
+}
+
 void NodeSignature(const Node& n, std::vector<PinDesc>* ins, std::vector<PinDesc>* outs) {
     std::vector<PinDesc> i, o;
     switch (n.kind) {

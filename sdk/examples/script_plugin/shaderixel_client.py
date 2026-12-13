@@ -2,8 +2,9 @@
 
 Shaderixel starts the script with SHADERIXEL_URL and SHADERIXEL_TOKEN in the environment:
 
-    from shaderixel_client import call
-    info = call("shaderixel.document_info")
+    from shaderixel_client import call, catalog
+    info = call("document.info")
+    decals = list(catalog(query="decal."))
     call("shaderixel.fill", {"color": [1, 0, 0, 1]})
 
 The operations and their parameters are the ones of the AI assistant (Plugins > Gestionnaire,
@@ -34,6 +35,22 @@ def _post(body, timeout=10):
 def describe():
     """The operations of Shaderixel (ids, descriptions, JSON schemas)."""
     return _post({"method": "describe"})
+
+
+def catalog(kind="operation", query=""):
+    """Iterate all pages of the running editor's API explorer."""
+    offset = 0
+    while True:
+        page = call("api.catalog", {"kind": kind, "query": query, "offset": offset, "limit": 50})
+        yield from page["items"]
+        if "nextOffset" not in page:
+            return
+        offset = page["nextOffset"]
+
+
+def check(operation, parameters=None):
+    """Validate arguments and the current MCP profile without executing."""
+    return call("api.check", {"operation": operation, "arguments": parameters or {}})
 
 
 def call(operation, parameters=None, workspace=None):

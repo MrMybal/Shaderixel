@@ -1,5 +1,6 @@
 // Visual effect editor (Unreal-material-editor style) for graph-based effects.
 #include "ui/App.h"
+#include "ui/EffectExport.h"
 #include "ui/Theme.h"
 #include "ui/CodeEdit.h"
 #include "ui/Filter.h"
@@ -304,6 +305,118 @@ std::string ValueText(const EGNode& n) {
     } else if (n.op == "custom") snprintf(b, sizeof(b), "code HLSL");
     else b[0] = 0;
     return b;
+}
+
+// Remember the last target while editing this effect.
+std::string UnrealEffectDialog(HWND owner, float scale, Document& doc, Renderer& renderer, const EffectGraph& graph, const EffectInstance& fx) {
+    struct Dialog {
+        EGUnrealOptions options;
+        std::string parent, folder = "/Game/Shaderixel", error;
+        std::set<int> inputs;
+        std::vector<CoatingPalette> palettes;
+        int palette = 0;
+        const EffectInstance* source = nullptr;
+        std::string graphName;
+    };
+    static Dialog dlg;
+    auto& opt = dlg.options;
+    constexpr const char* title = "Matériau Unreal";
+    if (ImGui::Button("Exporter vers un matériau Unreal...")) {
+        if (dlg.source != &fx || dlg.graphName != graph.name) {
+            dlg = {};
+            dlg.graphName = graph.name;
+            dlg.source = &fx;
+            std::string stem = "SX_";
+            for (unsigned char c : graph.name) stem += c < 128 && std::isalnum(c) ? char(c) : '_';
+            dlg.parent = "M_" + stem;
+            opt.instanceName = "MI_" + stem;
+        }
+        auto probe = ExportEffectGraphToUnreal(graph, "M_Test", "/Game");
+        if (!probe.error.empty()) return "Export impossible : " + probe.error;
+        dlg.inputs = probe.usedInputs;
+        ReadUnrealValues(opt, doc, renderer, fx, doc.S().activeNode);
+        dlg.palettes = CoatingPalettes(doc, renderer, doc.S().activeNode);
+        dlg.palette = dlg.palettes.size() == 1 ? 1 : 0;
+        dlg.error.clear();
+        ImGui::OpenPopup(title);
+    }
+    ui::HelpTooltip("Génère un script Python à exécuter dans l'éditeur Unreal :\ncrée un matériau (nœud Custom + paramètres + textures).");
+    ImGui::SetNextWindowSize(ImVec2(580 * scale, 0), ImGuiCond_Always);
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDocking)) return {};
+    std::string status;
+    auto mode = [&](const char* label, EGUnrealMode m) {
+        if (ImGui::RadioButton(label, opt.mode == m)) opt.mode = m;
+    };
+    mode("Translucide non éclairé", EGUnrealMode::Translucent);
+    mode("PBR opaque · Couleur de base", EGUnrealMode::BaseColor);
+    mode("PBR opaque · Revêtement", EGUnrealMode::Coating);
+    const bool lit = opt.mode != EGUnrealMode::Translucent;
+    const bool coating = opt.mode == EGUnrealMode::Coating;
+    if (!lit) opt.instanceOnly = false;
+    if (coating) ImGui::TextWrapped("R = usure, G = dépôt, B = grain. VertexWear module l'usure avec le rouge des sommets.");
+    else if (lit) ImGui::TextWrapped("Le RGB du graphe pilote la couleur de base. L'alpha est ignoré.");
+    ImGui::Separator();
+    ImGui::PushItemWidth(350 * scale);
+    ImGui::InputText("Dossier Unreal", &dlg.folder);
+    ImGui::InputText(lit ? "Matériau parent" : "Matériau", &dlg.parent);
+    if (lit) {
+        ImGui::InputText("Nom de l'instance", &opt.instanceName);
+        if (coating && !dlg.palettes.empty()) {
+            const char* none = "Ne pas transférer la palette";
+            if (ImGui::BeginCombo("Paint / Alloy / Oxide", dlg.palette ? dlg.palettes[dlg.palette - 1].name.c_str() : none)) {
+                if (ImGui::Selectable(none, dlg.palette == 0)) dlg.palette = 0;
+                for (int i = 0; i < (int)dlg.palettes.size(); ++i) {
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(dlg.palettes[i].name.c_str(), dlg.palette == i + 1)) dlg.palette = i + 1;
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+        }
+        ImGui::Checkbox("Transférer uniquement les valeurs vers un parent existant", &opt.instanceOnly);
+    }
+    if (opt.instanceOnly) {
+        ImGui::TextWrapped("Seule l'instance nommée sera créée ou actualisée. Le parent doit exposer les mêmes paramètres.");
+    } else if (lit || !dlg.inputs.empty()) {
+        ImGui::SeparatorText("Textures partagées");
+        ImGui::TextWrapped("Chemins d'assets Unreal. Laisser vide pour utiliser les textures par défaut du moteur.");
+        if (coating && !dlg.inputs.empty()) ImGui::TextWrapped("Masques linéaires, compression Masks, répétition Wrap sur U et V.");
+        for (int i : dlg.inputs) {
+            std::string label = coating && i == 0 ? "Patina" : coating && i == 1 ? "Deposit" : "Input" + std::to_string(i);
+            ImGui::InputTextWithHint(label.c_str(), "/Game/Textures/T_...", &opt.textures[i]);
+        }
+        if (lit) ImGui::InputTextWithHint("DetailNormal", "/Game/Textures/T_Detail_N", &opt.detailNormal);
+    }
+    ImGui::PopItemWidth();
+    ImGui::Separator();
+    if (!dlg.error.empty()) ImGui::TextWrapped("%s", dlg.error.c_str());
+    if (ImGui::Button("Exporter...")) {
+        opt.palette.clear();
+        if (coating && dlg.palette) opt.palette = dlg.palettes[dlg.palette - 1].colors;
+        auto ex = ExportEffectGraphToUnreal(graph, dlg.parent, dlg.folder, opt);
+        dlg.error = ex.error;
+        if (dlg.error.empty()) {
+            std::string path = platform::SaveFileDialog(owner, L"Script Python Unreal (*.py)\0*.py\0", L"py");
+            if (!path.empty()) {
+                auto write = [](const std::string& file, const std::string& data) {
+                    std::ofstream out(Utf8Path(file), std::ios::binary);
+                    out << data;
+                    out.close();
+                    return out.good();
+                };
+                if (!write(path, ex.python) || (!opt.instanceOnly && !write(path + ".hlsl", ex.customCode))) {
+                    dlg.error = "Échec de l'écriture du script ou du HLSL.";
+                } else {
+                    status = "Script Unreal exporté : " + path;
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Annuler")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return status;
 }
 }  // namespace
 
@@ -1108,23 +1221,11 @@ void App::DrawEffectEditor() {
             if (keep.size() == brushTarget.tipParams.size()) brushTarget.tipParams = keep;
         }
     }
-    if (g.kind == EGKind::Effect && ImGui::Button("Exporter vers un matériau Unreal...")) {
-        std::string path = platform::SaveFileDialog(hwnd, L"Script Python Unreal (*.py)\0*.py\0", L"py");
-        if (!path.empty()) {
-            std::string matName = "M_SX_";
-            for (char c : g.name) matName += (isalnum((unsigned char)c) ? c : '_');
-            EGUnrealExport ex = ExportEffectGraphToUnreal(g, matName, "/Game/Shaderixel");
-            if (!ex.error.empty()) Status("Export impossible : " + ex.error);
-            else {
-                std::ofstream f(Utf8Path(path), std::ios::binary);
-                f << ex.python;
-                std::ofstream h(Utf8Path(path + ".hlsl"), std::ios::binary);
-                h << ex.customCode;
-                Status("Script Unreal exporté : " + path);
-            }
-        }
+    const EffectGraph& exportGraph = inFunc ? rootGraph : g;
+    if (exportGraph.kind == EGKind::Effect) {
+        std::string msg = UnrealEffectDialog(hwnd, dpi, d, v->renderer, exportGraph, *fx);
+        if (!msg.empty()) Status(msg);
     }
-    ui::HelpTooltip("Génère un script Python à exécuter dans l'éditeur Unreal :\ncrée un matériau (nœud Custom + paramètres + textures).");
     ImGui::EndChild();
     ImGui::SameLine(0, 0);
 

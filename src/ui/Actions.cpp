@@ -658,9 +658,22 @@ int App::ExecActionStep(DocView& v, const ActionStep& s) {
             if (!r.errorCode.empty()) { R.error = r.errorMessage; return 2; }
             return 0;
         }
-        const AiOperation* op = bridge.Find(p["name"].S());
-        if (!op) { R.error = "opération inconnue : " + p["name"].S(); return 2; }
-        AiResult r = op->run(p["args"], DirOf(settingsPath));
+        const auto& args = p.Has("args") ? p["args"] : Json::Object();
+        // A typed command in a macro must reuse this action runner. Starting
+        // a second one would reject the command as busy or replace our state.
+        const auto* op = bridge.Find(p["name"].S());
+        if (op && op->id.starts_with("shaderixel.action_")) {
+            for (int i = 0; i < ActionCmdCount(); ++i) {
+                const std::string id = ActionCmdId(i);
+                if (id == "op" || op->id != "shaderixel.action_" + id) continue;
+                auto check = bridge.Check(op->id, args, true);
+                if (!check.errorCode.empty()) { R.error = check.errorMessage; return 2; }
+                auto params = ActionDefaultParams(id);
+                for (const auto& [key, value] : args.Items()) params[key] = value;
+                return ExecActionStep(v, {id, std::move(params), true});
+            }
+        }
+        AiResult r = bridge.Invoke(p["name"].S(), args, DirOf(settingsPath), true);
         if (!r.errorCode.empty()) { R.error = r.errorMessage; return 2; }
         if (!r.done && r.poll) {
             R.pendingOp = std::make_shared<AiResult>(std::move(r));

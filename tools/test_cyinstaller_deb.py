@@ -11,7 +11,10 @@ def main():
     for name in ('release','baseline-release','output'):p.add_argument('--'+name,required=True,type=Path)
     p.add_argument('--private-network-fixture',action='store_true',help=argparse.SUPPRESS)
     p.add_argument('--same-version-repackage',action='store_true',help='Repair a packaging reissue using its verified GitHub package, without inventing a binary version')
-    p.add_argument('--user',default='cyberalien');a=p.parse_args()
+    p.add_argument('--user',default=os.environ.get('SUDO_USER'),help='Unprivileged Linux account for the isolated desktop test')
+    a=p.parse_args()
+    if not a.user or pwd.getpwnam(a.user).pw_uid==0:
+        p.error('Choose an unprivileged account with --user or run through sudo.')
     assert sys.platform=='linux' and os.geteuid()==0 and os.environ.get('DISPLAY')
     if not a.private_network_fixture:
         os.environ['SHADERIXEL_DEB_PARENT_MOUNT_NS']=os.readlink('/proc/self/ns/mnt')

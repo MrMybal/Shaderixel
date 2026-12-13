@@ -506,6 +506,9 @@ bool App::Init() {
     RegisterAiParticleOps();
     RegisterAiTextureExport();
     RegisterAiInterface();
+    RegisterApi();
+    RegisterToolApi();
+    RegisterDecalApi();
     step(0.66f, "Plugins");
     InitPlugins();
     step(0.72f, "Recherche");
@@ -914,6 +917,9 @@ void App::Frame() {
     DrawTurntableDialog();
     DrawPluginPanels();
     DrawPluginManager();
+    DrawApiExplorer();
+    if (decalsOpen) DrawDecals();
+    if (decalPublish.open) DrawDecalPublish();
     DrawColorDialogs();
     DrawPhotoDialog();
     DrawCameraRaw();
@@ -1601,6 +1607,8 @@ void App::DrawMenuBar() {
             }
             ImGui::EndMenu();
         }
+        if (v && ImGui::MenuItem("Publier un décalque MeshShade...")) decalPublish.open = true;
+        if (v && v->doc->kind == 1 && ImGui::MenuItem("Gérer les décalques...")) decalsOpen = true;
         if (v && v->doc->kind == 1 && ImGui::MenuItem("Exporter pour Unreal (modèle + matériau)...")) unrealDialog = true;
         if (v && v->doc->kind == 1 && ImGui::MenuItem("Cuisson des cartes (baker)...")) baker.open = true;
         if (v && v->doc->kind == 1 && ImGui::MenuItem("Exporter les textures du projet...")) {
@@ -2031,10 +2039,7 @@ void App::HandleShortcuts() {
     DocView* v = Active();
     bool ctrl = io.KeyCtrl, shift = io.KeyShift, alt = io.KeyAlt;
     auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
-    auto setTool = [&](Tool t) {
-        if (xf.active && xf.view) TransformCommit(*xf.view);
-        tool = t;
-    };
+    auto setTool = [&](Tool t) { ChooseTool(t); };
 
     // Sessions placing something on the image own Enter / Escape (nothing else reacts to them meanwhile).
     if (persp.active && !io.WantTextInput && !persp.boundsRb) {

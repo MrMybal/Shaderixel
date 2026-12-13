@@ -4,6 +4,7 @@
 // with the right settings, a material instance and the static mesh with it.
 // The settings travel with the project (.sx3d meta "unreal").
 #include "ui/App.h"
+#include "ui/DecalPackage.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
 
@@ -47,13 +48,6 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
     // One texture set (the whole texture) with the UVs as packed in it: material tiles and UDIM cells included, the
     // mesh and the textures listed below always match.
     if (!SaveObj(folder + "/" + obj, v.mesh->data, true, &err, false)) { Status("Export Unreal : " + err); return ""; }
-    // Textures: the Unreal template (ORM packed), whatever the project's own export choice.
-    const int keep = d.exportTemplate;
-    d.exportTemplate = 1;
-    exportWholeTexture = true;
-    ExportProjectTextures(v, folder + "/T_" + name + ".png");
-    exportWholeTexture = false;
-    d.exportTemplate = keep;
     const bool emissive = (d.pbrChannels & (1u << (int)PbrChannel::Emissive)) != 0;
     // The description read by the plugin.
     Json m = Json::Object();
@@ -98,9 +92,49 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
     add("Normal", false, "Normalmap", "Normal");
     add("ORM", false, "Masks", "ORM");
     if (emissive) add("Emissive", true, "Default", "Emissive");
+    const auto& pom = d.S().pom;
+    if (pom.enabled) {
+        add("Height", false, "Masks", "Height");
+        m["pom"] = PomProperties(pom);
+        auto& params = m["material"]["scalars"];
+        params["POMScale"] = pom.scale;
+        params["POMMinSteps"] = pom.minSteps;
+        params["POMMaxSteps"] = pom.maxSteps;
+    }
     m["textures"] = texs;
+    if (std::ranges::any_of(d.S().decals, [](const auto& decal) { return decal.enabled; })) {
+        std::string subdir = name + "_Decals";
+        for (int i = 2; std::filesystem::exists(Utf8Path(folder + "/" + subdir), ec); ++i)
+            subdir = name + "_Decals_" + std::to_string(i);
+        const auto pack = ExportDecals(v, PathUtf8(std::filesystem::absolute(Utf8Path(folder + "/" + subdir))));
+        if (!pack.errorCode.empty()) { Status(pack.errorMessage); return ""; }
+        m["decalManifest"] = subdir + "/Decals.sxdecals.json";
+    }
     const std::string desc = folder + "/" + name + ".sxmat.json";
-    std::ofstream(Utf8Path(desc), std::ios::binary) << m.Dump(1);
+    std::ofstream out(Utf8Path(desc), std::ios::binary);
+    out << m.Dump(1);
+    out.close();
+    if (!out) { Status("Export Unreal impossible : " + desc); return ""; }
+    if (pom.enabled) {
+        auto path = folder + "/T_" + name + "_Height.png";
+        if (pom.heightMap) {
+            if (!decalio::Write(Utf8Path(path), pom.heightMap->data(), pom.heightMap->size())) {
+                Status("Écriture impossible : " + path); return "";
+            }
+        } else {
+            auto* height = ChannelTexture(v, PbrChannel::Height);
+            auto rb = height ? v.renderer.ExportRGBA8(*ctx, height) : nullptr;
+            if (!rb) { Status("Canal Hauteur indisponible"); return ""; }
+            exports.push_back({path, rb, {}});
+        }
+    }
+    // Queue GPU work only after synchronous validation and writes succeeded.
+    const int keep = d.exportTemplate;
+    d.exportTemplate = 1;
+    exportWholeTexture = true;
+    ExportProjectTextures(v, folder + "/T_" + name + ".png");
+    exportWholeTexture = false;
+    d.exportTemplate = keep;
     // Kept with the project.
     d.unrealSettings = u.Dump(0);
     Status("Export Unreal : " + desc + " (modèle, textures, matériau) - dans Unreal : Outils > Importer un modèle Shaderixel");

@@ -143,7 +143,8 @@ class Mcp:
             body = response.read()
             return (json.loads(body) if body else None), response.headers
 
-    def tool(self, operation, **arguments):
+    def tool(self, tool_name, **arguments):
+        operation = tool_name
         if self.gateway and not operation.startswith('cy_'):
             operation, arguments = 'cy_tools_call', {'name': operation, 'arguments': arguments}
         value = self.call('tools/call', {'name': operation, 'arguments': arguments})[0]
@@ -312,9 +313,23 @@ def check_instance(build, test_root, fixture, mock, backend, access_profile, hub
                 if cursor is None:
                     break
             assert {t['name'] for t in listed} == {t['name'] for t in discovered_tools}
-            categories = client.tool('cy_tools_search', view='categories')['structuredContent']
-            assert categories['total_functions'] == len(listed), categories
-            assert {'document', 'layer', 'shaderixel'} <= {c['name'] for c in categories['categories']}, categories
+            # The expanded registry spans multiple pages even in the categories view.
+            categories = {}
+            cursor = None
+            while True:
+                page = client.tool('cy_tools_search', view='categories',
+                                   **({'cursor': cursor} if cursor else {}))['structuredContent']
+                assert page['total_functions'] == len(listed), page
+                assert page['categories'], page
+                for category in page['categories']:
+                    assert category['name'] not in categories, category
+                    categories[category['name']] = category['functions']
+                cursor = page.get('nextCursor')
+                if cursor is None:
+                    break
+            assert len(categories) == page['total_categories'], categories
+            assert sum(categories.values()) == len(listed), categories
+            assert {'document', 'layer', 'shaderixel', 'api', 'decal', 'graph'} <= categories.keys(), categories
             selected = client.tool('cy_tools_search', category='document', query='info')['structuredContent']
             assert any(t['name'] == 'document.info' for t in selected['tools']), selected
             docs = client.tool('cy_tools_search', view='documentation')['structuredContent']['documentation']

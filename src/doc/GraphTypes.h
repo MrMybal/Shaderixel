@@ -36,6 +36,8 @@ Node& AddTypedNode(Document& d, NodeKind kind, const std::string& op, PinType ty
 Value NodePinDefault(const Node& n, int i);
 // Sets the value of an unlinked value input (an effect parameter shown as a pin: the parameter).
 void NodeSetPinValue(Node& n, int i, const Value& v);
+// Show or hide an effect parameter while preserving links on all other inputs.
+void SetEffectParamPin(Node& n, int parameter, bool visible);
 
 // JSON of values (documents, library).
 class Json;

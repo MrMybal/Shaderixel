@@ -231,6 +231,25 @@ Json SerializeDocument(const Document& doc) {
         j["kind"] = doc.kind == 1 ? "paint3d" : "image";
         j["pbrChannels"] = doc.pbrChannels;
         for (const auto& [set, channels] : s.textureSetChannels) j["textureSetChannels"][set] = channels;
+        std::map<const std::vector<u8>*, int> images;
+        auto store = [&](Json& item, const char* key, const PngMap& map) {
+            if (!map) return;
+            auto [it, first] = images.emplace(map.get(), int(images.size()));
+            if (first) j["decalImages"].Push(net::Base64Encode(map->data(), map->size()));
+            item[key] = it->second;
+        };
+        j["pom"] = PomProperties(s.pom);
+        store(j["pom"], "image", s.pom.heightMap);
+        for (const auto& decal : s.decals) {
+            if (!decal.image) continue;
+            Json item = DecalProperties(decal);
+            store(item, "image", decal.image);
+            store(item, "normalMap", decal.normalMap);
+            store(item, "orm", decal.orm);
+            store(item, "emissive", decal.emissive);
+            store(item, "heightMap", decal.pom.heightMap);
+            j["decals"].Push(std::move(item));
+        }
         j["exportTemplate"] = doc.exportTemplate;
     }
     j["nextId"] = s.nextId;
@@ -648,6 +667,43 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
     doc->pbrChannels = j["pbrChannels"].U(0x7F);
     doc->exportTemplate = j["exportTemplate"].I(0);
     DocState& s = doc->S();
+    if (doc->kind == 1 && (j.Has("decals") || j.Has("pom"))) {
+        std::map<u32, PngMap> images;
+        auto restore = [&](const Json& item, const char* key, PngMap& target) {
+            if (!item.Has(key)) return true;
+            double i = item[key].Num(-1);
+            if (item[key].GetType() != Json::Type::Number || !(i >= 0 && i < j["decalImages"].Size()) || i != u32(i)) return false;
+            auto& data = images[u32(i)];
+            if (!data) {
+                const auto& encoded = j["decalImages"].At(u32(i)).S();
+                if (encoded.empty() || encoded.size() > 48u*1024*1024) return false;
+                auto bytes = net::Base64Decode(encoded);
+                if (bytes.size() < 24 || bytes.size() > 32u*1024*1024 || std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8)) return false;
+                data = std::make_shared<const std::vector<u8>>(std::move(bytes));
+            }
+            target = data;
+            return true;
+        };
+        if (j.Has("pom") && (!ReadPom(s.pom, j["pom"]) || !restore(j["pom"], "image", s.pom.heightMap))) {
+            if (error) *error = "POM invalide";
+            return nullptr;
+        }
+        std::set<Id> ids;
+        for (const auto& item : j["decals"].Elements()) {
+            SurfaceDecal decal;
+            double id = item["id"].Num();
+            if (s.decals.size() >= kMaxDecals || item["id"].GetType() != Json::Type::Number ||
+                !(id > 0 && id < UINT32_MAX) || id != u32(id) || !ids.insert(u32(id)).second ||
+                !item.Has("image") || !restore(item, "image", decal.image) || !restore(item, "normalMap", decal.normalMap) ||
+                !restore(item, "orm", decal.orm) || !restore(item, "emissive", decal.emissive) || !restore(item, "heightMap", decal.pom.heightMap) ||
+                !ReadDecal(decal, item) || (decal.pom.enabled && !decal.pom.heightMap)) {
+                if (error) *error = "Décalque invalide";
+                return nullptr;
+            }
+            decal.id = u32(id);
+            s.decals.push_back(std::move(decal));
+        }
+    }
     for (const auto& [set, channels] : j["textureSetChannels"].Items())
         if (!set.empty()) s.textureSetChannels[set] = channels.U(doc->pbrChannels) | 1u;
     // Smart object contents and their inner documents are not surfaces of this document.
@@ -879,6 +935,7 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
     // nextId must stay above every id in the file.
     Id maxId = j["nextId"].U(100);
     for (auto& l : s.layers) maxId = std::max(maxId, l.id + 1);
+    for (const auto& decal : s.decals) maxId = std::max(maxId, decal.id + 1);
     for (auto& p : s.paths) maxId = std::max(maxId, p.id + 1);
     for (auto& [id, sf] : s.surfaces) maxId = std::max(maxId, id + 1);
     for (auto& n : s.graph.nodes) if (n.id < 0x40000000u) maxId = std::max(maxId, n.id + 1);

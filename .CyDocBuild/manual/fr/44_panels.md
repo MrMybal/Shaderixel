@@ -5,7 +5,7 @@ description: Ce répertoire couvre tous les panneaux de Fenêtre > Panneaux et l
 section: Manuel
 order: 43
 parent: workspace
-sourceRevision: dd31927e109de59a
+sourceRevision: 19ee905c49d24019
 ---
 
 Ce répertoire couvre tous les panneaux de Fenêtre > Panneaux et les dialogues utilisateur directement nommés. Chaque entrée explique son rôle et renvoie à la procédure. F1 suit le panneau actif, avec des fiches plus précises pour outils, nœuds, pinceaux et étapes d’action sélectionnés.
@@ -157,6 +157,24 @@ Inspectez et choisissez les matériaux PBR ; vérifiez interprétation des canau
 ## Calques 3D {#3d-layers}
 
 Remplissages, calques peints, activation des canaux, masques et matériaux intelligents.
+
+[Ouvrir le guide de cette fonction](doc:paint3d)
+
+## Explorateur API {#api-explorer}
+
+Recherchez une opération, consultez ses paramètres, vérifiez les autorisations et lancez la commande sur le document actif.
+
+[Ouvrir le guide de cette fonction](doc:plugins_bridge)
+
+## Publier un décalque MeshShade {#publish-meshshade-decal}
+
+Publiez le composite RGBA avec ses cartes de normale, ORM, de hauteur et d’émission facultatives pour MeshShade.
+
+[Ouvrir le guide de cette fonction](doc:paint3d)
+
+## Décalques 3D {#3d-decals}
+
+Réglez les décalques projetés ou sur maillage sans peindre dans le matériau de base. Exportez la pile sous forme de ressources distinctes.
 
 [Ouvrir le guide de cette fonction](doc:paint3d)
 

@@ -1,5 +1,6 @@
 // Canvas viewport, toolbar and painting tools.
 #include "ui/App.h"
+#include "ui/AiSchema.h"
 #include "doc/Brushes.h"
 #include "ui/Theme.h"
 #include "ui/Lang.h"
@@ -10,57 +11,58 @@
 namespace sx {
 
 namespace {
-struct ToolInfo { Tool tool; int icon; const char* name; const char* key; };
+struct ToolInfo { Tool tool; const char* id; int icon; const char* name; const char* key; };
 const ToolInfo kToolInfo[] = {
-    {Tool::Move, ui::IconMove, "Déplacement", "V"},
-    {Tool::LayerTransform, ui::IconTransform, "Transformation de calque (déplacer, rotation, échelle, pivot)", "A"},
-    {Tool::Trim, ui::IconTrim, "Trim sheet (bandes et tuiles de la texture)", ""},
-    {Tool::RectSelect, ui::IconRectSel, "Rectangle de sélection", "M"},
-    {Tool::EllipseSelect, ui::IconEllipseSel, "Ellipse de sélection", "M"},
-    {Tool::Lasso, ui::IconLasso, "Lasso", "L"},
-    {Tool::PolyLasso, ui::IconPolyLasso, "Lasso polygonal", "L"},
-    {Tool::MagneticLasso, ui::IconLasso, "Lasso magnétique", "L"},
-    {Tool::Patch, ui::IconHeal, "Pièce", "J"},
-    {Tool::ContentMove, ui::IconMove, "Déplacement basé sur le contenu", "J"},
-    {Tool::RedEye, ui::IconPicker, "Yeux rouges", "J"},
-    {Tool::MagicEraser, ui::IconEraser, "Gomme magique", "E"},
-    {Tool::BackgroundEraser, ui::IconEraser, "Gomme d'arrière-plan", "E"},
-    {Tool::HistoryBrush, ui::IconBrush, "Forme d'historique", "Y"},
-    {Tool::PatternStamp, ui::IconStamp, "Tampon de motif", "S"},
-    {Tool::Wand, ui::IconWand, "Baguette magique", "W"},
-    {Tool::QuickSelect, ui::IconQuickSelect, "Sélection rapide", "W"},
-    {Tool::Pen, ui::IconPen, "Plume", "P"},
-    {Tool::Brush, ui::IconBrush, "Pinceau", "B"},
-    {Tool::Eraser, ui::IconEraser, "Gomme", "E"},
-    {Tool::Clone, ui::IconStamp, "Tampon de duplication", "S"},
-    {Tool::Heal, ui::IconHeal, "Correcteur", "J"},
-    {Tool::Gradient, ui::IconGradient, "Dégradé", "G"},
-    {Tool::Bucket, ui::IconBucket, "Pot de peinture", "G / K"},
-    {Tool::Blur, ui::IconDrop, "Goutte (flou)", "R"},
-    {Tool::Sharpen, ui::IconSharpen, "Netteté", "R"},
-    {Tool::Smudge, ui::IconFinger, "Doigt", "R"},
-    {Tool::Dodge, ui::IconDodge, "Densité -", "O"},
-    {Tool::Burn, ui::IconBurn, "Densité +", "O"},
-    {Tool::Sponge, ui::IconSponge, "Éponge", "O"},
-    {Tool::Liquify, ui::IconLiquify, "Fluidité", "R"},
-    {Tool::Picker, ui::IconPicker, "Pipette", "I"},
-    {Tool::Hand, ui::IconHand, "Main", "H / Espace"},
-    {Tool::Zoom, ui::IconZoom, "Zoom", "Z"},
-    {Tool::Crop, ui::IconCrop, "Recadrage", "C"},
-    {Tool::Text, ui::IconText, "Texte", "T"},
-    {Tool::Shape, ui::IconShape, "Forme", "U"},
-    {Tool::Projection, ui::IconStamp, "Projection (décalque 3D)", "P"},
-    {Tool::PolyFill, ui::IconPolyFill, "Remplissage par polygone (3D)", "-"},
-    {Tool::Particles, ui::IconParticles, "Simulation de peinture (particules 3D : coulures, poussière, éclaboussures...)", "-"},
-    {Tool::Fluid, ui::IconFluid, "Peinture liquide (coulures PBR : couleur, rugosité, métal, relief ; gravité)", "-"},
-    {Tool::Plugin, ui::IconWand, "Outil de plugin", "-"},
-    {Tool::SpotHeal, ui::IconHeal, "Correcteur localisé (peignez sur le défaut : il est reconstruit d'après les alentours)", "J"},
-    {Tool::ColorReplace, ui::IconBrush, "Remplacement de couleur (la couleur de premier plan sur les tons proches, luminosité gardée)", "B"},
-    {Tool::Ruler, ui::IconPicker, "Règle (mesure, redresser)", "I"},
-    {Tool::Mixer, ui::IconBrush, "Pinceau mélangeur (la peinture se mêle aux couleurs de la toile)", "B"},
-    {Tool::SurfaceMask, ui::IconMask, "Masque rapide de surface", "Q"},
-    {Tool::SurfacePath, ui::IconPen, "Tracé de surface", "-"},
+    {Tool::Move, "move", ui::IconMove, "Déplacement", "V"},
+    {Tool::LayerTransform, "layer_transform", ui::IconTransform, "Transformation de calque (déplacer, rotation, échelle, pivot)", "A"},
+    {Tool::Trim, "trim", ui::IconTrim, "Trim sheet (bandes et tuiles de la texture)", ""},
+    {Tool::RectSelect, "rect_select", ui::IconRectSel, "Rectangle de sélection", "M"},
+    {Tool::EllipseSelect, "ellipse_select", ui::IconEllipseSel, "Ellipse de sélection", "M"},
+    {Tool::Lasso, "lasso", ui::IconLasso, "Lasso", "L"},
+    {Tool::PolyLasso, "poly_lasso", ui::IconPolyLasso, "Lasso polygonal", "L"},
+    {Tool::MagneticLasso, "magnetic_lasso", ui::IconLasso, "Lasso magnétique", "L"},
+    {Tool::Patch, "patch", ui::IconHeal, "Pièce", "J"},
+    {Tool::ContentMove, "content_move", ui::IconMove, "Déplacement basé sur le contenu", "J"},
+    {Tool::RedEye, "red_eye", ui::IconPicker, "Yeux rouges", "J"},
+    {Tool::MagicEraser, "magic_eraser", ui::IconEraser, "Gomme magique", "E"},
+    {Tool::BackgroundEraser, "background_eraser", ui::IconEraser, "Gomme d'arrière-plan", "E"},
+    {Tool::HistoryBrush, "history_brush", ui::IconBrush, "Forme d'historique", "Y"},
+    {Tool::PatternStamp, "pattern_stamp", ui::IconStamp, "Tampon de motif", "S"},
+    {Tool::Wand, "wand", ui::IconWand, "Baguette magique", "W"},
+    {Tool::QuickSelect, "quick_select", ui::IconQuickSelect, "Sélection rapide", "W"},
+    {Tool::Pen, "pen", ui::IconPen, "Plume", "P"},
+    {Tool::Brush, "brush", ui::IconBrush, "Pinceau", "B"},
+    {Tool::Eraser, "eraser", ui::IconEraser, "Gomme", "E"},
+    {Tool::Clone, "clone", ui::IconStamp, "Tampon de duplication", "S"},
+    {Tool::Heal, "heal", ui::IconHeal, "Correcteur", "J"},
+    {Tool::Gradient, "gradient", ui::IconGradient, "Dégradé", "G"},
+    {Tool::Bucket, "bucket", ui::IconBucket, "Pot de peinture", "G / K"},
+    {Tool::Blur, "blur", ui::IconDrop, "Goutte (flou)", "R"},
+    {Tool::Sharpen, "sharpen", ui::IconSharpen, "Netteté", "R"},
+    {Tool::Smudge, "smudge", ui::IconFinger, "Doigt", "R"},
+    {Tool::Dodge, "dodge", ui::IconDodge, "Densité -", "O"},
+    {Tool::Burn, "burn", ui::IconBurn, "Densité +", "O"},
+    {Tool::Sponge, "sponge", ui::IconSponge, "Éponge", "O"},
+    {Tool::Liquify, "liquify", ui::IconLiquify, "Fluidité", "R"},
+    {Tool::Picker, "picker", ui::IconPicker, "Pipette", "I"},
+    {Tool::Hand, "hand", ui::IconHand, "Main", "H / Espace"},
+    {Tool::Zoom, "zoom", ui::IconZoom, "Zoom", "Z"},
+    {Tool::Crop, "crop", ui::IconCrop, "Recadrage", "C"},
+    {Tool::Text, "text", ui::IconText, "Texte", "T"},
+    {Tool::Shape, "shape", ui::IconShape, "Forme", "U"},
+    {Tool::Projection, "projection", ui::IconStamp, "Projection (décalque 3D)", "P"},
+    {Tool::PolyFill, "poly_fill", ui::IconPolyFill, "Remplissage par polygone (3D)", "-"},
+    {Tool::Particles, "particles", ui::IconParticles, "Simulation de peinture (particules 3D : coulures, poussière, éclaboussures...)", "-"},
+    {Tool::Fluid, "fluid", ui::IconFluid, "Peinture liquide (coulures PBR : couleur, rugosité, métal, relief ; gravité)", "-"},
+    {Tool::Plugin, "plugin", ui::IconWand, "Outil de plugin", "-"},
+    {Tool::SpotHeal, "spot_heal", ui::IconHeal, "Correcteur localisé (peignez sur le défaut : il est reconstruit d'après les alentours)", "J"},
+    {Tool::ColorReplace, "color_replace", ui::IconBrush, "Remplacement de couleur (la couleur de premier plan sur les tons proches, luminosité gardée)", "B"},
+    {Tool::Ruler, "ruler", ui::IconPicker, "Règle (mesure, redresser)", "I"},
+    {Tool::Mixer, "mixer", ui::IconBrush, "Pinceau mélangeur (la peinture se mêle aux couleurs de la toile)", "B"},
+    {Tool::SurfaceMask, "surface_mask", ui::IconMask, "Masque rapide de surface", "Q"},
+    {Tool::SurfacePath, "surface_path", ui::IconPen, "Tracé de surface", "-"},
 };
+static_assert(std::size(kToolInfo) == static_cast<size_t>(Tool::Count));
 
 // Toolbar slots; tools sharing a slot appear in a flyout (right-click).
 const std::vector<std::vector<Tool>> kGroups = {
@@ -94,6 +96,63 @@ const ToolInfo& Info(Tool t) {
     return kToolInfo[0];
 }
 }  // namespace
+
+void App::ChooseTool(Tool t) {
+    if (xf.active && xf.view) TransformCommit(*xf.view);
+    tool = t;
+}
+
+void App::RegisterToolApi() {
+    using namespace ai;
+    auto visit = [this](auto emit) {
+        for (const auto& entry : kToolInfo) {
+            if (entry.tool == Tool::Plugin) continue;
+            const auto t = entry.tool;
+            const bool mesh = t == Tool::Projection || t == Tool::PolyFill || t == Tool::Particles ||
+                              t == Tool::SurfaceMask || t == Tool::SurfacePath;
+            emit(std::string(entry.id), entry.name, entry.key, t, -1, mesh);
+        }
+        for (size_t i = 0; i < pluginTools.size(); ++i) {
+            const auto& pt = pluginTools[i];
+            emit("plugin/" + pt.plugin + "/" + pt.name, pt.name.c_str(), "", Tool::Plugin, int(i), false);
+        }
+    };
+    bridge.Register({"shaderixel.tool_list", "Outils de la barre d'outils et des plugins, identifiant stable, raccourci et outil actif.",
+        Schema({}), false, {}, [this, visit](const Json&, const std::string&) {
+            Json result = Json::Object();
+            result["items"] = Json::Array();
+            visit([&](const std::string& id, const char* label, const char* key, Tool t, int index, bool mesh) {
+                Json item = Json::Object();
+                item["id"] = id;
+                item["label"] = label;
+                item["translated"] = Tr(label);
+                item["shortcut"] = key;
+                item["requiresMesh"] = mesh;
+                item["available"] = !mesh || (Active() && Active()->mesh);
+                if (tool == t && (t != Tool::Plugin || pluginTool == index)) result["active"] = id;
+                result["items"].Push(std::move(item));
+            });
+            return AiResult::Ok(std::move(result));
+        }, Schema({{"active", T("string")}, {"items", T("array")}}, {"items"})});
+    bridge.Register({"shaderixel.tool_select", "Sélectionne un outil par id (tool.list), sans simuler de clic. Valide la transformation en cours comme la barre d'outils.",
+        Schema({{"id", T("string")}}, {"id"}), true, {}, [this, visit](const Json& args, const std::string&) {
+            const auto id = args["id"].S();
+            auto result = AiResult::Fail("InvalidParameters", "Outil inconnu");
+            visit([&](const std::string& key, const char*, const char*, Tool t, int index, bool mesh) {
+                if (id != key) return;
+                if (mesh && (!Active() || !Active()->mesh)) {
+                    result = AiResult::Fail("WrongMode", "Cet outil nécessite un maillage");
+                    return;
+                }
+                ChooseTool(t);
+                if (t == Tool::Plugin) pluginTool = index;
+                Json selected = Json::Object();
+                selected["active"] = id;
+                result = AiResult::Ok(std::move(selected));
+            });
+            return result;
+        }, Schema({{"active", T("string")}}, {"active"})});
+}
 
 bool App::Use3DTools() {
     // The 3D painting tools when the 3D view is the one worked in: the only one shown, or the last clicked.
@@ -134,8 +193,7 @@ void App::DrawToolbar() {
             ImVec2 pos = ImGui::GetCursorScreenPos();
             ImGui::PushID((int)g);
             if (ui::IconButton("t", info.icon, inGroup, size, tip)) {
-                if (xf.active && xf.view) TransformCommit(*xf.view);
-                tool = shown;
+                ChooseTool(shown);
                 // The 3D tools are set in the brush material panel: brought forward.
                 if (only3D(shown)) {
                     *PanelFlag("Matériau du pinceau") = true;
@@ -154,8 +212,7 @@ void App::DrawToolbar() {
                         char label[96];
                         snprintf(label, sizeof(label), "      %s", ti.name);
                         if (ImGui::Selectable(label, tool == t, 0, ImVec2(220 * dpi, h))) {
-                            if (xf.active && xf.view) TransformCommit(*xf.view);
-                            tool = t;
+                            ChooseTool(t);
                         }
                         ui::DrawIcon(ImGui::GetWindowDrawList(), ti.icon, ImVec2(ip.x + h * 0.5f, ip.y + h * 0.5f), h * 0.6f, cyui::palette().text);
                         ImGui::SameLine(200 * dpi);
@@ -176,8 +233,7 @@ void App::DrawToolbar() {
                 ImGui::PushID(1000 + (int)i);
                 const std::string tip = pt.name + (pt.help.empty() ? "" : "\n" + pt.help) + "\n(outil de plugin)";
                 if (ui::IconButton("pt", ui::IconWand, tool == Tool::Plugin && pluginTool == (int)i, size, tip.c_str())) {
-                    if (xf.active && xf.view) TransformCommit(*xf.view);
-                    tool = Tool::Plugin;
+                    ChooseTool(Tool::Plugin);
                     pluginTool = (int)i;
                 }
                 ImGui::PopID();

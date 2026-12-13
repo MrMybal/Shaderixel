@@ -1,6 +1,8 @@
 // Document operations used by the assistant, MCP, CLI and plugins.
 #include "ui/App.h"
 #include "ui/AiSchema.h"
+#include "ui/EffectExport.h"
+#include "doc/GraphTypes.h"
 #include "doc/HlslImport.h"
 #include "doc/EffectGraph.h"
 #include "gpu/ShaderSystem.h"
@@ -15,6 +17,8 @@ namespace fs = std::filesystem;
 
 namespace sx {
 
+Json DocumentationRuntimeCatalog();  // live node definitions shared with the manual
+
 namespace {
 using ai::Schema;
 using ai::T;
@@ -22,7 +26,23 @@ const char* kBlendKeys[] = {"normal", "multiply", "screen", "overlay", "linear_d
                             "color_dodge", "color_burn", "hard_light", "soft_light", "dissolve", "linear_burn", "vivid_light",
                             "linear_light", "pin_light", "hard_mix", "exclusion", "divide", "hue", "saturation", "color",
                             "luminosity", "darker_color", "lighter_color", "erase"};
-const char* kKindKeys[] = {"pixel", "fill", "adjustment", "group", "text", "shape"};
+constexpr const char* kKindKeys[] = {"pixel", "fill", "adjustment", "group", "text", "shape", "smart"};
+constexpr const char* kNodeKinds[] = {"output", "surface", "effect", "blend", "split", "tool", "function", "subinput",
+                                     "suboutput", "value", "math", "varget", "varset", "event", "action", "reroute"};
+constexpr const char* kParamTypes[] = {"float", "int", "bool", "color", "float2", "enum", "curve", "lut", "float3", "float4"};
+constexpr const char* kAddableNodes[] = {"surface", "effect", "blend", "split", "tool", "value", "math",
+                                        "varget", "varset", "event", "action", "reroute"};
+
+Json AddableNodeSchema() {
+    Json field = T("string");
+    for (const char* kind : kAddableNodes) field["enum"].Push(kind);
+    return field;
+}
+
+template<size_t N, typename Kind>
+const char* KindName(const char* const (&names)[N], Kind kind) {
+    return size_t(kind) < N ? names[size_t(kind)] : "unknown";
+}
 
 int BlendFromKey(const std::string& k) {
     for (int i = 0; i < (int)BlendMode::Count; ++i) if (k == kBlendKeys[i]) return i;
@@ -34,6 +54,24 @@ Json Arr(std::initializer_list<float> v) {
     Json a = Json::Array();
     for (float x : v) a.Push(x);
     return a;
+}
+
+// The document reader tolerates incomplete data. Reject malformed automation
+// arguments before an edit is opened instead of silently substituting zeros.
+bool ReadGraphValue(const Json& j, Value& v) {
+    v = ValueFromJson(j);
+    if (!PinIsValue(v.type)) return false;
+    auto number = [](const Json& x) {
+        return (x.GetType() == Json::Type::Number || x.GetType() == Json::Type::Bool) && std::isfinite(x.F());
+    };
+    auto valid = [&](const Json& x) {
+        if (PinIsText(v.type)) return x.GetType() == Json::Type::String;
+        const size_t count = v.type == PinType::Vec2 ? 2 : v.type == PinType::Color ? 3 : 1;
+        if (!x.IsArray()) return !v.array && count == 1 && number(x);
+        return x.Size() >= (v.array ? 4 : count) && x.Size() <= 4 && std::ranges::all_of(x.Elements(), number);
+    };
+    if (v.array) return j["items"].IsArray() && std::ranges::all_of(j["items"].Elements(), valid);
+    return valid(j[PinIsText(v.type) ? "s" : "f"]);
 }
 
 Json ParamValueJson(const ParamDef& p, const float4& v) {
@@ -75,7 +113,7 @@ bool ApplyParamValue(const ParamDef& p, const Json& j, float4& v) {
     }
 }
 
-Json EffectJson(const EffectInstance& fx) {
+Json EffectJson(const EffectInstance& fx, const std::vector<float4>& values) {
     Json o = Json::Object();
     auto def = fx.Def();
     o["effect"] = fx.effectId.empty() ? (fx.graph.empty() ? "custom" : "graph") : fx.effectId;
@@ -83,10 +121,12 @@ Json EffectJson(const EffectInstance& fx) {
     o["enabled"] = fx.enabled;
     Json params = Json::Object();
     if (def)
-        for (size_t i = 0; i < def->params.size(); ++i) params[def->params[i].id] = ParamValueJson(def->params[i], i < fx.params.size() ? fx.params[i] : def->params[i].def);
+        for (size_t i = 0; i < def->params.size(); ++i) params[def->params[i].id] = ParamValueJson(def->params[i], i < values.size() ? values[i] : def->params[i].def);
     o["params"] = params;
     return o;
 }
+
+Json EffectJson(const EffectInstance& fx) { return EffectJson(fx, fx.params); }
 
 std::string ApplyParams(EffectInstance& fx, const Json& params) {
     auto def = fx.Def();
@@ -109,7 +149,7 @@ Json LayerJson(const Layer& l) {
     Json o = Json::Object();
     o["id"] = l.id;
     o["name"] = l.name;
-    o["kind"] = kKindKeys[(int)l.kind];
+    o["kind"] = KindName(kKindKeys, l.kind);
     o["visible"] = l.visible;
     o["opacity"] = l.opacity;
     o["blend"] = l.kind == LayerKind::Group && l.passThrough ? "pass_through" : kBlendKeys[(int)l.blend];
@@ -204,12 +244,11 @@ void App::RegisterAiOps() {
                              o["category"] = e->category;
                              o["generator"] = e->inputs.empty();
                              Json ps = Json::Array();
-                             static const char* types[] = {"float", "int", "bool", "color", "float2", "enum", "curve"};
                              for (auto& p : e->params) {
                                  Json q = Json::Object();
                                  q["id"] = p.id;
                                  q["label"] = p.label;
-                                 q["type"] = types[(int)p.type];
+                                 q["type"] = KindName(kParamTypes, p.type);
                                  q["default"] = ParamValueJson(p, p.def);
                                  if (p.type == ParamType::Float || p.type == ParamType::Int) { q["min"] = p.min; q["max"] = p.max; }
                                  if (!p.enumItems.empty()) { Json it = Json::Array(); for (auto& s : p.enumItems) it.Push(s); q["items"] = it; }
@@ -631,22 +670,54 @@ void App::RegisterAiOps() {
 
     // ------------------------------------------------------------------ node graph (node mode)
 
-    const char* kNodeKinds[] = {"output", "surface", "effect", "blend"};
-    auto nodeJson = [kNodeKinds](const Node& n) {
+    auto nodeJson = [](const Graph& graph, const Node& n) {
         Json o = Json::Object();
         o["id"] = n.id;
-        o["kind"] = kNodeKinds[(int)n.kind];
+        o["kind"] = KindName(kNodeKinds, n.kind);
         o["name"] = n.name;
         o["pos"] = Arr({n.pos.x, n.pos.y});
-        Json in = Json::Array();
-        for (int i = 0; i < (int)n.inputs.size(); ++i) {
-            Json pin = Json::Object();
-            pin["index"] = i;
-            pin["name"] = NodeInputName(n, i);
-            pin["from"] = n.inputs[i];
-            in.Push(pin);
-        }
-        o["inputs"] = in;
+        if (!n.op.empty()) o["op"] = n.op;
+        if (n.kind == NodeKind::Tool) o["op"] = n.tool;
+        if (n.kind == NodeKind::Value) o["value"] = ValueToJson(n.value);
+        if (n.kind == NodeKind::VarGet || n.kind == NodeKind::VarSet)
+            if (const auto* var = graph.Var(n.op)) o["value"] = ValueToJson(var->value);
+        std::vector<PinDesc> ins, outs;
+        NodeSignature(n, &ins, &outs);
+        const auto def = n.kind == NodeKind::Effect ? n.fx.Def() : nullptr;
+        auto describe = [&](const std::vector<PinDesc>& pins, bool input) {
+            Json result = Json::Array();
+            for (size_t i = 0; i < pins.size(); ++i) {
+                Json pin = Json::Object();
+                pin["index"] = int(i);
+                pin["name"] = pins[i].name;
+                pin["type"] = PinTypeLabel(pins[i].type);
+                pin["array"] = pins[i].array;
+                if (input) {
+                    if (def && i >= def->inputs.size()) {
+                        const auto param = n.paramPins[i - def->inputs.size()];
+                        pin["param"] = def->params[param].id;
+                    }
+                    const Id from = i < n.inputs.size() ? n.inputs[i] : 0;
+                    pin["from"] = from;
+                    const u8 channel = InputChannel(n, i);
+                    if (const Node* src = from ? graph.Find(from) : nullptr)
+                        pin["output"] = NodeOutputPortOf(*src, channel);
+                    if (LinkChannel(channel)) pin["channel"] = int(LinkChannel(channel));
+                    for (const auto& extra : n.execLinks) {
+                        if (extra.pin != int(i)) continue;
+                        Json link = Json::Object();
+                        link["from"] = extra.src;
+                        link["output"] = LinkPort(extra.channel);
+                        pin["additionalLinks"].Push(link);
+                    }
+                    if (PinIsValue(pins[i].type)) pin["value"] = ValueToJson(NodePinDefault(n, int(i)));
+                }
+                result.Push(std::move(pin));
+            }
+            return result;
+        };
+        o["inputs"] = describe(ins, true);
+        o["outputs"] = describe(outs, false);
         if (n.bypass) o["bypass"] = true;
         if (n.kind == NodeKind::Effect) o["effect"] = EffectJson(n.fx);
         if (n.kind == NodeKind::Blend) {
@@ -664,6 +735,31 @@ void App::RegisterAiOps() {
         return v;
     };
 
+    bridge.Register({"shaderixel.graph_catalog",
+                     "Catalogue des nœuds, calculs, actions et opérations de shader. Filtre par famille et identifiant. "
+                     "En famille nodes, creatable indique si node_add accepte kind. Les broches sont ordonnées à partir de zéro.",
+                     Schema({{"family", ai::Enum({"nodes", "math", "execution", "shader"})}, {"id", T("string")}}, {"family"}),
+                     false, {}, [](const Json& p, const std::string&) {
+                         static const auto catalog = DocumentationRuntimeCatalog();
+                         auto family = p["family"].S();
+                         if (!catalog.Has(family)) return AiResult::Fail("InvalidParameters", "Famille inconnue");
+                         Json j = Json::Object();
+                         j["family"] = family;
+                         j["items"] = Json::Array();
+                         for (const auto& item : catalog[family].Elements()) {
+                             if (p.Has("id") && _stricmp(p["id"].S().c_str(), item["id"].S().c_str())) continue;
+                             if (family == "nodes") {
+                                 auto node = item;
+                                 const auto id = item["id"].S();
+                                 for (const char* kind : kNodeKinds)
+                                     if (!_stricmp(id.c_str(), kind)) node["kind"] = kind;
+                                 node["creatable"] = std::ranges::any_of(kAddableNodes, [&](const char* k) { return !_stricmp(id.c_str(), k); });
+                                 j["items"].Push(std::move(node));
+                             } else j["items"].Push(item);
+                         }
+                         return AiResult::Ok(j);
+                     }});
+
     bridge.Register({"shaderixel.graph_info",
                      "Graphe du document en mode nodal : nœuds (id, type, nom, entrées reliées, effet et paramètres) et nœud de sortie.",
                      Schema({}), false, {}, [this, need, nodeJson](const Json&, const std::string&) {
@@ -674,18 +770,21 @@ void App::RegisterAiOps() {
                          Json j = Json::Object();
                          j["mode"] = d.Mode() == DocMode::Layers ? "layers" : "nodes";
                          j["output"] = d.S().graph.output;
+                         j["activeNode"] = d.S().activeNode;
                          Json nodes = Json::Array();
-                         for (auto& n : d.S().graph.nodes) nodes.Push(nodeJson(n));
+                         for (auto& n : d.S().graph.nodes) nodes.Push(nodeJson(d.S().graph, n));
                          j["nodes"] = nodes;
                          if (d.Mode() == DocMode::Layers) j["note"] = "graphe généré depuis les calques (lecture seule)";
                          return AiResult::Ok(j);
                      }});
 
     bridge.Register({"shaderixel.node_add",
-                     "Ajoute un nœud (mode nodal) : kind = effect (avec `effect` id de la bibliothèque, ou `code` HLSL), surface (calque de pixels) "
-                     "ou blend (fusion). Option : pos [x, y], params.",
-                     Schema({{"kind", T("string")}, {"effect", T("string")}, {"code", T("string")}, {"pos", T("array")}, {"params", T("object")},
-                             {"name", T("string")}},
+                     "Ajoute un nœud en mode nodal. Pour effect, renseignez effect (id) ou code (HLSL). "
+                     "Pour math et action, utilisez op de graph_catalog (math ou execution). Event et action ne lancent rien à la création. "
+                     "Pour varget/varset, op nomme la variable, value initialise une nouvelle variable. Pour tool, op vaut bake, upscale ou comfyui.",
+                     Schema({{"kind", AddableNodeSchema()},
+                             {"effect", T("string")}, {"code", T("string")}, {"pos", T("array")}, {"params", T("object")},
+                             {"name", T("string")}, {"op", T("string")}, {"value", T("object", "Ex. {type:'Float', f:0.5} ou {type:'Vec2', f:[1,2]}")}},
                             {"kind"}),
                      true, {}, [this, needNodes, nodeJson](const Json& p, const std::string&) {
                          AiResult e;
@@ -694,6 +793,19 @@ void App::RegisterAiOps() {
                          Document& d = *v->doc;
                          std::string kind = p["kind"].S("");
                          float2 pos = {p["pos"].At(0).F(0), p["pos"].At(1).F(0)};
+                         const auto op = p["op"].S();
+                         if (kind == "math" && !FindMathOp(op)) return AiResult::Fail("InvalidParameters", "Calcul inconnu (graph_catalog, family=math)");
+                         if (kind == "action" && !FindExecAction(op)) return AiResult::Fail("InvalidParameters", "Action inconnue (graph_catalog, family=execution)");
+                         if (kind == "tool" && op != "bake" && op != "upscale" && op != "comfyui")
+                             return AiResult::Fail("InvalidParameters", "Outil inconnu");
+                         const bool variable = kind == "varget" || kind == "varset";
+                         if (variable && op.empty()) return AiResult::Fail("InvalidParameters", "Nom de variable requis dans op");
+                         const bool createVar = variable && !d.S().graph.Var(op);
+                         if (variable && !createVar && p.Has("value"))
+                             return AiResult::Fail("InvalidParameters", "Variable existante, utilisez node_update pour modifier sa valeur");
+                         Value value;
+                         if ((kind == "value" || createVar) && !ReadGraphValue(p["value"], value))
+                             return AiResult::Fail("InvalidParameters", "Valeur typée invalide");
                          Edit edit(d, v->history, "IA : nœud");
                          Node* n = nullptr;
                          std::string warn;
@@ -707,20 +819,34 @@ void App::RegisterAiOps() {
                              n = &d.AddNode(NodeKind::Surface, pos);
                          } else if (kind == "blend") {
                              n = &d.AddNode(NodeKind::Blend, pos);
+                         } else if (kind == "split" || kind == "reroute") {
+                             n = &d.AddNode(kind == "split" ? NodeKind::Split : NodeKind::Reroute, pos);
+                         } else if (kind == "math") {
+                             n = &AddTypedNode(d, NodeKind::Math, op, PinType::Float, false, pos);
+                         } else if (kind == "tool") {
+                             n = &d.AddToolNode(op, pos);
+                         } else if (kind == "action" || kind == "event") {
+                             n = &AddTypedNode(d, kind == "event" ? NodeKind::Event : NodeKind::Action, op, PinType::Exec, false, pos);
+                         } else if (variable) {
+                             n = &AddTypedNode(d, kind == "varget" ? NodeKind::VarGet : NodeKind::VarSet, op, value.type, value.array, pos);
+                             if (createVar) d.S().graph.Var(op)->value = std::move(value);
+                         } else if (kind == "value") {
+                             n = &AddTypedNode(d, NodeKind::Value, "", value.type, value.array, pos);
+                             n->value = std::move(value);
                          } else {
-                             return AiResult::Fail("InvalidParameters", "kind = effect, surface ou blend");
+                             return AiResult::Fail("InvalidParameters", "Type de nœud inconnu");
                          }
                          if (!p["name"].S("").empty()) n->name = p["name"].S("");
-                         Json j = nodeJson(*n);
+                         Json j = nodeJson(d.S().graph, *n);
                          edit.Commit();
                          if (!warn.empty()) j["warning"] = "paramètres inconnus : " + warn;
                          return AiResult::Ok(j);
                      }});
 
     bridge.Register({"shaderixel.node_link",
-                     "Relie la sortie du nœud `from` à l'entrée `input` (index, 0 par défaut) du nœud `to` ; from = 0 débranche. "
+                     "Relie la sortie `output` du nœud `from` à l'entrée `input` du nœud `to`. Indices à partir de zéro, from = 0 débranche. "
                      "Le nœud de sortie a une entrée (index 0).",
-                     Schema({{"from", T("integer")}, {"to", T("integer")}, {"input", T("integer")}}, {"from", "to"}), true, {},
+                     Schema({{"from", T("integer")}, {"to", T("integer")}, {"input", T("integer")}, {"output", ai::Range("integer", 0, 31)}}, {"from", "to"}), true, {},
                      [this, needNodes](const Json& p, const std::string&) {
                          AiResult e;
                          DocView* v = needNodes(e);
@@ -730,18 +856,26 @@ void App::RegisterAiOps() {
                          int input = p["input"].I(0);
                          const Node* dst = d.S().graph.Find(to);
                          if (!dst) return AiResult::Fail("InvalidParameters", "nœud `to` introuvable");
-                         if (input < 0 || input >= std::max(1, NodeInputCount(*dst))) return AiResult::Fail("InvalidParameters", "entrée hors limites");
+                         if (input < 0 || input >= NodeInputCount(*dst)) return AiResult::Fail("InvalidParameters", "entrée hors limites");
+                         const int output = p["output"].I();
+                         const Node* src = from ? d.S().graph.Find(from) : nullptr;
+                         if (from && (!src || output < 0 || output > 31 || output >= NodeOutputCount(*src)))
+                             return AiResult::Fail("InvalidParameters", "source ou sortie introuvable");
                          Edit edit(d, v->history, "IA : liaison");
                          if (from == 0) d.Unlink(to, input);
-                         else if (!d.Link(from, to, input)) return AiResult::Fail("InvalidParameters", "liaison impossible (nœud introuvable ou cycle)");
+                         else if (!d.Link(from, to, input, NodeOutputChannel(*src, output)))
+                             return AiResult::Fail("InvalidParameters", "liaison impossible (broches incompatibles ou cycle)");
                          edit.Commit();
                          return AiResult::Ok(Json::Object());
                      }});
 
     bridge.Register({"shaderixel.node_update",
-                     "Modifie un nœud : name, params (effet), blend et opacity (fusion), bypass, pos.",
+                     "Modifie un nœud, une variable partagée ou une entrée non reliée. Pour rendre un paramètre d'effet connectable, "
+                     "indiquez paramPin (id du paramètre) puis lisez inputs. visible=false masque la broche débranchée.",
                      Schema({{"id", T("integer")}, {"name", T("string")}, {"params", T("object")}, {"blend", T("string")}, {"opacity", T("number")},
-                             {"bypass", T("boolean")}, {"pos", T("array")}},
+                             {"bypass", T("boolean")}, {"pos", T("array")}, {"input", T("integer", "Entrée non reliée à modifier avec value")},
+                             {"value", T("object", "Valeur typée pour value, varget, varset ou une entrée non reliée, voir graph_info")},
+                             {"paramPin", T("string")}, {"visible", T("boolean")}},
                             {"id"}),
                      true, {}, [this, needNodes, nodeJson](const Json& p, const std::string&) {
                          AiResult e;
@@ -750,19 +884,55 @@ void App::RegisterAiOps() {
                          Document& d = *v->doc;
                          Node* n = d.S().graph.Find(p["id"].U());
                          if (!n) return AiResult::Fail("InvalidParameters", "nœud introuvable");
+                         Value value;
+                         auto* variable = (n->kind == NodeKind::VarGet || n->kind == NodeKind::VarSet) ? d.S().graph.Var(n->op) : nullptr;
+                         int parameter = -1;
+                         const bool visible = p["visible"].B(true);
+                         if (p.Has("paramPin") || p.Has("visible")) {
+                             if (n->kind != NodeKind::Effect || !p.Has("paramPin") || p.Has("input") || p.Has("value"))
+                                 return AiResult::Fail("InvalidParameters", "Précisez paramPin sur un effet, sans input ni value");
+                             AlignParamPins(*n);
+                             auto def = n->fx.Def();
+                             if (def) for (int k = 0; k < int(def->params.size()); ++k) {
+                                 const auto& pd = def->params[k];
+                                 if (pd.id == p["paramPin"].S() && pd.type != ParamType::Curve && pd.type != ParamType::Lut) parameter = k;
+                             }
+                             if (parameter < 0) return AiResult::Fail("InvalidParameters", "Paramètre absent ou non connectable");
+                             if (!visible) {
+                                 const auto it = std::find(n->paramPins.begin(), n->paramPins.end(), parameter);
+                                 const auto slot = def->inputs.size() + (it - n->paramPins.begin());
+                                 if (it != n->paramPins.end() && slot < n->inputs.size() && n->inputs[slot])
+                                     return AiResult::Fail("InvalidParameters", "Débranchez la broche avant de la masquer");
+                             }
+                         }
+                         const int pin = p["input"].I(-1);
+                         if (p.Has("input") || p.Has("value")) {
+                             if (!ReadGraphValue(p["value"], value)) return AiResult::Fail("InvalidParameters", "Valeur typée invalide");
+                             if (p.Has("input")) {
+                                 if (pin < 0 || pin >= NodeInputCount(*n) || (pin < int(n->inputs.size()) && n->inputs[pin]))
+                                     return AiResult::Fail("InvalidParameters", "Entrée absente ou déjà reliée");
+                                 auto desc = NodeInputPin(*n, pin);
+                                 if (desc.type != value.type || desc.array != value.array)
+                                     return AiResult::Fail("InvalidParameters", "Type incompatible avec cette entrée");
+                             } else if ((!variable && n->kind != NodeKind::Value) || n->value.type != value.type || n->value.array != value.array) {
+                                 return AiResult::Fail("InvalidParameters", "Valeur ou variable de même type attendue");
+                             }
+                         }
+                         if (p.Has("blend") && BlendFromKey(p["blend"].S()) < 0)
+                             return AiResult::Fail("InvalidParameters", "mode de fusion inconnu");
                          Edit edit(d, v->history, "IA : nœud");
                          std::string warn;
+                         if (parameter >= 0) SetEffectParamPin(*n, parameter, visible);
+                         if (p.Has("input")) NodeSetPinValue(*n, pin, value);
+                         else if (p.Has("value") && variable) variable->value = std::move(value);
+                         else if (p.Has("value")) n->value = std::move(value);
                          if (p.Has("name")) n->name = p["name"].S(n->name);
                          if (p.Has("params") && n->kind == NodeKind::Effect) warn = ApplyParams(n->fx, p["params"]);
-                         if (p.Has("blend")) {
-                             int b = BlendFromKey(p["blend"].S(""));
-                             if (b < 0) return AiResult::Fail("InvalidParameters", "mode de fusion inconnu");
-                             n->blend = (BlendMode)b;
-                         }
+                         if (p.Has("blend")) n->blend = (BlendMode)BlendFromKey(p["blend"].S());
                          if (p.Has("opacity")) n->opacity = std::clamp(p["opacity"].F(1), 0.0f, 1.0f);
                          if (p.Has("bypass")) n->bypass = p["bypass"].B(false);
                          if (p.Has("pos")) n->pos = {p["pos"].At(0).F(n->pos.x), p["pos"].At(1).F(n->pos.y)};
-                         Json j = nodeJson(*n);
+                         Json j = nodeJson(d.S().graph, *n);
                          edit.Commit();
                          if (!warn.empty()) j["warning"] = "paramètres inconnus : " + warn;
                          return AiResult::Ok(j);
@@ -814,8 +984,15 @@ void App::RegisterAiOps() {
                          return AiResult::Ok(j);
                      }});
 
-    // Effect instance of a layer (adjustment/fill) or an effect node.
+    // The same target rules apply to inspection, replacement and export.
     auto effectTarget = [](Document& d, const Json& p, std::string& err) -> EffectInstance* {
+        if (p.Has("layer") == p.Has("node")) { err = "Indiquez soit layer, soit node"; return nullptr; }
+        if (p.Has("filter")) {
+            Layer* layer = p.Has("layer") ? d.FindLayer(p["layer"].U()) : nullptr;
+            int index = p["filter"].I(-1);
+            if (!layer || index < 0 || index >= int(layer->filters.size())) { err = "Filtre de calque introuvable"; return nullptr; }
+            return &layer->filters[index];
+        }
         if (p.Has("layer")) {
             Layer* l = d.FindLayer(p["layer"].U());
             if (!l || (l->kind != LayerKind::Adjustment && l->kind != LayerKind::Fill)) { err = "calque de réglage/remplissage introuvable"; return nullptr; }
@@ -827,30 +1004,121 @@ void App::RegisterAiOps() {
         return &n->fx;
     };
 
+    // Both inline graphs and library effects can be inspected and exported.
+    auto readGraph = [effectTarget](Document& d, const Json& p, EffectGraph& g, std::string& err) -> EffectInstance* {
+        auto* fx = effectTarget(d, p, err);
+        if (!fx) return nullptr;
+        auto def = fx->Def();
+        const auto& text = fx->graph.empty() && def ? def->graph : fx->graph;
+        if (text.empty() || !EffectGraph::Deserialize(text, g) || g.kind != EGKind::Effect) {
+            err = "Graphe d'effet visuel introuvable";
+            return nullptr;
+        }
+        return fx;
+    };
+
+    bridge.Register({"shaderixel.effect_graph_unreal",
+                     "Génère en mémoire un script Python Unreal et le HLSL d'un effet. Désignez node ou layer (filter facultatif). "
+                     "PBR opaque en mode base ou coating (R usure, G dépôt, B grain). Le script est renvoyé sans écriture ni exécution.",
+                     Schema({{"node", T("integer")}, {"layer", T("integer")}, {"filter", T("integer", "Index du filtre à partir de zéro")},
+                             {"mode", ai::Enum({"translucent", "base", "coating"})},
+                             {"parent", T("string", "Nom du matériau Unreal")}, {"folder", T("string", "Dossier Unreal, défaut /Game/Shaderixel")},
+                             {"instance", T("string", "Nom obligatoire en PBR")}, {"instanceOnly", T("boolean", "Transférer uniquement les valeurs")},
+                             {"textures", T("array", "Chemins Unreal des entrées 0 à 3 dans l'ordre. Chaîne vide pour le défaut.")},
+                             {"detailNormal", T("string", "Chemin Unreal de la normale DirectX")},
+                             {"paletteNode", T("integer", "Mode coating, effet suivant avec Paint/Alloy/Oxide. Automatique si unique, 0 pour ignorer.")}},
+                            {"mode", "parent"}),
+                     false, {}, [need, readGraph](const Json& p, const std::string&) {
+                         AiResult e;
+                         DocView* v = need(e);
+                         if (!v) return e;
+                         Document& doc = *v->doc;
+                         EffectGraph graph;
+                         std::string err;
+                         auto* fx = readGraph(doc, p, graph, err);
+                         if (!fx) return AiResult::Fail("InvalidParameters", err);
+                         EGUnrealOptions opt;
+                         ReadUnrealValues(opt, doc, v->renderer, *fx, p["node"].U());
+                         const auto mode = p["mode"].S();
+                         if (mode == "base") opt.mode = EGUnrealMode::BaseColor;
+                         else if (mode == "coating") opt.mode = EGUnrealMode::Coating;
+                         else if (mode != "translucent") return AiResult::Fail("InvalidParameters", "Mode Unreal inconnu");
+                         opt.instanceName = p["instance"].S();
+                         opt.instanceOnly = p["instanceOnly"].B();
+                         opt.detailNormal = p["detailNormal"].S();
+                         if (mode == "translucent" && (!opt.instanceName.empty() || !opt.detailNormal.empty()))
+                             return AiResult::Fail("InvalidParameters", "Instance et normale réservées aux modes PBR");
+                         const auto& textures = p["textures"];
+                         if (opt.instanceOnly && (textures.Size() || !opt.detailNormal.empty()))
+                             return AiResult::Fail("InvalidParameters", "Le transfert des valeurs ne remplace pas les textures");
+                         if (p.Has("textures") && (!textures.IsArray() || textures.Size() > 4))
+                             return AiResult::Fail("InvalidParameters", "Quatre textures au maximum");
+                         for (size_t i = 0; i < textures.Size(); ++i) {
+                             if (textures.At(i).GetType() != Json::Type::String)
+                                 return AiResult::Fail("InvalidParameters", "Chemin Unreal attendu pour chaque texture");
+                             opt.textures[i] = textures.At(i).S();
+                         }
+                         Id paletteId = 0;
+                         if (mode == "coating" && (!p.Has("paletteNode") || p["paletteNode"].U())) {
+                             auto palettes = CoatingPalettes(doc, v->renderer, p["node"].U());
+                             for (const auto& pal : palettes) {
+                                 if (p.Has("paletteNode") ? pal.node != p["paletteNode"].U() : palettes.size() != 1) continue;
+                                 paletteId = pal.node;
+                                 opt.palette = pal.colors;
+                             }
+                             if (!paletteId && (p.Has("paletteNode") || palettes.size() > 1))
+                                 return AiResult::Fail("InvalidParameters", "Choisissez un paletteNode relié au graphe ou 0 pour ignorer");
+                         } else if (mode != "coating" && p.Has("paletteNode")) {
+                             return AiResult::Fail("InvalidParameters", "Palette réservée au mode coating");
+                         }
+                         const auto folder = p["folder"].S("/Game/Shaderixel");
+                         auto ex = ExportEffectGraphToUnreal(graph, p["parent"].S(), folder, opt);
+                         if (!ex.error.empty()) return AiResult::Fail("InvalidParameters", ex.error);
+                         Json j = Json::Object();
+                         j["python"] = std::move(ex.python);
+                         if (!opt.instanceOnly) j["hlsl"] = std::move(ex.customCode);
+                         j["mode"] = mode;
+                         j["parent"] = folder + "/" + p["parent"].S();
+                         if (!opt.instanceName.empty()) j["instance"] = folder + "/" + opt.instanceName;
+                         j["paletteNode"] = paletteId;
+                         j["inputs"] = Json::Array();
+                         for (int input : ex.usedInputs) j["inputs"].Push(input);
+                         return AiResult::Ok(std::move(j));
+                     }});
+
     bridge.Register({"shaderixel.effect_graph_get",
                      "Graphe d'effet visuel d'un calque (`layer`) ou d'un nœud (`node`) : JSON du graphe, HLSL généré, erreurs.",
-                     Schema({{"layer", T("integer")}, {"node", T("integer")}}), false, {}, [this, need, effectTarget](const Json& p, const std::string&) {
+                     Schema({{"layer", T("integer")}, {"node", T("integer")}, {"filter", T("integer", "Index du filtre à partir de zéro")}}),
+                     false, {}, [need, readGraph](const Json& p, const std::string&) {
                          AiResult e;
                          DocView* v = need(e);
                          if (!v) return e;
                          std::string err;
-                         EffectInstance* fx = effectTarget(*v->doc, p, err);
-                         if (!fx) return AiResult::Fail("InvalidParameters", err);
-                         if (fx->graph.empty()) return AiResult::Fail("InvalidParameters", "cet effet n'est pas un graphe visuel");
                          EffectGraph g;
-                         if (!EffectGraph::Deserialize(fx->graph, g)) return AiResult::Fail("Internal", "graphe illisible");
+                         auto* fx = readGraph(*v->doc, p, g, err);
+                         if (!fx) return AiResult::Fail("InvalidParameters", err);
                          EGCompileResult cr = CompileEffectGraph(g);
                          Json j = Json::Object();
                          j["graph"] = g.ToJson();
+                         const auto values = EffectValues(*v->doc, v->renderer, *fx, p["node"].U());
+                         j["params"] = EffectJson(*fx, values)["params"];
+                         j["palettes"] = Json::Array();
+                         for (const auto& pal : CoatingPalettes(*v->doc, v->renderer, p["node"].U())) {
+                             Json entry = Json::Object();
+                             entry["node"] = pal.node;
+                             entry["name"] = pal.name;
+                             j["palettes"].Push(entry);
+                         }
                          j["hlsl"] = cr.code;
                          if (!cr.error.empty()) j["error"] = cr.error;
                          return AiResult::Ok(j);
                      }});
 
     bridge.Register({"shaderixel.effect_graph_set",
-                     "Remplace l'effet d'un calque de réglage/remplissage (`layer`) ou d'un nœud d'effet (`node`) par un graphe visuel "
+                     "Remplace l'effet d'un calque (`layer`), d'un filtre (`layer` et `filter`) ou d'un nœud (`node`) par un graphe visuel "
                      "(`graph`, même format que effect_graph_get / l'exemple de effect_graph_ops). Renvoie le HLSL généré ou l'erreur.",
-                     Schema({{"layer", T("integer")}, {"node", T("integer")}, {"graph", T("object")}}, {"graph"}), true, {},
+                     Schema({{"layer", T("integer")}, {"filter", T("integer", "Index du filtre à partir de zéro")},
+                             {"node", T("integer")}, {"graph", T("object")}}, {"graph"}), true, {},
                      [this, need, effectTarget](const Json& p, const std::string&) {
                          AiResult e;
                          DocView* v = need(e);

@@ -14,7 +14,7 @@ def catalog():
     if names.pop()!='Count' or not all(re.fullmatch(r'[A-Za-z]+',n) for n in names):
         raise ValueError('Unrecognized Tool enum format')
     source=(ROOT/'src/ui/Canvas.cpp').read_text(encoding='utf-8-sig')
-    entries=re.findall(r'\{Tool::(\w+),\s*ui::\w+,\s*"((?:\\.|[^"\\])*)",\s*"([^"]*)"\}',source)
+    entries=re.findall(r'\{Tool::(\w+),\s*"[a-z0-9_]+",\s*ui::\w+,\s*"((?:\\.|[^"\\])*)",\s*"([^"]*)"\}',source)
     toolbar={name:(json.loads('"'+label+'"'),key) for name,label,key in entries}
     profiles=json.loads((ROOT/'.CyDocBuild/locales/tools.json').read_text(encoding='utf-8'))
     if set(names)!=set(toolbar) or len(toolbar)!=len(entries):

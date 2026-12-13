@@ -14,6 +14,7 @@
 
 #include "core/Common.h"
 #include "doc/VectorPath.h"
+#include "mesh/Decal.h"
 #include "doc/Effects.h"
 #include "io/TextRaster.h"
 #include "gpu/Device.h"
@@ -420,6 +421,8 @@ struct DocState {
     u32 width = 1, height = 1;  // in the state so canvas size/crop can be undone
     DocMode mode = DocMode::Layers;
     std::vector<Layer> layers;  // [0] = bottom
+    std::vector<SurfaceDecal> decals;  // non-destructive projector stack (Paint 3D)
+    PomSettings pom;
     std::map<std::string, u32> textureSetChannels;
     Graph graph;
     Id activeLayer = 0;

@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.1.0-alpha.20261213 · Decals, parallax and shared API
+
+- Paint 3D now supports editable projected and mesh decals, project persistence, MeshShade exchange and glTF and OBJ export.
+- Materials and decals support parallax occlusion mapping with filtered height sampling and adaptive refinement. Unreal uses a standalone HLSL node.
+- Unreal export adds opaque PBR materials, shared parents and configurable instances. ShaderixelLink sources are included.
+- The API explorer lets you discover, validate and run operations shared with MCP, the CLI and SDKs.
+- Keep a copy of existing projects before saving decals. Standard glTF viewers display PBR textures without dynamic parallax.
+
+[Release and SHA-256 checksums](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261213)
+
 ## 0.1.0-alpha.20261205 · Embedded assistant orchestration
 
 - CyMCPSDK 0.8.0 with embedded Code Mode and on-demand documentation enabled by default.

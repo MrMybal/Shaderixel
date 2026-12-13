@@ -6,7 +6,7 @@
 cbuffer Root : register(b0)
 {
     uint2 gSize;
-    uint gFlags;        // 1 = has normal channel, 2 = has height channel
+    uint gFlags;        // 1 normal, 2 height, 4 external linear POM map (independent resolution)
     float gStrength;
 };
 
@@ -27,7 +27,18 @@ void main(uint3 id : SV_DispatchThreadID)
     if (any(id.xy >= gSize)) return;
     int2 p = int2(id.xy);
     float3 n = (gFlags & 1) ? Visual(gNormal, p, float3(0.5, 0.5, 1.0)) * 2.0 - 1.0 : float3(0, 0, 1);
-    if (gFlags & 2)
+    if (gFlags & 4)
+    {
+        uint w, h;
+        gHeight.GetDimensions(w,h);
+        float2 uv = (float2(p) + 0.5) / float2(gSize);
+        float2 texel = 1.0 / float2(w,h);
+        float2 dx = float2(texel.x, 0), dy = float2(0, texel.y);
+        float2 slope = float2(gHeight.SampleLevel(sLinearClamp, uv+dx, 0).r - gHeight.SampleLevel(sLinearClamp, uv-dx, 0).r,
+                              gHeight.SampleLevel(sLinearClamp, uv+dy, 0).r - gHeight.SampleLevel(sLinearClamp, uv-dy, 0).r);
+        n.xy -= slope * (0.5 * gStrength * n.z) / texel;
+    }
+    else if (gFlags & 2)
     {
         float dhdu = (Visual(gHeight, p + int2(1, 0), 0.5).r - Visual(gHeight, p - int2(1, 0), 0.5).r) * 0.5;
         float dhdv = (Visual(gHeight, p + int2(0, 1), 0.5).r - Visual(gHeight, p - int2(0, 1), 0.5).r) * 0.5;

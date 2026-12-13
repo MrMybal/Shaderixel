@@ -108,9 +108,18 @@ struct PluginGlue {
             if (r.IsObject() && r.Has("error")) return AiResult::Fail("PluginError", r["error"].S("erreur du plugin"));
             return AiResult::Ok(r);
         };
-        a.bridge.Unregister(id);
+        // A plugin must never replace a built-in or another plugin through
+        // either spelling. Only the original owner may update its own id.
+        if (a.bridge.Find(id)) {
+            const auto own = std::ranges::find_if(a.pluginOps, [&](const auto& entry) {
+                return entry.op == id && entry.plugin == plugin;
+            });
+            if (own == a.pluginOps.end()) { HLog("Opération déjà enregistrée"); return; }
+            a.bridge.Unregister(id);
+            a.pluginOps.erase(own);
+        }
         a.bridge.Register(std::move(op));
-        a.pluginOps.push_back({plugin, id});
+        if (a.bridge.Find(id)) a.pluginOps.push_back({plugin, id});
     }
     static void HCall(const char* opId, const char* params, SxResultFn done, void* user) {
         App& a = A();
@@ -121,17 +130,10 @@ struct PluginGlue {
             const std::string s = e.Dump(0);
             done(user, 0, s.c_str());
         };
-        const AiOperation* op = opId ? a.bridge.Find(opId) : nullptr;
-        if (!op) { fail(std::string("opération inconnue : ") + (opId ? opId : "")); return; }
         Json p;
         if (!params || !*params) p = Json::Object();
         else if (!Json::Parse(params, p)) { fail("paramètres JSON invalides"); return; }
-        AiResult r;
-        try {
-            r = op->run(p, a.PluginWorkspace(a.pluginCurrent));
-        } catch (const std::exception& e) {
-            r = AiResult::Fail("InternalError", e.what());
-        }
+        AiResult r = a.bridge.Invoke(opId ? opId : "", p, a.PluginWorkspace(a.pluginCurrent), true);
         if (!r.done && r.poll) {
             a.pluginCalls.push_back({a.pluginCurrent, std::move(r), done, user});  // finished in UpdatePlugins
             return;
@@ -141,11 +143,10 @@ struct PluginGlue {
     static const char* HOperations() {
         Json list = Json::Array();
         for (auto& o : A().bridge.Operations()) {
-            Json j = Json::Object();
-            j["id"] = o.id;
-            j["description"] = o.description;
+            Json j = AiBridge::Metadata(o, false);
             j["input"] = o.inputSchema;
-            j["writes"] = o.write;
+            j["output"] = o.outputSchema;
+            if (o.remoteOutput.IsObject()) j["mcpOutputSchema"] = o.remoteOutput;
             list.Push(j);
         }
         gReturn = list.Dump(1);
@@ -738,6 +739,7 @@ void App::DrawPluginsMenu() {
         if (!anyScript) ImGui::TextDisabled("Aucun plugin chargé");
     }
     ImGui::Separator();
+    if (ImGui::MenuItem("Explorateur API")) apiExplorer.open = true;
     if (ImGui::MenuItem("Gestionnaire de plugins...")) pluginManager = true;
     ImGui::EndMenu();
 }

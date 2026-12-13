@@ -185,7 +185,7 @@ typedef struct SxHost {
 
     /* Operations (host and plugins): the result comes through `done` (now, or a few frames later). */
     void (*call)(const char* operation, const char* params_json, SxResultFn done, void* user);
-    const char* (*operations_json)(void);    /* [{"id","description","input"}...] */
+    const char* (*operations_json)(void);    /* id, alias, description, input, output, writes, files, mcp. call accepts id or alias. */
 
     /* Active document. */
     int (*document_size)(int* width, int* height);   /* 0 without a document */

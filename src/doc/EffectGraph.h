@@ -168,7 +168,20 @@ struct EGUnrealExport {
     std::string customCode;
     std::string python;
     std::string error;
+    std::set<int> usedInputs;
 };
-EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g, const std::string& materialName, const std::string& packagePath);
+
+enum class EGUnrealMode { Translucent, BaseColor, Coating };
+struct EGUnrealOptions {
+    EGUnrealMode mode = EGUnrealMode::Translucent;
+    std::string instanceName;
+    bool instanceOnly = false;  // transfer values to a compatible existing parent
+    std::string textures[4], detailNormal;  // shared Unreal asset paths
+    int width = 1024, height = 1024;
+    std::map<std::string, float4> values;   // current effect values keyed by compiled parameter id
+    std::map<std::string, float4> palette;  // optional Paint, Alloy and Oxide from a second effect
+};
+EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g, const std::string& materialName, const std::string& packagePath,
+                                        const EGUnrealOptions& options = {});
 
 }  // namespace sx

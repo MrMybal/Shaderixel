@@ -112,7 +112,7 @@ void ImportExport()
 	TArray<FString> Files;
 	const void* Parent = FSlateApplication::Get().FindBestParentWindowHandleForDialogs(nullptr);
 	if (!Platform->OpenFileDialog(Parent, TEXT("Modèle ou textures Shaderixel"), FString(), FString(),
-			TEXT("Shaderixel (*.sx3d;*.sxmat.json;*.sxue.json)|*.sx3d;*.sxmat.json;*.sxue.json|Projet Paint 3D (*.sx3d)|*.sx3d|Modèle + matériau (*.sxmat.json)|*.sxmat.json|Textures (*.sxue.json)|*.sxue.json"),
+			TEXT("Shaderixel (*.sx3d;*.sxmat.json;*.sxue.json;*.sxdecals.json)|*.sx3d;*.sxmat.json;*.sxue.json;*.sxdecals.json|Projet Paint 3D (*.sx3d)|*.sx3d|Modèle + matériau (*.sxmat.json)|*.sxmat.json|Textures (*.sxue.json)|*.sxue.json|Décalques (*.sxdecals.json)|*.sxdecals.json"),
 			EFileDialogFlags::None, Files) ||
 		Files.Num() == 0)
 		return;
@@ -214,7 +214,7 @@ static FAutoConsoleCommand GShaderixelEditTexture(TEXT("Shaderixel.EditTexture")
 			UE_LOG(LogTemp, Warning, TEXT("Shaderixel.EditTexture: %s not found"), *Args[0]);
 	}));
 static FAutoConsoleCommand GShaderixelImport(TEXT("Shaderixel.Import"),
-	TEXT("Shaderixel.Import <file .sx3d / .sxmat.json / .sxue.json> [content folder]: import a Shaderixel model (mesh, textures, material)"),
+	TEXT("Shaderixel.Import <file .sx3d / .sxmat.json / .sxue.json / .sxdecals.json> [content folder]: model, material or decals"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args) {
 		if (Args.Num() == 0)
 			return;

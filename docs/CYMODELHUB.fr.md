@@ -7,11 +7,9 @@ sources locales voisines en priorité et révision Git fixée en secours. Le ver
 est `bda477b76f563fef6b02213fe630a87530399c9f`. `SX_CYMODELHUB_SOURCE_DIR`
 permet de choisir un autre checkout sans modifier celui d'un autre projet.
 
-Le développement local utilise `D:/_Project/CyModelHub`, HEAD `bda477b…`, avec les
-modifications préexistantes de ce dépôt (version de travail 0.1.3 ; le commit seul
-annonce 0.1.2). Elles ont été conservées, sans checkout, commit ni écriture dans
-CyModelHub. Le fichier généré `generated/ShaderixelModelHubSources.txt` donne la
-révision marquée `-dirty` et les SHA-256 des sources effectivement configurées.
+Par défaut, CMake recherche le dépôt voisin `../CyModelHub`. Le fichier
+`generated/ShaderixelModelHubSources.txt` indique la révision et les empreintes
+SHA-256 des sources utilisées. Le suffixe `-dirty` signale des modifications locales.
 
 Seuls `CyModelHub::Client` et son support MIT sont compilés. Service, CLI, relais
 MCP, interface CyUI et tests CyModelHub sont désactivés. Aucun SDK supplémentaire

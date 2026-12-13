@@ -83,6 +83,7 @@ public:
 	static FString LinkDir();
 
 private:
+	bool ImportDecals(const FString& File, const FString& PackagePath, UStaticMesh* Receiver = nullptr);
 	bool Launch(const FString& SessionFile);
 	void ApplyResult(FShaderixelSession& S);
 	UTexture* ImportOrReimport(const FShaderixelOutput& Out, bool& bCreated);

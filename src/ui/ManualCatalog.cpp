@@ -1,5 +1,5 @@
-// Export the compiled node registries for the offline reference and its checks.
-// Only the isolated --demo documentation fixture calls this; no OS input.
+// Share the compiled node registries between the offline manual and the
+// assistant, CLI and plugin catalog. No OS input is required.
 #include "doc/EffectGraph.h"
 #include "doc/GraphTypes.h"
 

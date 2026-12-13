@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.1.0-alpha.20261213 · Décalques, relief et API commune
+
+- Paint 3D permet de placer et de modifier des décalques projetés ou adaptés au maillage. Les projets conservent leurs réglages. L’échange avec MeshShade et les exports glTF et OBJ sont inclus.
+- Le POM des matériaux et décalques filtre les hauteurs et adapte le nombre d’échantillons au détail visible. Un nœud HLSL autonome assure le rendu dans Unreal.
+- L’export Unreal crée des matériaux PBR opaques, des parents partagés et des instances paramétrables. Les sources de ShaderixelLink sont incluses.
+- L’Explorateur API permet de découvrir, valider et lancer les opérations accessibles depuis le MCP, le CLI et les SDK.
+- Conservez une copie des projets avant de les enregistrer avec des décalques. Les lecteurs glTF classiques affichent les textures PBR sans parallaxe dynamique.
+
+[Version et empreintes SHA-256](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261213)
+
 ## 0.1.0-alpha.20261205 · Orchestration embarquée de l’assistant
 
 - CyMCPSDK 0.8.0, Code Mode embarqué et documentation à la demande activés par défaut.

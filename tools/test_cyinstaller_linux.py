@@ -103,8 +103,10 @@ def main():
     run(cli, '--json', 'verify', '--app', APP)
     check('installed hashes and desktop registration verify')
     version = json.loads(subprocess.check_output([str(target/'ShaderixelCli'), 'version'], env=env))
-    check('installed CLI uses compiled SDK 0.7.5', version['sdkVersion'] == '0.7.5' and
-          version['sdkRevision'] == '35d2d4fd85982d3d0ba278594e85fa37f325b4f2')
+    expected = json.loads((release/'update.json').read_text())
+    check('installed CLI matches the release and the pinned CyMCPSDK',
+          version['version'] == expected['version'] and version['sdkVersion'] == '0.8.0' and
+          version['sdkRevision'] == '721df76c33e49d7d7b05bb55dc388e2b2207184b')
     with (root/'app-process.log').open('wb') as log:
         process = subprocess.Popen([str(target/'Shaderixel'), '--mcp'], cwd=home, env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -177,7 +179,7 @@ def main():
           config.is_file() and personal.is_file() and saved.is_file())
     summary = {'root': str(root), 'checks': checks, 'os': Path('/etc/os-release').read_text(),
                'kernel': os.uname().release, 'application': version, 'signing': 'github; no key',
-               'updateFromEarlierLinuxRelease': 'not tested: no prior native Linux release'}
+               'updateFromEarlierLinuxRelease': 'covered separately by test_cyinstaller_portable.py'}
     if args.output:
         args.output.write_text(json.dumps(summary, indent=2)+'\n')
     print(json.dumps(summary), flush=True)

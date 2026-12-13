@@ -68,6 +68,7 @@ gpu::Texture* App::ChannelTexture(DocView& v, PbrChannel c) {
 }
 
 MeshMaterial App::GatherMaterial(DocView& v) {
+    if (v.mesh) PrepareDecals(v);
     MeshMaterial m;
     for (int c = 0; c <= (int)PbrChannel::Opacity; ++c) m.tex[c] = ChannelTexture(v, (PbrChannel)c);
     if (v.mesh && v.mesh->viewChannel >= 13 && v.mesh->viewChannel <= 16) {
@@ -160,12 +161,19 @@ std::array<gpu::ReadbackPtr,4> App::ReadSetNormals8(DocView& v, const std::vecto
     Document& d = *v.doc;
     auto* normal = ChannelTexture(v,PbrChannel::Normal);
     auto* height = ChannelTexture(v,PbrChannel::Height);
+    const auto& pom = d.S().pom;
+    const bool overrideHeight = exportWholeTexture && v.mesh && pom.enabled && pom.heightMap && pom.scale > 0;
+    if (overrideHeight) {
+        PrepareDecals(v);
+        height = v.mesh->pomHeight.get();
+    }
     std::set<int> variants;
     for (const auto& [set, rect] : parts) variants.insert(PbrNormalVariant(d.kind == 1 ? d.TextureSetChannels(set) : ~0u));
     std::array<gpu::ReadbackPtr,4> out{};
     for (int variant : variants) {
         auto* t = (variant & 1) ? normal : nullptr;
-        auto baked = (variant & 2) && height ? v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height()) : nullptr;
+        auto baked = (overrideHeight || (variant & 2)) && height
+            ? v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height(),overrideHeight ? pom.scale : 0.f) : nullptr;
         if (baked) t = baked.get();
         if (t) out[variant] = v.renderer.ExportRGBA8(*ctx,t);
     }

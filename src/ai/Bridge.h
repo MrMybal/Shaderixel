@@ -33,6 +33,9 @@ struct AiOperation {
     std::function<AiResult(const Json& params, const std::string& workspace)> run;
     Json outputSchema;
     bool fileAccess = false;  // commands with indirect file access, including arbitrary UI input
+    std::string alias;        // domain name accepted on every transport
+    Json remoteOutput;        // resource references replace local files for MCP
+    std::string schemaError;  // legacy plugins can have a local-only schema
 };
 
 struct McpAccessOption {
@@ -95,9 +98,15 @@ public:
     const std::string& PluginToken() const { return pluginToken; }
     const std::vector<AiOperation>& Operations() const { return ops; }
     const AiOperation* Find(const std::string& id) const {
-        for (auto& o : ops) if (o.id == id) return &o;
+        for (auto& o : ops) if (o.id == id || (!o.alias.empty() && o.alias == id)) return &o;
         return nullptr;
     }
+    // Called on the main thread. Native extensions and local macros are trusted
+    // for the same file and write permissions as before, but share validation.
+    static Json Metadata(const AiOperation& op, bool schemas = true);
+    AiResult Check(const std::string& id, const Json& args, bool trusted = false) const;
+    AiResult Invoke(const std::string& id, const Json& args, const std::string& workspace, bool trusted);
+    bool Submit(std::string id, Json args, std::string workspace, std::function<void(const AiResult&)> finish);
     bool Start(const std::string& projectHint);  // HTTP endpoint + connection file
     void Shutdown();
     void Pump();                                  // main thread, once per frame

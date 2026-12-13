@@ -62,6 +62,8 @@ struct ViewCB {
     float4 lightCol, shadow;
     u32 opts[4];
     float4 xDir[kMaxMeshLights], xCol[kMaxMeshLights];  // extra lights
+    float4 pom;
+    float4 decals[kMaxDecals * 7];  // origin, normal, U, V, material, optional map tiles, POM
 };
 // Reject a UV tile only when its entire world-space box is outside a brush frustum plane.
 Rect BrushUvBounds(const MeshScene& s, const float4* dabs, size_t count, u32 flags, float extent, u32 viewWidth, u32 viewHeight) {
@@ -271,11 +273,13 @@ bool Renderer::MeshPrepare(Document& doc, gpu::CommandContext& ctx, MeshScene& s
     return true;
 }
 
-gpu::TexturePtr Renderer::BakeNormal(gpu::CommandContext& ctx, gpu::Texture* normal, gpu::Texture* height, u32 w, u32 h) {
+gpu::TexturePtr Renderer::BakeNormal(gpu::CommandContext& ctx, gpu::Texture* normal, gpu::Texture* height, u32 w, u32 h,
+                                     float linearMapDepth) {
     auto* k = Kernel("bake_normal.slang");
     if (!k) return nullptr;
     auto out = gpu::Dev().CreateTexture(w, h, gpu::Format::RGBA16F, "BakedNormal");
     struct { u32 w, h, flags; float strength; } root = {w, h, (normal ? 1u : 0u) | (height ? 2u : 0u), 32.0f};
+    if (linearMapDepth > 0) { root.flags |= 4u; root.strength = linearMapDepth; }
     gpu::DispatchDesc d;
     d.pipeline = k;
     d.srv[0] = normal;
@@ -423,8 +427,18 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
         d.srv[c] = material.tex[c];
         if (material.tex[c]) cb.flags |= 1u << c;
     }
+    cb.pom = s.pomParams;
+    if (s.pomHeight && cb.pom.x > 0) {
+        d.srv[6] = s.pomHeight.get();
+        cb.flags |= 64u | 512u;
+    }
     const int extra = s.viewChannel >= 12 && s.viewChannel <= 16 ? s.viewChannel - 12 : 0;
     d.srv[10] = material.tex[(int)PbrChannel::Opacity + extra];
+    if (s.decalAtlas && !s.decalParams.empty()) {
+        d.srv[11] = s.decalAtlas.get();
+        cb.opts[3] = std::min(u32(s.decalParams.size() / 7), kMaxDecals);
+        std::copy_n(s.decalParams.begin(), cb.opts[3] * 7, cb.decals);
+    }
     if (d.srv[10]) cb.flags |= 256u;
     d.srv[7] = s.envAtlas.get();
     d.srv[8] = s.maps.get();

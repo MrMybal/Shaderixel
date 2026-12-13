@@ -86,13 +86,18 @@ cymcp::Json OutputSchema(const std::string& id) {
     if (id == "shaderixel.shader_errors") return schema({{"failed", array}}, {"failed"});
     if (id == "shaderixel.image_import") return schema({{"activeLayer", integer}}, J::array());
     if (id == "shaderixel.paint_stroke") return schema({{"dabs", integer}}, {"dabs"});
+    if (id == "shaderixel.graph_catalog") return schema({{"family", string}, {"items", array}}, {"family", "items"});
     if (id == "shaderixel.graph_info")
-        return schema({{"mode", string}, {"output", integer}, {"nodes", array}, {"note", string}}, {"mode", "output", "nodes"});
+        return schema({{"mode", string}, {"output", integer}, {"activeNode", integer}, {"nodes", array}, {"note", string}}, {"mode", "output", "nodes"});
     if (id == "shaderixel.node_add" || id == "shaderixel.node_update")
         return schema({{"id", integer}, {"kind", string}, {"name", string}, {"pos", array}, {"inputs", array},
-                       {"warning", string}}, {"id", "kind", "name", "pos", "inputs"});
+                       {"outputs", array}, {"op", string}, {"value", object}, {"warning", string}}, {"id", "kind", "name", "pos", "inputs", "outputs"});
     if (id == "shaderixel.effect_graph_ops") return schema({{"ops", array}, {"example", object}}, {"ops", "example"});
-    if (id == "shaderixel.effect_graph_get") return schema({{"graph", object}, {"hlsl", string}, {"error", string}}, {"graph", "hlsl"});
+    if (id == "shaderixel.effect_graph_get")
+        return schema({{"graph", object}, {"hlsl", string}, {"params", object}, {"palettes", array}, {"error", string}}, {"graph", "hlsl"});
+    if (id == "shaderixel.effect_graph_unreal")
+        return schema({{"python", string}, {"hlsl", string}, {"mode", string}, {"parent", string}, {"instance", string},
+                       {"paletteNode", integer}, {"inputs", array}}, {"python", "mode", "parent", "paletteNode", "inputs"});
     if (id == "shaderixel.effect_graph_set") return schema({{"hlsl", string}}, {"hlsl"});
     if (id == "shaderixel.effect_from_hlsl")
         return schema({{"name", string}, {"inputs", array}, {"outputs", array}, {"parameters", array},
@@ -321,16 +326,32 @@ void AiBridge::Register(AiOperation op) {
     if (!op.inputSchema.Has("type")) op.inputSchema["type"] = "object";
     if (!op.inputSchema.Has("properties")) op.inputSchema["properties"] = Json::Object();
     const std::string id = op.id;
+    const auto alias = mcp::DomainName(id);
+    op.alias = alias;
+    if (Find(id) || Find(alias)) {
+        Log("Operation already registered: %s (%s)", id.c_str(), alias.c_str());
+        return;
+    }
     try {
-        cymcp::Operation operation{id, op.description, ToSdk(op.inputSchema),
-            op.outputSchema.IsObject() ? ToSdk(op.outputSchema) : OutputSchema(id),
+        const auto output = op.outputSchema.IsObject() ? ToSdk(op.outputSchema) : OutputSchema(id);
+        // SDK calls receive local capture paths. MCP wraps those files in resource references.
+        if (id == "shaderixel.render" || id == "shaderixel.ui_capture") {
+            op.remoteOutput = FromSdk(output);
+            op.outputSchema = FromSdk({{"type", "object"}, {"properties", {{"file", {{"type", "string"}}},
+                {"width", {{"type", "integer"}}}, {"height", {{"type", "integer"}}}}}});
+        } else if (!op.outputSchema.IsObject()) op.outputSchema = FromSdk(output);
+        cymcp::Operation operation{id, op.description, ToSdk(op.inputSchema), output,
             !op.write, [this, id](const cymcp::Json& args, const cymcp::CallContext& c) { return sdk->Invoke(id, args, c); }};
         sdk->registry->add(operation);
-        operation.name = mcp::DomainName(id);
-        if (operation.name != id) sdk->registry->add(std::move(operation));
+        if (alias != id) {
+            operation.name = alias;
+            try { sdk->registry->add(std::move(operation)); }
+            catch (...) { sdk->registry->remove(id); throw; }
+        }
     } catch (const std::exception& e) {
         // An older native plugin can still run locally. Invalid schemas must not enter MCP.
         Log("MCP registration %s: %s", id.c_str(), e.what());
+        op.schemaError = e.what();
     }
     std::lock_guard lock(opsMutex);
     ops.push_back(std::move(op));
@@ -340,7 +361,9 @@ void AiBridge::Unregister(const std::string& id) {
     std::lock_guard lock(opsMutex);
     const auto it = std::find_if(ops.begin(), ops.end(), [&](const AiOperation& op) { return op.id == id; });
     if (it == ops.end()) return;
+    const bool registered = it->schemaError.empty();
     ops.erase(it);
+    if (!registered) return;
     try { sdk->registry->remove(id); }
     catch (const cymcp::Error&) { return; }  // Invalid legacy plugin schemas were never added.
     const auto domain = mcp::DomainName(id);
@@ -478,6 +501,25 @@ void AiBridge::Shutdown() {
     calls.clear();
 }
 
+Json AiBridge::Metadata(const AiOperation& op, bool schemas) {
+    Json o = Json::Object();
+    o["id"] = op.id;
+    o["alias"] = op.alias;
+    o["description"] = op.description;
+    o["writes"] = op.write;
+    o["mcp"] = op.schemaError.empty();
+    if (!op.schemaError.empty()) o["schemaError"] = op.schemaError;
+    o["files"] = (op.fileAccess || op.id == "shaderixel.document_save") ? "required" :
+        (!op.inputFiles.empty() || op.id == "shaderixel.effect_from_hlsl" || op.id == "shaderixel.ui_activate") ? "conditional" : "none";
+    if (schemas) {
+        o["inputSchema"] = op.inputSchema;
+        o["outputSchema"] = op.outputSchema;
+        if (op.remoteOutput.IsObject()) o["mcpOutputSchema"] = op.remoteOutput;
+        for (const auto& name : op.inputFiles) o["inputFiles"].Push(name);
+    }
+    return o;
+}
+
 std::string AiBridge::Describe() const {
     Json result = Json::Object();
     result["schemaVersion"] = 1;
@@ -488,11 +530,8 @@ std::string AiBridge::Describe() const {
     result["operations"] = Json::Array();
     std::lock_guard lock(opsMutex);
     for (const auto& op : ops) {
-        Json o = Json::Object();
-        o["id"] = o["name"] = op.id;
-        o["description"] = op.description;
-        o["inputSchema"] = op.inputSchema;
-        o["outputSchema"]["type"] = "object";
+        Json o = Metadata(op);
+        o["name"] = op.id;
         result["operations"].Push(std::move(o));
     }
     return result.Dump(0);
@@ -538,7 +577,7 @@ int AiBridge::Handle(const net::Request& req, std::string& out) {
             future = promise->get_future().share();
             Call call;
             call.op = request["operation"].S();
-            call.params = request["parameters"];
+            call.params = request.Has("parameters") ? request["parameters"] : Json::Object();
             call.workspace = request["workspace"].S();
             call.trusted = true;
             call.finish = [promise](const AiResult& r) {
@@ -569,6 +608,58 @@ void AiBridge::Finish(const Call& call, const AiResult& result) {
     call.finish(result);
 }
 
+AiResult AiBridge::Check(const std::string& id, const Json& args, bool trusted) const {
+    const auto* op = Find(id);
+    if (!op) return AiResult::Fail("UnknownOperation", "Opération inconnue : " + id);
+    if (!args.IsObject()) return AiResult::Fail("InvalidParameters", "Un objet JSON est attendu");
+    if (!trusted && !op->schemaError.empty()) return AiResult::Fail("InvalidSchema", op->schemaError);
+    if (op->schemaError.empty()) {
+        try { cymcp::validate(ToSdk(args), ToSdk(op->inputSchema)); }
+        catch (const std::exception& e) { return AiResult::Fail("InvalidParameters", e.what()); }
+    }
+    if (!trusted && op->write && !CanWrite())
+        return AiResult::Fail("AccessDenied", "Autorisez les modifications dans le panneau Assistant IA");
+    const bool save = op->id == "shaderixel.document_save";
+    const bool files = op->fileAccess || save ||
+        std::ranges::any_of(op->inputFiles, [&](const auto& name) { return !args[name].S().empty(); }) ||
+        (op->id == "shaderixel.effect_from_hlsl" && args["target"].S() == "library") ||
+        (op->id == "shaderixel.ui_activate" && args["kind"].S() == "menu");
+    if (!trusted && files && !CanAccessFiles())
+        return AiResult::Fail("AccessDenied", "Autorisez l’accès aux fichiers dans le panneau Assistant IA");
+    if (!trusted && save) {
+        auto path = Utf8Path(args["path"].S());
+        if (!path.is_absolute()) return AiResult::Fail("InvalidParameters", "Un chemin absolu est requis pour la sauvegarde");
+        if (!args["overwrite"].B(false) && fs::exists(path))
+            return AiResult::Fail("ConfirmationRequired", "Le fichier existe. Confirmez son remplacement avec overwrite.");
+    }
+    Json info = Json::Object();
+    info["id"] = op->id;
+    info["writes"] = op->write;
+    info["files"] = files;
+    return AiResult::Ok(std::move(info));
+}
+
+AiResult AiBridge::Invoke(const std::string& id, const Json& args, const std::string& workspace, bool trusted) {
+    try {
+        auto check = Check(id, args, trusted);
+        if (!check.errorCode.empty()) return check;
+        // A plugin callback can register other operations and reallocate ops.
+        auto run = Find(id)->run;
+        return run(args, workspace);
+    } catch (const std::exception& e) {
+        return AiResult::Fail("InternalError", e.what());
+    }
+}
+
+bool AiBridge::Submit(std::string id, Json args, std::string workspace, std::function<void(const AiResult&)> finish) {
+    Call call;
+    call.op = std::move(id);
+    call.params = std::move(args);
+    call.workspace = std::move(workspace);
+    call.finish = std::move(finish);
+    return Queue(std::move(call));
+}
+
 void AiBridge::Pump() {
     std::deque<Call> work;
     {
@@ -578,25 +669,7 @@ void AiBridge::Pump() {
     const auto cancelled = AiResult::Fail("Cancelled", "Opération annulée");
     for (auto& call : work) {
         if (call.cancelled && call.cancelled()) { Finish(call, cancelled); continue; }
-        const auto* op = Find(call.op);
-        AiResult result;
-        try {
-            if (!op) result = AiResult::Fail("UnknownOperation", "Opération inconnue");
-            else if (!call.trusted && op->write && !CanWrite())
-                result = AiResult::Fail("AccessDenied", "Autorisez les modifications dans le panneau Assistant IA");
-            else if (!call.trusted && !CanAccessFiles() && (op->fileAccess || op->id == "shaderixel.document_save" ||
-                     std::ranges::any_of(op->inputFiles, [&](const auto& name) { return !call.params[name].S().empty(); }) ||
-                     (op->id == "shaderixel.effect_from_hlsl" && call.params["target"].S() == "library")))
-                result = AiResult::Fail("AccessDenied", "Autorisez l’accès aux fichiers dans le panneau Assistant IA");
-            else if (!call.trusted && op->id == "shaderixel.document_save" && !Utf8Path(call.params["path"].S()).is_absolute())
-                result = AiResult::Fail("InvalidParameters", "Un chemin absolu est requis pour la sauvegarde");
-            else if (!call.trusted && op->id == "shaderixel.document_save" && !call.params["overwrite"].B(false) &&
-                     fs::exists(Utf8Path(call.params["path"].S())))
-                result = AiResult::Fail("ConfirmationRequired", "Le fichier existe. Confirmez son remplacement avec overwrite.");
-            else result = op->run(call.params, call.workspace);
-        } catch (const std::exception& e) {
-            result = AiResult::Fail("InternalError", e.what());
-        }
+        AiResult result = Invoke(call.op, call.params, call.workspace, call.trusted);
         if (result.done || !result.poll) Finish(call, result);
         else pending.push_back({std::move(call), std::move(result)});
     }

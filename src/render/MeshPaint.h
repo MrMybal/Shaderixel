@@ -3,6 +3,7 @@
 // and normal maps, orbit camera and the viewport render targets.
 
 #include "mesh/MeshBake.h"
+#include "mesh/Decal.h"
 #include "render/PostProcess.h"
 
 namespace sx {
@@ -37,6 +38,12 @@ struct CameraBookmark {
 };
 
 struct MeshScene {
+    gpu::TexturePtr pomHeight;
+    PngMap pomSource;
+    float4 pomParams;
+    gpu::TexturePtr decalAtlas;
+    std::vector<std::shared_ptr<const std::vector<u8>>> decalImages;
+    std::vector<float4> decalParams;
     MeshData data;
     gpu::BufferPtr vb, ib;
     gpu::TexturePtr posMap, nrmMap;  // UV bake (document size)

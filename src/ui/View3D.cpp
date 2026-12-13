@@ -554,6 +554,7 @@ void App::DrawView3D() {
     const float decalW = decal.h > 0 ? decalH * decal.w / decal.h : decalH;
     if (tool == Tool::Projection && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt) {
         if (!decal.tex) Status("Projection : choisissez une image (panneau Matériau du pinceau)");
+        else if (decalMode && doc.kind == 1) PlaceDecal(*v, local(io.MousePos.x, io.MousePos.y), w, h);
         else if (meshTargets.empty()) Status("Sélectionnez un calque pour projeter");
         else if (v->renderer.BeginStrokeMulti(doc, *ctx, meshTargets)) {
             refreshDepth();

@@ -69,6 +69,50 @@ Shaderixel projects remain in their session folder
 (`%LOCALAPPDATA%\Shaderixel\Link\sessions\...`). Reopening the same mesh restores
 its layers as long as its geometry has not changed.
 
+## Projected decals, mesh decals and parallax
+
+The decal workflow was compiled and rendered with UE 5.5 on Win64. In Shaderixel,
+use **File > Manage decals** in a Paint 3D project. Add a projected decal or a
+mesh decal. Set the size, depth, rotation, opacity and layer order. The surface
+offset affects exported geometry. **Export for Unreal** writes a model package
+with relative paths to the decals. Keep the subdirectory next to the manifest.
+
+- Import `.sxmat.json` through the Shaderixel model import menu or run
+  `Shaderixel.Import D:/Exports/Model.sxmat.json /Game/MyProject`.
+  Place **BP_SX_Decals** in the level. It already contains the receiver.
+- Import `.sxdecals.json` on its own to build a Blueprint for a matching
+  receiver already in your scene. Match its origin and transform. A new
+  assembly gets a separate folder so it cannot overwrite a customized Blueprint.
+- Projectors use Decal Components and the engine's volume reception rules.
+  Mesh decals use independent UV static meshes clipped to the original surface.
+  Both use Deferred Decal materials. The importer shares textures per sampling
+  role and creates a parent per combination of optional maps. Colour and
+  emission are sRGB, normal maps are converted from +Y, and the green and blue
+  channels of the linear ORM texture provide roughness and metallic.
+
+Enable **Parallax occlusion mapping (POM)** in the 3D Layers panel for the
+receiver or in a decal's own settings. The receiver can use the live Height
+channel or an external height map. Each decal needs its own height map. The
+default POM parent is `M_ShaderixelPBR_POM_HQ`. Existing user-specified parents
+are respected. A custom parent must implement the same UV adjustment and
+expose `Height`, `POMScale`, `POMMinSteps` and `POMMaxSteps`.
+
+The [Custom expression](Source/ShaderixelLink/Private/ShaderixelPom.h) is
+embedded in the generated material. Its inputs use a linear red channel and
+middle grey as the reference plane. It derives the UV frame from the screen
+gradients, filters the height samples, brackets the first intersection and
+refines the contact. All channels use the displaced UVs and the original
+gradients for mip selection. Use a smooth bevel and a separate normal map for
+fine shading. Setting the scale to zero bypasses displacement. The effect
+changes texture coordinates and does not change the mesh silhouette or cast
+geometry shadows. Wait for textures and shaders to finish loading before
+comparing captures.
+
+The companion `.decal.json` files implement MeshShade.Decal.1. The optional
+`.sxdecal.json` files retain Shaderixel's height map and POM settings. The
+individual glTF files contain static UV geometry and PBR textures. A client
+can opt into the additional height settings in `material.extras.shaderixelPom`.
+
 ## Exchange format
 
 The plugin writes `session.json` with:

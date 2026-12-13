@@ -1,6 +1,7 @@
 // Shaderixel Link: session export, Shaderixel launch, result polling and reimport.
 #include "ShaderixelLink.h"
 #include "ShaderixelLinkSettings.h"
+#include "ShaderixelPom.h"
 
 #include "AssetToolsModule.h"
 #if ENGINE_MAJOR_VERSION >= 5
@@ -13,6 +14,12 @@
 #include "EditorReimportHandler.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Components/DecalComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Blueprint.h"
+#include "Engine/SimpleConstructionScript.h"
+#include "Engine/SCS_Node.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Factories/MaterialFactoryNew.h"
 #include "Factories/MaterialInstanceConstantFactoryNew.h"
 #include "Framework/Application/SlateApplication.h"
@@ -23,6 +30,9 @@
 #include "IImageWrapperModule.h"
 #include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
+#if __has_include("MaterialDomain.h")
+#include "MaterialDomain.h"
+#endif
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Misc/FileHelper.h"
@@ -745,14 +755,18 @@ UTexture* FShaderixelLink::ImportOrReimport(const FShaderixelOutput& Out, bool& 
 
 UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>& Textures)
 {
-	if (UMaterial* Master = LoadObject<UMaterial>(nullptr, MasterMaterialPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
+	UTexture* Height = Textures.FindRef(TEXT("Height"));
+	const TCHAR* ParentPath = Height ? TEXT("/Game/Shaderixel/M_ShaderixelPBR_POM_HQ.M_ShaderixelPBR_POM_HQ") : MasterMaterialPath;
+	if (UMaterial* Master = LoadObject<UMaterial>(nullptr, ParentPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
 		return Master;
 	// BaseColor, Normal, ORM (R occlusion, G roughness, B metallic), Emissive x EmissiveStrength.
 	IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools")).Get();
 	UMaterialFactoryNew* Factory = NewObject<UMaterialFactoryNew>();
-	UMaterial* Master = Cast<UMaterial>(Tools.CreateAsset(TEXT("M_ShaderixelPBR2"), TEXT("/Game/Shaderixel"), UMaterial::StaticClass(), Factory));
+	UMaterial* Master = Cast<UMaterial>(Tools.CreateAsset(Height ? TEXT("M_ShaderixelPBR_POM_HQ") : TEXT("M_ShaderixelPBR2"), TEXT("/Game/Shaderixel"), UMaterial::StaticClass(), Factory));
 	if (!Master)
 		return nullptr;
+	FShaderixelPom Pom;
+	if (!Pom.Build(Master, Height)) return nullptr;
 	auto Param = [&](const TCHAR* ParamName, int32 Y, EMaterialSamplerType Sampler, const TCHAR* Fallback) -> UMaterialExpressionTextureSampleParameter2D*
 	{
 		// Default texture: the first imported one, otherwise an engine texture of the same kind.
@@ -770,6 +784,7 @@ UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>&
 		E->ParameterName = ParamName;
 		E->Texture = Tex;
 		E->SamplerType = Sampler;
+		Pom.Connect(E);
 		return E;
 	};
 	if (auto* E = Param(TEXT("BaseColor"), -300, SAMPLERTYPE_Color, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture")))
@@ -1069,14 +1084,282 @@ UStaticMesh* FShaderixelLink::ImportShaderixelModel(const FString& File, const F
 		if (!Mesh)
 			Notify(TEXT("Maillage non importé : ") + Error, true);
 	}
+	FString DecalManifest;
+	if (Mesh && D->TryGetStringField(TEXT("decalManifest"), DecalManifest) && !DecalManifest.IsEmpty())
+	{
+		if (!FPaths::IsRelative(DecalManifest) || DecalManifest.Contains(TEXT("..")) ||
+			!ImportDecals(FPaths::Combine(Dir, DecalManifest), PackagePath, Mesh))
+			Notify(TEXT("Le modèle est importé, mais les décalques n’ont pas pu être assemblés."), true);
+	}
 	Notify(FString::Printf(TEXT("Shaderixel : %s importé dans %s (%s%d textures, %s)"), *Name, *PackagePath, Mesh ? TEXT("maillage, ") : TEXT(""), NumTextures,
 		Material ? *Material->GetName() : TEXT("pas de matériau")), !Material || !Mesh);
 	return Mesh;
 }
 
+// One material domain works for both UDecalComponent and mesh decals.
+static UMaterial* MakeDecalParent(const FString& Folder, const FString& Suffix, const TMap<FString, UTexture*>& Inputs)
+{
+	IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools")).Get();
+	UMaterial* M = Cast<UMaterial>(Tools.CreateAsset(FString(TEXT("M_SX_Decal")) + Suffix, Folder, UMaterial::StaticClass(), NewObject<UMaterialFactoryNew>()));
+	if (!M) return nullptr;
+	M->MaterialDomain = MD_DeferredDecal;
+	M->BlendMode = BLEND_Translucent;
+	auto Scalar = [M](const TCHAR* Name, float Value, int32 Y) {
+		auto* E = Cast<UMaterialExpressionScalarParameter>(UMaterialEditingLibrary::CreateMaterialExpression(
+			M, UMaterialExpressionScalarParameter::StaticClass(), -540, Y));
+		if (E) { E->ParameterName = FName(Name); E->DefaultValue = Value; }
+		return E;
+	};
+	FShaderixelPom Pom;
+	if (!Pom.Build(M, Inputs.FindRef(TEXT("Height")))) return nullptr;
+	auto ConnectMap = [M, &Inputs, &Pom](const TCHAR* Key, EMaterialSamplerType Type, int32 Y) {
+		auto* E = Cast<UMaterialExpressionTextureSampleParameter2D>(UMaterialEditingLibrary::CreateMaterialExpression(
+			M, UMaterialExpressionTextureSampleParameter2D::StaticClass(), -540, Y));
+		if (E) {
+			E->ParameterName = FName(Key);
+			E->Texture = Inputs.FindRef(Key);
+			E->SamplerType = Type;
+			Pom.Connect(E);
+		}
+		return E;
+	};
+	auto* Image = ConnectMap(TEXT("ColorOpacity"), SAMPLERTYPE_Color, -280);
+	auto* Alpha = Cast<UMaterialExpressionMultiply>(UMaterialEditingLibrary::CreateMaterialExpression(
+		M, UMaterialExpressionMultiply::StaticClass(), -240, 40));
+	auto* Opacity = Scalar(TEXT("Opacity"), 1, 60);
+	if (!Image || !Alpha || !Opacity ||
+		!UMaterialEditingLibrary::ConnectMaterialExpressions(Image, TEXT("A"), Alpha, TEXT("A")) ||
+		!UMaterialEditingLibrary::ConnectMaterialExpressions(Opacity, TEXT(""), Alpha, TEXT("B")) ||
+		!UMaterialEditingLibrary::ConnectMaterialProperty(Image, TEXT("RGB"), MP_BaseColor) ||
+		!UMaterialEditingLibrary::ConnectMaterialProperty(Alpha, TEXT(""), MP_Opacity)) return nullptr;
+	if (Inputs.Contains(TEXT("ORM"))) {
+		auto* ORM = ConnectMap(TEXT("ORM"), SAMPLERTYPE_Masks, 220);
+		if (!ORM || !UMaterialEditingLibrary::ConnectMaterialProperty(ORM, TEXT("G"), MP_Roughness) ||
+			!UMaterialEditingLibrary::ConnectMaterialProperty(ORM, TEXT("B"), MP_Metallic)) return nullptr;
+	} else {
+		auto* Rough = Scalar(TEXT("Roughness"), .5f, 230);
+		auto* Metal = Scalar(TEXT("Metallic"), 0, 400);
+		if (!Rough || !Metal || !UMaterialEditingLibrary::ConnectMaterialProperty(Rough, TEXT(""), MP_Roughness) ||
+			!UMaterialEditingLibrary::ConnectMaterialProperty(Metal, TEXT(""), MP_Metallic)) return nullptr;
+	}
+	if (Inputs.Contains(TEXT("Normal"))) {
+		auto* Normal = ConnectMap(TEXT("Normal"), SAMPLERTYPE_Normal, 570);
+		if (!Normal || !UMaterialEditingLibrary::ConnectMaterialProperty(Normal, TEXT("RGB"), MP_Normal)) return nullptr;
+	}
+	if (Inputs.Contains(TEXT("Emissive"))) {
+		auto* Emissive = ConnectMap(TEXT("Emissive"), SAMPLERTYPE_Color, 910);
+		if (!Emissive || !UMaterialEditingLibrary::ConnectMaterialProperty(Emissive, TEXT("RGB"), MP_EmissiveColor)) return nullptr;
+	}
+	UMaterialEditingLibrary::RecompileMaterial(M);
+	M->MarkPackageDirty();
+	return M;
+}
+
+bool FShaderixelLink::ImportDecals(const FString& File, const FString& PackagePath, UStaticMesh* Receiver)
+{
+	const auto Pack = LoadJson(File);
+	const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
+	FString Format, Model;
+	double Scale = 100, Version = 0;
+	if (!Pack || !Pack->TryGetStringField(TEXT("format"), Format) || Format != TEXT("shaderixel-decals") ||
+		!Pack->TryGetNumberField(TEXT("version"), Version) || Version != 1 ||
+		!Pack->TryGetArrayField(TEXT("decals"), Items) || !Items->Num() || Items->Num() > 32 ||
+		!Pack->TryGetNumberField(TEXT("importScale"), Scale) || Scale <= 0 || Scale > 10000) return false;
+	Pack->TryGetStringField(TEXT("name"), Model);
+	const FString Dir = FPaths::GetPath(File);
+	FString Base = PackagePath;
+	if (Base.IsEmpty()) Pack->TryGetStringField(TEXT("contentFolder"), Base);
+	if (Base.IsEmpty()) Base = TEXT("/Game/Shaderixel");
+	const FString Stem = TEXT("Decals_") + Sanitize(Model);
+	if (!FPackageName::IsValidLongPackageName(Base / Stem)) return false;
+	// Each assembly owns its assets. Reimporting never replaces a hand-edited Blueprint.
+	FString Folder = Base / Stem;
+	for (int32 N = 2; FPaths::DirectoryExists(FPackageName::LongPackageNameToFilename(Folder)) ||
+		FindPackage(nullptr, *(Folder / TEXT("BP_SX_Decals"))); ++N)
+		Folder = Base / (Stem + FString::Printf(TEXT("_%d"), N));
+	struct FPlacement {
+		bool bMesh = false;
+		FString Image, Obj, Normal, ORM, Emissive, Height;
+		float ScaleUV = .025f, MinSteps = 8, MaxSteps = 48;
+		FVector Center, Right, Up, Size;
+		float Opacity = 1, Roughness = .5f, Metallic = 0;
+		UStaticMesh* Mesh = nullptr;
+		UMaterialInterface* Material = nullptr;
+	};
+	TArray<FPlacement> Placements;
+	for (const auto& Item : *Items)
+	{
+		const auto D = Item->AsObject();
+		FString Mode;
+		if (!D || !D->TryGetStringField(TEXT("mode"), Mode) || (Mode != TEXT("mesh") && Mode != TEXT("projected"))) return false;
+		FPlacement P;
+		P.bMesh = Mode == TEXT("mesh");
+		const FJsonObject* Source = D.Get();
+		auto LocalFile = [&](const TCHAR* Key, const TCHAR* Suffix, FString& Out) {
+			return Source->TryGetStringField(Key, Out) && Out.EndsWith(Suffix) && FPaths::GetCleanFilename(Out) == Out &&
+				!Out.Contains(TEXT(":")) && !Out.Contains(TEXT("..")) && FPaths::FileExists(Dir / Out);
+		};
+		if (!LocalFile(TEXT("image"), TEXT(".png"), P.Image) || (P.bMesh && !LocalFile(TEXT("obj"), TEXT(".obj"), P.Obj))) return false;
+		if (D->HasField(TEXT("maps"))) {
+			const TSharedPtr<FJsonObject>* Maps = nullptr;
+			if (!D->TryGetObjectField(TEXT("maps"), Maps) || !Maps->IsValid()) return false;
+			Source = Maps->Get();
+			if ((Source->HasField(TEXT("normal")) && !LocalFile(TEXT("normal"), TEXT(".png"), P.Normal)) ||
+				(Source->HasField(TEXT("orm")) && !LocalFile(TEXT("orm"), TEXT(".png"), P.ORM)) ||
+				(Source->HasField(TEXT("emissive")) && !LocalFile(TEXT("emissive"), TEXT(".png"), P.Emissive))) return false;
+		}
+		const TSharedPtr<FJsonObject>* Pom = nullptr;
+		bool bPom = false;
+		if (D->TryGetObjectField(TEXT("pom"), Pom) && Pom->IsValid() && (*Pom)->TryGetBoolField(TEXT("enabled"), bPom) && bPom) {
+			double DepthUV, Lo, Hi;
+			if (!LocalFile(TEXT("height"), TEXT(".png"), P.Height) ||
+				!(*Pom)->TryGetNumberField(TEXT("scale"), DepthUV) || DepthUV < 0 || DepthUV > .25 ||
+				!(*Pom)->TryGetNumberField(TEXT("minSteps"), Lo) || !(*Pom)->TryGetNumberField(TEXT("maxSteps"), Hi) ||
+				Lo < 2 || Hi > 64 || Lo > Hi) return false;
+			P.ScaleUV = float(DepthUV);
+			P.MinSteps = float(Lo);
+			P.MaxSteps = float(Hi);
+		}
+		auto ReadAxis = [&](const TCHAR* Key, FVector& Out) {
+			const TArray<TSharedPtr<FJsonValue>>* Array = nullptr;
+			double X, Y, Z;
+			if (!D->TryGetArrayField(Key, Array) || Array->Num() != 3 || !(*Array)[0]->TryGetNumber(X) ||
+				!(*Array)[1]->TryGetNumber(Y) || !(*Array)[2]->TryGetNumber(Z)) return false;
+			Out = FVector(-Z, X, Y);
+			return !Out.ContainsNaN();
+		};
+		double W, H, Depth, Opacity, Roughness, Metallic;
+		if (!ReadAxis(TEXT("center"), P.Center) || !ReadAxis(TEXT("right"), P.Right) || !ReadAxis(TEXT("up"), P.Up) ||
+			FVector::CrossProduct(P.Up, P.Right).IsNearlyZero() ||
+			!D->TryGetNumberField(TEXT("width"), W) || !D->TryGetNumberField(TEXT("height"), H) ||
+			!D->TryGetNumberField(TEXT("depth"), Depth) || W <= 0 || H <= 0 || Depth <= 0 ||
+			!D->TryGetNumberField(TEXT("opacity"), Opacity) || !D->TryGetNumberField(TEXT("roughness"), Roughness) ||
+			!D->TryGetNumberField(TEXT("metallic"), Metallic)) return false;
+		P.Center *= Scale;
+		// DeferredDecal.usf maps local Z to U and local Y to V.
+		P.Size = FVector(Depth, H, W) * (.5 * Scale);
+		P.Opacity = FMath::Clamp(float(Opacity), 0.f, 1.f);
+		P.Roughness = FMath::Clamp(float(Roughness), 0.f, 1.f);
+		P.Metallic = FMath::Clamp(float(Metallic), 0.f, 1.f);
+		Placements.Add(P);
+	}
+	TMap<FString, UTexture*> Images;
+	TMap<FString, UMaterial*> Parents;
+	int32 Index = 0;
+	for (auto& P : Placements)
+	{
+		TMap<FString, UTexture*> Inputs;
+		auto LoadMap = [&](const FString& Path, const FString& Role) {
+			if (Path.IsEmpty()) return true;
+			// A shared PNG can be used with different sampling/compression settings.
+			UTexture*& Tex = Images.FindOrAdd(Role + TEXT("/") + Path);
+			if (!Tex) {
+				FShaderixelOutput Image;
+				Image.File = Dir / Path;
+				Image.Role = Role;
+				const bool bNormal = Role == TEXT("Normal"), bMasks = Role == TEXT("ORM") || Role == TEXT("Height");
+				Image.SRGB = (bNormal || bMasks) ? 0 : 1;
+				Image.Compression = bNormal ? TEXT("Normalmap") : bMasks ? TEXT("Masks") : TEXT("Default");
+				const FString Id = FString::Printf(TEXT("T_SX_Decal_%02d"), Images.Num());
+				Image.AssetPath = Folder / Id + TEXT(".") + Id;
+				bool bNew = false;
+				Tex = ImportOrReimport(Image, bNew);
+				if (!Tex) return false;
+				if (auto* Color = Cast<UTexture2D>(Tex)) {
+					Color->AddressX = TA_Clamp;
+					Color->AddressY = TA_Clamp;
+					Color->bFlipGreenChannel = bNormal; // packaged tangent normals use +Y
+					Color->PostEditChange();
+				}
+			}
+			Inputs.Add(Role, Tex);
+			return true;
+		};
+		if (!LoadMap(P.Image, TEXT("ColorOpacity")) || !LoadMap(P.Normal, TEXT("Normal")) ||
+			!LoadMap(P.ORM, TEXT("ORM")) || !LoadMap(P.Emissive, TEXT("Emissive")) ||
+			!LoadMap(P.Height, TEXT("Height"))) return false;
+		FString Variant;
+		if (!P.Normal.IsEmpty()) Variant += TEXT("_N");
+		if (!P.ORM.IsEmpty()) Variant += TEXT("_ORM");
+		if (!P.Emissive.IsEmpty()) Variant += TEXT("_E");
+		if (!P.Height.IsEmpty()) Variant += TEXT("_POM");
+		UMaterial*& Master = Parents.FindOrAdd(Variant);
+		if (!Master) Master = MakeDecalParent(Folder, Variant, Inputs);
+		if (!Master) return false;
+		FShaderixelMaterialSettings Settings;
+		Settings.Parent = Master->GetPathName();
+		Settings.Scalars.Add(TEXT("Opacity"), P.Opacity);
+		if (!P.Height.IsEmpty()) {
+			Settings.Scalars.Add(TEXT("POMScale"), P.ScaleUV);
+			Settings.Scalars.Add(TEXT("POMMinSteps"), P.MinSteps);
+			Settings.Scalars.Add(TEXT("POMMaxSteps"), P.MaxSteps);
+		}
+		if (P.ORM.IsEmpty()) {
+			Settings.Scalars.Add(TEXT("Roughness"), P.Roughness);
+			Settings.Scalars.Add(TEXT("Metallic"), P.Metallic);
+		}
+		const FString Name = FString::Printf(TEXT("SX_Decal_%02d"), ++Index);
+		P.Material = EnsureMaterialInstance(Folder, TEXT("MI_") + Name, Inputs, &Settings);
+		if (!P.Material) return false;
+		if (P.bMesh)
+		{
+			FString Error;
+			P.Mesh = BuildStaticMeshFromObj(Dir / P.Obj, Folder, TEXT("SM_") + Name, float(Scale), P.Material, Error);
+			if (!P.Mesh) { Notify(Error, true); return false; }
+		}
+	}
+	const FString Asset = TEXT("BP_SX_Decals");
+	UPackage* Package = SX_CREATE_PACKAGE(*(Folder / Asset));
+	if (!Package) return false;
+	UBlueprint* BP = FKismetEditorUtilities::CreateBlueprint(AActor::StaticClass(), Package, FName(*Asset), BPTYPE_Normal);
+	if (!BP || !BP->SimpleConstructionScript) return false;
+	USimpleConstructionScript* SCS = BP->SimpleConstructionScript;
+	auto* Root = SCS->CreateNode(USceneComponent::StaticClass(), TEXT("DecalRoot"));
+	SCS->AddNode(Root);
+	auto AddMesh = [&](const FName Key, UStaticMesh* Geometry, bool bOverlay) {
+		auto* Node = SCS->CreateNode(UStaticMeshComponent::StaticClass(), Key);
+		auto* Component = CastChecked<UStaticMeshComponent>(Node->ComponentTemplate);
+		Component->SetStaticMesh(Geometry);
+		if (bOverlay) {
+			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Component->SetCastShadow(false);
+			Component->SetReceivesDecals(false);
+		}
+		Root->AddChildNode(Node);
+	};
+	if (Receiver) AddMesh(TEXT("Receiver"), Receiver, false);
+	for (int32 I = 0; I < Placements.Num(); ++I)
+	{
+		const auto& P = Placements[I];
+		const FName Key(*FString::Printf(TEXT("Decal_%02d"), I + 1));
+		if (P.bMesh) AddMesh(Key, P.Mesh, true);
+		else
+		{
+			auto* Node = SCS->CreateNode(UDecalComponent::StaticClass(), Key);
+			auto* C = CastChecked<UDecalComponent>(Node->ComponentTemplate);
+			C->SetDecalMaterial(P.Material);
+			C->DecalSize = P.Size;
+			C->SortOrder = I;
+			C->SetRelativeLocation(P.Center);
+			C->SetRelativeRotation(FRotationMatrix::MakeFromYZ(-P.Up, P.Right).Rotator());
+			Root->AddChildNode(Node);
+		}
+	}
+	FKismetEditorUtilities::CompileBlueprint(BP);
+	if (BP->Status == BS_Error) return false;
+	FAssetRegistryModule::AssetCreated(BP);
+	BP->MarkPackageDirty();
+	Notify(FString::Printf(TEXT("Shaderixel : %d décalque(s) dans %s"), Placements.Num(), *BP->GetPathName()));
+	return true;
+}
+
 void FShaderixelLink::ImportAny(const FString& File, const FString& PackagePath)
 {
-	if (File.EndsWith(TEXT(".sxue.json"), ESearchCase::IgnoreCase))
+	if (File.EndsWith(TEXT(".sxdecals.json"), ESearchCase::IgnoreCase))
+	{
+		if (!ImportDecals(File, PackagePath)) Notify(TEXT("Import des décalques impossible : ") + File, true);
+	}
+	else if (File.EndsWith(TEXT(".sxue.json"), ESearchCase::IgnoreCase))
 		ImportShaderixelExport(File, PackagePath);
 	else
 		ImportShaderixelModel(File, PackagePath);

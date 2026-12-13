@@ -55,6 +55,8 @@ DESCRIPTIONS={
  'color_button':('Display a straight sRGB swatch. Return one for a left click or two for a right click. Requires API 3.','Afficher un échantillon sRGB non prémultiplié. Renvoyer un pour un clic gauche ou deux pour un clic droit. Exige l’API 3.'),
 }
 PARAMETERS={
+ 'kind':('API explorer category.','Catégorie de l’explorateur API.'),
+ 'query':('Optional search text.','Texte de recherche facultatif.'),
  'buffer':('Writable UTF-8 character buffer.','Tampon de caractères UTF-8 modifiable.'),
  'buffer_size':('Buffer capacity in bytes, including the string terminator.','Capacité du tampon en octets, terminaison de chaîne comprise.'),
  'current':('Pointer to the selected item index.','Pointeur vers l’indice de l’élément sélectionné.'),
@@ -160,6 +162,9 @@ def prepare_public_api():
             if fn.name.startswith('_'):continue
             name=('shaderixel_client.' if filename=='shaderixel_client.py' else 'Panel.')+fn.name
             notes={'describe':('Return the operation catalog and input schemas.','Renvoyer le catalogue des opérations et leurs schémas d’entrée.'),'call':('Invoke an operation on Shaderixel’s main thread and return the operation’s JSON result value. Raises ShaderixelError if the bridge is unavailable or the operation fails.','Appeler une opération sur le thread principal de Shaderixel et renvoyer sa valeur de résultat JSON. Lève ShaderixelError si le pont est indisponible ou l’opération échoue.')} if filename=='shaderixel_client.py' else panel_notes
+            if filename=='shaderixel_client.py':
+                notes['catalog']=('Iterate all matching entries, following pagination.','Parcourir toutes les entrées correspondantes avec pagination.')
+                notes['check']=('Check the input schema and MCP permissions without running the operation.','Vérifier le schéma et les autorisations MCP sans exécuter l’opération.')
             if fn.name not in notes:raise ValueError('Document the public Python function: '+name)
             args=[a for a in fn.args.args if a.arg!='self']
             defaults=[None]*(len(fn.args.args)-len(fn.args.defaults))+fn.args.defaults

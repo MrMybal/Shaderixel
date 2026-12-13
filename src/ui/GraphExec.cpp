@@ -372,25 +372,7 @@ void App::EffectPinsUI(DocView& v, Node& n) {
         bool on = std::find(n.paramPins.begin(), n.paramPins.end(), k) != n.paramPins.end();
         if (ImGui::Checkbox((def->params[k].label + "##pp" + std::to_string(k)).c_str(), &on)) {
             DocState before = d.S();
-            const int nimg = (int)def->inputs.size();
-            // Keep the links of the other pins in place.
-            std::map<int, std::pair<Id, u8>> links;
-            for (size_t j = 0; j < n.paramPins.size(); ++j) {
-                const size_t pin = nimg + j;
-                if (pin < n.inputs.size()) links[n.paramPins[j]] = {n.inputs[pin], InputChannel(n, pin)};
-            }
-            if (on) n.paramPins.push_back(k);
-            else n.paramPins.erase(std::remove(n.paramPins.begin(), n.paramPins.end(), k), n.paramPins.end());
-            n.inputs.resize(nimg);
-            if (n.inputChannel.size() > (size_t)nimg) n.inputChannel.resize(nimg);
-            for (int pk : n.paramPins) {
-                auto it = links.find(pk);
-                n.inputs.push_back(it != links.end() ? it->second.first : 0);
-                if (it != links.end() && it->second.second) {
-                    n.inputChannel.resize(n.inputs.size(), 0);
-                    n.inputChannel.back() = it->second.second;
-                }
-            }
+            SetEffectParamPin(n, k, on);
             d.dirty = true;
             v.history.PushState("Paramètre en broche", before, d.S());
         }

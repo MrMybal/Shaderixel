@@ -715,6 +715,35 @@ private:
     void RegisterAiParticleOps();
     void RegisterAiTextureExport();
     void RegisterAiInterface();
+    void RegisterApi();
+    void RegisterToolApi();
+    void RegisterDecalApi();
+    void DrawDecals();
+    void DrawDecalPublish();
+    bool DrawPomSettings(PomSettings& pom);
+    struct {
+        bool open = false, directX = false;
+        std::string normal, orm, emissive, heightMap;
+        PomSettings pom;
+        float opacity = 1;
+    } decalPublish;
+    bool decalsOpen = false;
+    int decalMode = 0;
+    Id decalSelected = 0;
+    float decalDepth = .20f, decalOffset = .001f, decalRough = .50f, decalMetal = 0;
+    void PrepareDecals(DocView& view);
+    void PlaceDecal(DocView& view, float2 point, u32 width, u32 height);
+    AiResult ExportDecals(DocView& view, const std::string& folder);
+    void ChooseTool(Tool t);
+    Json ApiCatalog(const Json& request);
+    void DrawApiExplorer();
+    struct {
+        bool open = false, busy = false, failed = false;
+        std::string query, selected = "api.catalog", arguments = "{}", result, directory;
+        int category = 0, page = 0;
+        Json catalog;
+        double refreshed = -1;
+    } apiExplorer;
     void PumpAiInterface();
     void PumpAiParticles();
     void LoadAiSettings();

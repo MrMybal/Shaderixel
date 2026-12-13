@@ -56,6 +56,8 @@ public:
     bool Crawling() const { return crawl.active; }
     bool MenusHidden() const { return crawl.active && crawl.phase == 0; }
     size_t Size() const { return entries.size(); }
+    const auto& Entries() const { return entries; }
+    bool NavigationReached() const { return pend.found; }
     std::string query;  // current query (highlights in the panels)
     std::function<void(const std::string& window)> reveal;  // makes a window visible (side tab, closed panel)
     bool highlight = false;

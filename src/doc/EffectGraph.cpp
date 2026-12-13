@@ -1,4 +1,5 @@
 #include "doc/EffectGraph.h"
+#include "doc/UnrealMaterialScript.h"
 
 #include <cstdio>
 #include <limits>
@@ -513,6 +514,7 @@ struct Gen {
     std::string error;
     std::vector<Id> errorNodes;
     std::unordered_map<Id, std::string> paramNames;
+    bool wrapSamples = false;
 
     bool brush() const { return g.kind == EGKind::Brush; }
     std::string UV() const { return unreal ? "UV" : brush() ? "b.uv" : "ctx.uv"; }
@@ -680,7 +682,15 @@ struct Gen {
             channels(unreal ? SampleAt(std::clamp(n->index, 0, 3), "UV") : "Input(" + idx + ", ctx.px)");
         } else if (op == "sample") {
             usedInputs.insert(std::clamp(n->index, 0, 3));
-            channels(SampleAt(std::clamp(n->index, 0, 3), Conv(a[0], 2)));
+            // A wrapping sampler needs continuous derivatives across tile edges.
+            // Bypass only the frac feeding this UV, keeping its other uses intact.
+            Val uv = a[0];
+            if (wrapSamples && !n->inputs.empty()) {
+                const EGNode* source = g.Find(n->inputs[0].node);
+                if (source && source->op == "frac" && !source->inputs.empty() && source->inputs[0].node)
+                    uv = Arg(*source, 0, 0);
+            }
+            channels(SampleAt(std::clamp(n->index, 0, 3), Conv(uv, 2)));
         } else if (op == "sampleoffset") {
             const int ii = std::clamp(n->index, 0, 3);
             usedInputs.insert(ii);
@@ -1331,8 +1341,27 @@ EGCompileResult CompileEffectGraph(const EffectGraph& g0) {
     return r;
 }
 
-EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g0, const std::string& materialName, const std::string& packagePath) {
+EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g0, const std::string& materialName, const std::string& packagePath,
+                                        const EGUnrealOptions& options) {
     EGUnrealExport ex;
+    const bool pbr = options.mode != EGUnrealMode::Translucent;
+    const bool coating = options.mode == EGUnrealMode::Coating;
+    const auto validName = [](const std::string& s) {
+        return !s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos;
+    };
+    if (!validName(materialName) || (pbr && (!validName(options.instanceName) || !_stricmp(materialName.c_str(), options.instanceName.c_str())))) {
+        ex.error = "noms d'assets invalides ou identiques (lettres ASCII, chiffres, _ et -)";
+        return ex;
+    }
+    if ((packagePath != "/Game" && !packagePath.starts_with("/Game/")) || packagePath.back() == '/' ||
+        packagePath.find("//") != std::string::npos || packagePath.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) {
+        ex.error = "dossier Unreal invalide (ex. /Game/Shaderixel)";
+        return ex;
+    }
+    if (!pbr && options.instanceOnly) {
+        ex.error = "le transfert vers une instance nécessite un mode PBR";
+        return ex;
+    }
     std::string ferr;
     const EffectGraph flat = FlattenFunctions(g0, &ferr);
     const EffectGraph& g = flat;
@@ -1346,6 +1375,7 @@ EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g0, const std::strin
         return ex;
     }
     Gen gen{g, true};
+    gen.wrapSamples = coating;
     AssignParamNames(g, gen);
     std::vector<Val> res = gen.Eval(out);
     if (!gen.error.empty()) {
@@ -1364,91 +1394,95 @@ EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g0, const std::strin
     for (auto& l : gen.lines) code += l.substr(4) + "\n";
     code += "return " + Conv(res[0], 4) + ";\n";
     ex.customCode = code;
+    ex.usedInputs = gen.usedInputs;
 
-    auto pyStr = [](const std::string& s) {
-        std::string o = "\"\"\"";
-        for (char c : s) {
-            if (c == '\\') o += "\\\\";
-            else if (c == '"') o += "\\\"";
-            else o += c;
-        }
-        return o + "\"\"\"";
+    // Parent defaults and the current instance overrides travel separately.
+    // The latter must not affect compatibility with other finishes.
+    Json spec = Json::Object(), values = Json::Object();
+    spec["mode"] = coating ? "coating" : pbr ? "base" : "translucent";
+    spec["code"] = code;
+    spec["width"] = std::max(1, options.width);
+    spec["height"] = std::max(1, options.height);
+    spec["textures"] = Json::Object();
+    spec["params"] = Json::Array();
+    std::set<std::string> names;
+    auto reserve = [&](std::string name) {
+        for (char& c : name) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        return names.insert(name).second;
     };
-    std::string py;
-    py += "# Généré par Shaderixel : crée le matériau '" + materialName + "' dans " + packagePath + "\n";
-    py += "# Unreal Editor > Outils > Exécuter un script Python (plugin Python Editor Script activé).\n";
-    py += "import unreal\n\n";
-    py += "CODE = " + pyStr(code) + "\n\n";
-    py += "tools = unreal.AssetToolsHelpers.get_asset_tools()\n";
-    py += "mel = unreal.MaterialEditingLibrary\n";
-    py += "path = '" + packagePath + "'\n";
-    py += "name = '" + materialName + "'\n";
-    py += "if unreal.EditorAssetLibrary.does_asset_exist(path + '/' + name):\n";
-    py += "    unreal.EditorAssetLibrary.delete_asset(path + '/' + name)\n";
-    py += "mat = tools.create_asset(name, path, unreal.Material, unreal.MaterialFactoryNew())\n";
-    py += "mat.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)\n";
-    py += "mat.set_editor_property('blend_mode', unreal.BlendMode.BLEND_TRANSLUCENT)\n\n";
-    py += "custom = mel.create_material_expression(mat, unreal.MaterialExpressionCustom, -500, 0)\n";
-    py += "custom.set_editor_property('code', CODE)\n";
-    py += "custom.set_editor_property('output_type', unreal.CustomMaterialOutputType.CMOT_FLOAT4)\n";
-    py += "custom.set_editor_property('description', 'Shaderixel " + materialName + "')\n";
-    py += "inputs = []\n";
-    py += "def add_input(n):\n    ci = unreal.CustomInput()\n    ci.set_editor_property('input_name', n)\n    inputs.append(ci)\n\n";
-    py += "add_input('UV')\nadd_input('Size')\n";
-    for (int i : gen.usedInputs) py += "add_input('Tex" + std::to_string(i) + "')\n";
-    for (auto& n : g.nodes) {
-        auto it = gen.paramNames.find(n.id);
-        if (it != gen.paramNames.end()) py += "add_input('" + it->second + "')\n";
-    }
-    py += "custom.set_editor_property('inputs', inputs)\n\n";
-    py += "uv = mel.create_material_expression(mat, unreal.MaterialExpressionTextureCoordinate, -900, -200)\n";
-    py += "mel.connect_material_expressions(uv, '', custom, 'UV')\n";
-    py += "size = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -900, -100)\n";
-    py += "size.set_editor_property('parameter_name', 'ImageSize')\n";
-    py += "size.set_editor_property('default_value', unreal.LinearColor(1024, 1024, 0, 0))\n";
-    py += "mask = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -700, -100)\n";
-    py += "mask.set_editor_property('r', True)\nmask.set_editor_property('g', True)\nmask.set_editor_property('b', False)\nmask.set_editor_property('a', False)\n";
-    py += "mel.connect_material_expressions(size, '', mask, '')\n";
-    py += "mel.connect_material_expressions(mask, '', custom, 'Size')\n";
-    int y = 0;
+    reserve("ImageSize");
+    if (pbr)
+        for (auto s : {"DetailNormal", "DetailTile", "NormalStrength", "Metallic", "Roughness", "Glow", "AmbientOcclusion"}) reserve(s);
+    if (coating)
+        for (auto s : {"Paint", "Alloy", "Oxide", "ExposedMetal", "Polish", "DustRoughness", "RoughnessVariation", "VertexWear"}) reserve(s);
     for (int i : gen.usedInputs) {
-        std::string t = "tex" + std::to_string(i);
-        py += t + " = mel.create_material_expression(mat, unreal.MaterialExpressionTextureObjectParameter, -900, " + std::to_string(y) + ")\n";
-        py += t + ".set_editor_property('parameter_name', 'Input" + std::to_string(i) + "')\n";
-        py += "mel.connect_material_expressions(" + t + ", '', custom, 'Tex" + std::to_string(i) + "')\n";
-        y += 150;
+        const std::string label = coating && i == 0 ? "Patina" : coating && i == 1 ? "Deposit" : "Input" + std::to_string(i);
+        reserve(label);
+        Json t = Json::Object();
+        t["name"] = label;
+        t["path"] = options.textures[i];
+        spec["textures"]["Tex" + std::to_string(i)] = t;
     }
-    for (auto& n : g.nodes) {
-        auto it = gen.paramNames.find(n.id);
-        if (it == gen.paramNames.end()) continue;
-        std::string v = "p" + std::to_string(n.id);
-        std::string label = !n.text.empty() ? n.text : n.name.empty() ? it->second : n.name;  // text: display label (imported)
-        for (auto& c : label) if (c == '\'') c = ' ';
-        if (n.op == "param" || n.op == "paramswitch") {  // (a switch: 0 / 1 scalar)
-            const float def = n.op == "paramswitch" ? (n.value.x > 0.5f ? 1.0f : 0.0f) : n.value.x;
-            py += v + " = mel.create_material_expression(mat, unreal.MaterialExpressionScalarParameter, -900, " + std::to_string(y) + ")\n";
-            py += v + ".set_editor_property('default_value', " + F(def) + ")\n";
-        } else {
-            py += v + " = mel.create_material_expression(mat, unreal.MaterialExpressionVectorParameter, -900, " + std::to_string(y) + ")\n";
-            py += v + ".set_editor_property('default_value', unreal.LinearColor(" + F(n.value.x) + ", " + F(n.value.y) + ", " + F(n.value.z) + ", " + F(n.value.w) + "))\n";
+    if (pbr) spec["normal"] = options.detailNormal;
+
+    auto parameter = [&](const std::string& id, const std::string& label, int type, float4 def, float lo, float hi) {
+        const int size = PinValueSize(type);
+        std::string name = label.empty() ? id : label;
+        if (!reserve(name)) {
+            const std::string base = "SX_" + id;
+            name = base;
+            for (int i = 2; !reserve(name); ++i) name = base + "_" + std::to_string(i);
         }
-        py += v + ".set_editor_property('parameter_name', '" + label + "')\n";
-        py += "mel.connect_material_expressions(" + v + ", '', custom, '" + it->second + "')\n";
-        y += 120;
+        auto encode = [&](float4 value) {
+            if (type == kPinBool) value.x = value.x > 0.5f ? 1.f : 0.f;
+            if (type == kPinInt) value.x = std::round(value.x);
+            return size == 1 ? Json(value.x) : ToJson(value);
+        };
+        Json p = Json::Object();
+        p["name"] = name;
+        p["id"] = id;
+        p["size"] = size;
+        p["min"] = lo;
+        p["max"] = hi;
+        p["default"] = encode(def);
+        spec["params"].Push(p);
+        auto it = options.values.find(id);
+        values[name] = encode(it == options.values.end() ? def : it->second);
+    };
+    for (const auto& n : g.nodes) {
+        auto it = gen.paramNames.find(n.id);
+        if (it == gen.paramNames.end() || !gen.memo.count(n.id)) continue;
+        const int type = n.op == "param" ? kPinFloat : n.op == "paramswitch" ? kPinBool : n.op == "param2" ? kPinFloat2 : kPinColor;
+        parameter(it->second, n.text.empty() ? n.name : n.text, type, n.value, n.min, n.max);
     }
-    py += "\nrgb = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -250, 0)\n";
-    py += "rgb.set_editor_property('r', True)\nrgb.set_editor_property('g', True)\nrgb.set_editor_property('b', True)\nrgb.set_editor_property('a', False)\n";
-    py += "mel.connect_material_expressions(custom, '', rgb, '')\n";
-    py += "alpha = mel.create_material_expression(mat, unreal.MaterialExpressionComponentMask, -250, 150)\n";
-    py += "alpha.set_editor_property('a', True)\nalpha.set_editor_property('r', False)\nalpha.set_editor_property('g', False)\nalpha.set_editor_property('b', False)\n";
-    py += "mel.connect_material_expressions(custom, '', alpha, '')\n";
-    py += "mel.connect_material_property(rgb, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)\n";
-    py += "mel.connect_material_property(alpha, '', unreal.MaterialProperty.MP_OPACITY)\n";
-    py += "mel.layout_material_expressions(mat)\n";
-    py += "mel.recompile_material(mat)\n";
-    py += "unreal.EditorAssetLibrary.save_asset(path + '/' + name)\n";
-    py += "unreal.log('Shaderixel: material ' + name + ' created')\n";
-    ex.python = py;
+    for (const auto& pp : gen.pinParams)
+        parameter(pp.id, pp.pin.label.empty() ? pp.pin.name : pp.pin.label, pp.pin.type, pp.pin.def, pp.pin.min, pp.pin.max);
+    if (coating) {
+        for (auto name : {"Paint", "Alloy", "Oxide"}) {
+            auto it = options.palette.find(name);
+            if (it != options.palette.end()) values[name] = ToJson(it->second);
+        }
+    }
+    if (options.instanceOnly && !values.Size()) {
+        ex.error = "aucun paramètre à transférer";
+        return ex;
+    }
+
+    // Serialize all user strings as data, including the Custom code and parameter labels.
+    std::string& py = ex.python;
+    py = "# Shaderixel - Unreal Editor > Tools > Execute Python Script\nimport unreal\n";
+    py += "folder = " + Json(packagePath).Dump() + "\nparent_name = " + Json(materialName).Dump() + "\n";
+    py += "instance_name = " + Json(pbr ? options.instanceName : "").Dump() + "\n";
+    if (pbr) py += "values = " + values.Dump(2) + "\n";
+    py += kUnrealAssets;
+    if (options.instanceOnly) {
+        py += "if not parent:\n    raise RuntimeError('Missing parent: ' + parent_path)\n";
+    } else {
+        py += "spec = " + spec.Dump(2) + "\n";
+        py += kUnrealBuildMaterial;
+    }
+    if (pbr) py += kUnrealUpdateInstance;
+    py += "unreal.log('Shaderixel: ' + folder + '/' + (instance_name or parent_name))\n";
     return ex;
 }
 

@@ -86,6 +86,8 @@ void App::RegisterAiPaint3D() {
             r["width"] = v->doc->Width(); r["height"] = v->doc->Height();
             r["camera"] = Camera(*v->mesh);
             r["channels"] = ChannelNames(v->doc->pbrChannels);
+            r["pom"] = PomProperties(state.pom);
+            r["pom"]["source"] = state.pom.heightMap ? "image" : "channel";
             r["activeLayer"] = state.activeLayer;
             r["maskEditing"] = state.editMask;
             r["udims"] = Json::Array();

@@ -261,6 +261,23 @@ void App::DrawLayers3DPanel() {
         return;
     }
     Document& d = *v->doc;
+    if (ImGui::CollapsingHeader("Parallax occlusion mapping (POM)")) {
+        auto pom = d.S().pom;
+        bool edit = DrawPomSettings(pom);
+        auto args = PomProperties(pom);
+        if (ImGui::Button("Carte de hauteur...")) {
+            auto path = platform::OpenFileDialog(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
+            if (!path.empty()) { args["heightMap"] = path; args["enabled"] = true; edit = true; }
+        }
+        if (pom.heightMap) {
+            ImGui::SameLine();
+            if (ImGui::Button("Canal Hauteur")) { args["heightMap"] = ""; edit = true; }
+        } else ImGui::TextDisabled("Canal Hauteur");
+        if (edit) {
+            auto result = bridge.Invoke("paint3d.pom", args, {}, true);
+            if (!result.errorCode.empty()) Status(result.errorMessage);
+        }
+    }
     if (ImGui::Button("Canaux par jeu de textures")) ImGui::OpenPopup("##setchannels");
     if (ImGui::BeginPopup("##setchannels")) {
         std::map<std::string,std::vector<Rect>> scopes;
@@ -863,10 +880,18 @@ void App::DrawBrushMaterialPanel() {
             ImGui::EndTabItem();
         }
         if (tab("Décalque", 2)) {
+    ImGui::Combo("Mode de pose", &decalMode, "Peindre dans la texture\0Décalque projeté\0Mesh décalque\0");
+    if (ImGui::Button("Gérer les décalques...")) decalsOpen = true;
+    if (decalMode) {
+        ImGui::SliderFloat("Profondeur##decal", &decalDepth, .002f, 2.f, "%.3f");
+        ImGui::SliderFloat("Rugosité##decal", &decalRough, 0.f, 1.f);
+        ImGui::SliderFloat("Métal##decal", &decalMetal, 0.f, 1.f);
+        if (decalMode == 2) ImGui::SliderFloat("Décollage##decal", &decalOffset, 0.f, .025f, "%.4f");
+    }
     std::string dn = decal.path.empty() ? "(aucune image)" : PathUtf8(Utf8Path(decal.path).filename());
     ImGui::TextUnformatted(dn.c_str());
     if (ImGui::Button("Choisir une image...")) {
-        std::string f = platform::OpenFileDialog(hwnd, L"Images\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
+        std::string f = platform::OpenFileDialog(hwnd, L"Images + MeshShade\0*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.decal.json;*.sxdecal.json\0");
         if (!f.empty()) LoadDecal(f);
     }
     ImGui::SliderFloat("Taille##decal", &decal.size, 0.05f, 2.0f, "%.2f");  // (the brush size above is "Taille" too)
@@ -904,18 +929,7 @@ void App::DrawBrushMaterialPanel() {
     ImGui::End();
 }
 
-bool App::LoadDecal(const std::string& path) {
-    int w = 0, h = 0, c = 0;
-    u8* px = stbi_load(path.c_str(), &w, &h, &c, 4);
-    if (!px) { Status("Image illisible : " + path); return false; }
-    decal.tex = gpu::Dev().CreateTexture((u32)w, (u32)h, gpu::Format::RGBA8, "Decal");
-    ctx->Upload(decal.tex.get(), px, (u32)w * 4);
-    stbi_image_free(px);
-    decal.w = w;
-    decal.h = h;
-    decal.path = path;
-    return true;
-}
+
 
 // ------------------------------------------------------------------ exports by template
 

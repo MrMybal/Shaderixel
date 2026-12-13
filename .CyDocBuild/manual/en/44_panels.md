@@ -5,7 +5,7 @@ description: This directory covers every panel in Window > Panels and the applic
 section: Handbook
 order: 43
 parent: workspace
-revision: dd31927e109de59a
+revision: 19ee905c49d24019
 ---
 
 This directory covers every panel in Window > Panels and the application's directly named user dialogs. Each entry explains its role and links to the corresponding workflow. F1 follows the focused panel, with more specific references for selected tools, nodes, brushes and action steps.
@@ -158,6 +158,24 @@ Inspect and choose PBR materials; check channel interpretation and normal conven
 ## 3D layers {#3d-layers}
 
 Material fills, paint layers, channel enablement, masks and smart material assemblies.
+
+[Open the workflow guide](doc:paint3d)
+
+## API explorer {#api-explorer}
+
+Search the operation catalog, inspect argument schemas, check permissions and run a command on the active document.
+
+[Open the workflow guide](doc:plugins_bridge)
+
+## Publish a MeshShade decal {#publish-meshshade-decal}
+
+Publish the current RGBA composite with optional normal, ORM, height and emissive maps for MeshShade.
+
+[Open the workflow guide](doc:paint3d)
+
+## 3D decals {#3d-decals}
+
+Edit projected and mesh decals without painting into the base material. Export the stack as separate assets.
 
 [Open the workflow guide](doc:paint3d)
 

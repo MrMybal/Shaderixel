@@ -291,7 +291,8 @@ void GlobalSearch::Activate(const SearchEntry& e) {
         if (!e.window.empty()) {
             if (reveal) reveal(e.window);
             pend.focusIn = 2;  // once its side tab / zone is visible
-        }
+        } else if (e.kind == 0) { pend.window = e.label; pend.focusIn = 2; }
+        else pend.active = false;
     }
 }
 
@@ -323,11 +324,11 @@ void GlobalSearch::BeginFrame() {
     };
     if (pend.active && pend.kind == 1) {
         const int r = stepChain(pend.chain, pend.step, pend.wait, pend.tries);
-        if (r != 0) pend.active = false;
+        if (r != 0) { pend.found = r > 0; pend.active = false; }
     } else if (pend.active && pend.focusIn >= 0) {
         if (pend.focusIn-- == 0) {
             FocusPanel(pend.window.c_str());
-            if (pend.kind == 0) pend.active = false;
+            if (pend.kind == 0) { pend.found = ImGui::FindWindowByName(pend.window.c_str()) != nullptr; pend.active = false; }
         }
     } else if (pend.active && pend.kind == 2) {
         if (!pend.found && ++pend.tries > 120) pend.active = false;

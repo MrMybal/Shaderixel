@@ -47,6 +47,46 @@ Les configurations sans profil explicite utilisent Free. Le serveur est activé 
 
 Dans les profils Local contrôlé et Protégé, le chat, le CLI et MCP appliquent **Autoriser l’IA à modifier le document** aux opérations qui modifient un document, un projet ou l’interface. L’import, la sauvegarde, l’écriture dans les bibliothèques et le pilotage générique des menus ou des entrées appliquent aussi **Autoriser l’accès aux fichiers**. Les quatre profils valident les arguments. Pour `shaderixel.document_save`, utilise un chemin absolu et passe `overwrite: true` dans l’appel pour remplacer un fichier existant. L’appel attend la fin de l’écriture et en signale l’échec si nécessaire.
 
+### Trouver et exécuter une fonction
+
+Dans **Plugins > Explorateur API**, recherchez une fonction, ouvrez ses schémas, modifiez les arguments JSON puis choisissez **Vérifier** ou **Exécuter**. Le MCP, le CLI, les actions et les clients C/C++ et Python utilisent le même registre. Les identifiants historiques et les alias courts désignent la même opération.
+
+- `api.catalog` énumère par défaut les opérations. Utilisez `kind` avec `menu`, `panel`, `control`, `tool`, `action`, `effect`, `brush`, `material`, `function` ou `all`. `query` filtre le texte. Passez `nextOffset` comme nouvel `offset` jusqu’à sa disparition. Le plafond de `limit` est de 100. Attendez la fin de `indexing` pour les menus et panneaux.
+- Chaque ligne fournit `operation` et une première version de `arguments`. Consultez `api.describe` avec `operation` pour les champs requis, les résultats et les droits. `api.check` contrôle les arguments et le profil MCP sans exécuter. L’existence d’un fichier et la compatibilité avec le document sont vérifiées à l’exécution.
+- Les outils, les commandes d’action comme `action.rotate`, les pointes, les matériaux et les fonctions de bibliothèque ont des appels directs. Pour un menu, `ui.activate` déclenche la commande. Pour un panneau ou un contrôle, il le révèle. Les réglages accessibles uniquement dans l’interface se manipulent ensuite avec `ui.state` et `ui.input`. Un dialogue système peut demander une intervention locale.
+- Les permissions du profil s’appliquent à l’Explorateur et aux clients MCP. Un plugin lancé localement et une macro locale conservent leurs droits de confiance. Les contrôles de schéma restent communs.
+
+Exemple en Code Mode pour découvrir les décalques accessibles dans la version ouverte
+
+```js
+const page = await tools.call("api.catalog", {query: "decal.", kind: "operation"});
+return {operations: page.items, schema: await tools.call("api.describe", {operation: "decal.add"})};
+```
+
+### Piloter un graphe et exporter vers Unreal
+
+`graph.catalog` affiche les définitions de la version ouverte. Choisis la famille `nodes`, `math`, `execution` ou `shader`. Le champ facultatif `id` limite la réponse à une définition. Pour les nœuds, utilise `kind` dans `node.add` quand `creatable` vaut `true`. Les nœuds du document et les opérations internes d’un graphe d’effet ont chacun leur catalogue.
+
+- `graph.info` donne les nœuds et leurs broches. Les indices commencent à zéro. Sur une entrée reliée, `from` désigne le nœud source et `output` sa sortie. `node.link` utilise ces deux champs avec `to` et `input`. Utilise `from: 0` pour débrancher.
+- `node.add` accepte les surfaces, effets, fusions, séparateurs RGBA, relais, valeurs, calculs, outils, variables (`varget`, `varset`), événements et actions. Pour une variable, `op` désigne son nom et `value` initialise la variable lors de sa création. Une modification de sa valeur via `node.update` est partagée. Créer une action ne la lance pas.
+- `node.update` accepte une valeur typée telle que `{"type":"Float","f":0.5}`. Ajoute `input` pour changer une entrée non reliée. Pour exposer un paramètre d’effet, passe son identifiant dans `paramPin`, puis cherche le champ `param` dans les entrées renvoyées. Pour le masquer, débranche-le et rappelle `node.update` avec `paramPin` et `visible: false`.
+- `effect.graph_get` lit le graphe visuel, les paramètres évalués et les palettes reliées. `effect.graph_set` remplace le graphe dans le document. Cible un nœud avec `node`, un calque avec `layer` ou son filtre avec `layer` et `filter` (indice à partir de zéro).
+
+Dans Code Mode, cet exemple lit le nœud d’effet 3 du document NADIR et prépare la mise à jour de son instance Unreal. Adapte les identifiants au résultat de `graph.info`.
+
+```js
+const fx = await tools.call("effect.graph_get", {node: 3});
+const result = await tools.call("effect.graph_unreal", {
+  node: 3, mode: "coating", folder: "/Game/Nadir/Materials",
+  parent: "M_SX_Nadir", instance: "MI_SX_Nadir", instanceOnly: true
+});
+return {wear: fx.params.P_Wear, python: result.python};
+```
+
+`effect.graph_unreal` renvoie le script Python sans écrire de fichier ni lancer Unreal. L’export complet fournit aussi `hlsl` et accepte jusqu’à quatre chemins de textures Unreal dans `textures`. Les modes PBR opaques `base` et `coating` demandent un nom d’instance et acceptent une normale `detailNormal`. En mode `coating`, une palette unique est détectée automatiquement. Choisis `paletteNode` parmi les palettes retournées ou passe `0` pour les ignorer. Le mode `translucent` conserve le rendu non éclairé. Avec `instanceOnly: true`, le script PBR applique les valeurs sur un parent existant sans remplacer les textures.
+
+Les plugins Python lancés par Shaderixel utilisent le [client Python externe](../sdk/examples/script_plugin/shaderixel_client.py). `call("effect.graph_get", {"node": 3})` et `call("shaderixel.effect_graph_get", {"node": 3})` sont équivalents. Le client fournit `catalog()`, `describe()` et `check()`. Le SDK C/C++ fournit `operations_json()` et `call()`. Les deux annoncent `id`, `alias`, `writes`, `files` et `mcp`, avec les schémas `inputSchema` et `outputSchema` en Python ou `input` et `output` en C.
+
 ### Piloter l’interface
 
 `shaderixel.ui_state` lit les panneaux et les contrôles visibles. `query` recherche aussi dans l’index des menus et des panneaux. Utilise `shaderixel.ui_activate` avec le `label`, le `kind` et le `path` d’un résultat pour lancer une commande de menu, révéler un panneau ou aller à un réglage. Les commandes disponibles dépendent du document et de l’état de l’interface.
@@ -64,6 +104,35 @@ Dans les profils Local contrôlé et Protégé, le chat, le CLI et MCP appliquen
 '{"mesh":"sphere","resolution":1024}' | .\ShaderixelCli.exe invoke shaderixel.paint3d_new -
 '{"points":[[0.43,0.5],[0.57,0.5]]}' | .\ShaderixelCli.exe invoke shaderixel.paint3d_stroke -
 ```
+
+### Décalques et relief POM
+
+**Fichier > Publier un décalque MeshShade** aplatit le composite actuel en PNG RGBA. Choisissez un dossier neuf. Les cartes facultatives sont copiées. Le fichier `Decal.decal.json` suit `MeshShade.Decal.1`. Il conserve l’alpha droit et une opacité séparée. Les normales DirectX sont converties en +Y. ORM contient l’occlusion, la rugosité et le métal. La couleur et l’émission sont en sRGB. Une hauteur produit en plus `Decal.sxdecal.json` pour les clients Shaderixel qui prennent en charge le POM.
+
+Dans **Paint 3D > Fichier > Gérer les décalques**, choisissez le mode et une image ou un préréglage, puis cliquez sur la surface. Le projet embarque les cartes. Changez l’ordre, la position, le mode ou la matière après la pose. Le mode de peinture dans la texture reste accessible dans l’onglet Décalque. Les deux modes indépendants utilisent le volume en aperçu. Le mode mesh découpe les triangles du support à l’export et produit un maillage UV autonome. Le mode projeté garde son volume et fournit aussi une géométrie statique quand il touche le support.
+
+Exemple de plugin Python sur une sphère Paint 3D
+
+```python
+from shaderixel_client import call, catalog
+
+print([op["alias"] for op in catalog(query="decal.")])
+badge = call("decal.add", {
+    "path": "D:/Badges/Decal.sxdecal.json", "mode": "projected",
+    "center": [0.4, 0, -0.87], "normal": [0.4, 0, -0.92],
+    "width": 0.73, "height": 0.73, "depth": 0.49
+})
+call("decal.update", {"id": badge["id"], "mode": "mesh", "rotation": 25})
+call("paint3d.pom", {"enabled": True, "heightMap": "D:/Badges/Support.png",
+                     "scale": 0.012, "minSteps": 8, "maxSteps": 48})
+print(call("paint3d.export_unreal", {"folder": "D:/Exports/Essai01"}))
+```
+
+- `decal.list` donne les identifiants, les réglages et le repère du modèle. La position source avant conversion OBJ vaut `center / srcScale + srcCenter`. Les dimensions sont totales, la rotation est en degrés horaires. `decal.update` accepte aussi `index` à partir de zéro, `enabled`, `path`, `heightMap` et `pom`. `decal.delete` est annulable.
+- `decal.publish` publie depuis le composite. `decal.export` exporte la pile visible, les préréglages et les PNG mutualisés, le manifeste `.sxdecals.json`, les OBJ et les glTF. `paint3d.export_unreal` ajoute le support et ses textures au paquet `.sxmat.json`. Chaque appel attend un nouveau dossier absolu dans `folder`.
+- Réglez le POM du support dans **Calques 3D** ou via `paint3d.pom`. Un `heightMap` vide rétablit le canal Hauteur du projet. Les décalques utilisent leur propre carte. Le rouge est linéaire, le blanc représente le sommet et le gris moyen le plan de référence. `scale` donne la profondeur en UV de 0 à 0,25. Les bornes de pas vont de 2 à 64. Commencez vers 0,02 avec des biseaux progressifs. Une hauteur binaire très contrastée accentue les cassures à angle rasant.
+- L’aperçu PBR raster accepte 32 décalques, des fichiers de 32 Mo et des images de 4096 × 4096 maximum par carte. Les tuiles filtrées de l’aperçu font 1024, 512 ou 256 pixels selon le nombre de cartes distinctes. Les PNG exportés gardent la résolution d’origine. La vue de rendu par lancer de rayons utilise un autre chemin. Le POM modifie les UV et laisse la silhouette géométrique intacte.
+- Le [plugin Unreal](../unreal/ShaderixelLink/README.md) reconstruit les deux types. Le [script MeshShade](../sdk/examples/meshshade_decals.py) convertit un paquet complet en scène MeshShade et peut produire un GLB avec `--exchange`. Placez le dossier `bin/resources` de MeshShade dans `PYTHONPATH` et passez au script le chemin de `meshshade-cli`, le `.sxmat.json` puis le nouveau `.meshshade`. Le projet MeshShade conserve les références aux PNG. Le GLB embarque les marquages statiques. Les clients glTF peuvent lire la hauteur et ses réglages dans `material.extras.shaderixelPom` des glTF individuels.
 
 ### Recherche, gros résultats et mesures
 
@@ -176,9 +245,14 @@ python tools/mcp/test_shaderixel_mcp.py build/Release --backend vulkan
 # Après compilation avec CYMCP_BUILD_CODE_MODE=ON, vérifier aussi les scripts :
 python tools/mcp/test_shaderixel_mcp.py build/Release --code-mode
 # Optionnel : vérifier aussi la découverte réelle des ports dans CyMCPHub.
-python tools/mcp/test_shaderixel_mcp.py build/Release --hub D:/_Project/CyMCPHub/build/Release/CyMCPHubMcp.exe
+python tools/mcp/test_shaderixel_mcp.py build/Release --hub ../CyMCPHub/build/Release/CyMCPHubMcp.exe
 python tools/mcp/test_shaderixel_controls.py build/Release
 python tools/mcp/test_shaderixel_controls.py build/Release --backend vulkan
+python tools/mcp/test_graph_access.py build/Release
+python tools/mcp/test_api_decals.py build/Release
+python tools/mcp/test_api_decals.py build/Release --backend vulkan
+# Exemple procédural avec NumPy dans un nouveau dossier
+python tools/mcp/demo_pom.py build/Release build/DecalStudio
 ```
 
 Le test local lance des copies isolées de Shaderixel et un fournisseur HTTP simulé. Il vérifie l’annonce publique, `probe_local_mcp`, les quatre profils enregistrés et les anciens réglages sans profil, les permissions de `/mcp` et `/v1`, les opérations métier, le rendu par morceaux, le chat progressif, l’annulation et la restauration. Pour agir avec un outil d’une autre application, utilise le client MCP de cette application ou un client externe configuré. Le chat intégré ne charge pas de catalogues distants dans cette intégration.

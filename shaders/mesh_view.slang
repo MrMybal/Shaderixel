@@ -23,6 +23,8 @@ cbuffer View : register(b1)
     uint4 gOpts;                  // x: 1 shadows, 2 baked occlusion, 4 HDR output (post-process after); y: occlusion strength (x1000); z: extra lights
     float4 gXDir[4];              // extra lights (fill, rim...): direction toward the light
     float4 gXCol[4];              // color x intensity
+    float4 gPom;
+    float4 gDecals[32 * 7];
 };
 
 float3 Aces(float3 x)
@@ -44,6 +46,7 @@ Texture2D<float4> gHeight : register(t6);
 Texture2D<float4> gEnv : register(t7);
 Texture2D<float4> gMaps : register(t8);      // baked mesh maps (R occlusion)
 Texture2D<float4> gExtra : register(t10);
+Texture2D<float4> gDecalAtlas : register(t11);
 Texture2D<float> gShadowMap : register(t9);
 
 float ShadowAt(float3 world, float3 n)
@@ -129,6 +132,103 @@ float3 Env(float3 d, float lod)
     return EnvSample(gEnv, d, lod, gEnvRotation) * gEnvIntensity;
 }
 
+// Coordinates are clamped to texel centres individually at both levels.
+// Coarser levels are stacked vertically, next to the full-resolution tile.
+float4 TileLevel(float2 origin, float2 uv, float extent, float size, float2 invAtlas)
+{
+    float2 mip = size >= extent ? float2(0,0) : float2(extent, extent - 2.0 * size);
+    float2 pixel = clamp(uv * size, 0.5, size - 0.5);
+    return gDecalAtlas.SampleLevel(sLinearClamp, (origin + mip + pixel) * invAtlas, 0);
+}
+
+float4 DecalMap(float tile, float cols, float2 uv, float2 invAtlas, float extent, float lod)
+{
+    float row = floor(tile / cols);
+    float2 origin = float2(1.5 * (tile - cols * row), row) * extent;
+    float level = clamp(lod, 0.0, log2(extent));
+    float size = round(extent * exp2(-floor(level)));
+    float4 a = TileLevel(origin, uv, extent, size, invAtlas);
+    if (frac(level) < 0.001 || size <= 1.0) return a;
+    return lerp(a, TileLevel(origin, uv, extent, size * 0.5, invAtlas), frac(level));
+}
+
+float MaterialHeight(float2 uv)
+{
+    return (gFlags & 512) ? gHeight.SampleLevel(sLinearClamp, uv, 0).r : Data(gHeight, uv, 0.5).r;
+}
+
+float2 PomUV(float2 uv, float3 eye, float2 dx, float2 dy, float3 px, float3 py,
+             float4 settings, float cols, float2 span, float extent)
+{
+    float scale = settings.x, minSteps = settings.y, maxSteps = settings.z;
+    float2 textureSize = float2(extent, extent);
+    float lastMip = log2(extent);
+    if (settings.w < 0) {
+        uint sw, sh;
+        gHeight.GetDimensions(sw, sh);
+        textureSize = float2(sw, sh);
+        lastMip = 0.0;
+    }
+    // The same partial derivatives work for mesh UVs and a decal projector.
+    // Reconstruct the UV frame before doing any divergent texture fetches.
+    float det = dx.x * dy.y - dx.y * dy.x;
+    float3 tangent = (px * dy.y - py * dx.y) * sign(det);
+    float3 bitangent = (py * dx.x - px * dy.x) * sign(det);
+    float3 plane = cross(px, py);
+    float3 lengths = float3(dot(tangent,tangent), dot(bitangent,bitangent), dot(plane,plane));
+    if (min(lengths.x, min(lengths.y, lengths.z)) < 1e-28 || scale <= 0.0) return uv;
+    float3 view = float3(dot(tangent, eye), dot(bitangent, eye), abs(dot(plane, eye))) * rsqrt(lengths);
+    float cosine = saturate(view.z);
+    float2 ray = view.xy * (scale * smoothstep(0.01, 0.095, cosine) / max(cosine, 0.095));
+    float excursion = length(ray);
+    ray *= min(1.0, 0.125 / max(excursion, 1e-6));
+    float footprint = max(length(dx), length(dy));
+    float pixels = length(ray) / max(footprint, 1e-6);
+    if (pixels <= 0.25) return uv;
+    ray *= smoothstep(0.25, 1.25, pixels);
+    // Centre the relief on middle grey. Bound the ray before traversal so a
+    // projected decal cannot sample a neighbouring atlas cell or wrap its UVs.
+    float2 room = max(min(uv, 1.0 - uv) - footprint * 0.5, 0.0);
+    float2 guard = room / max(abs(ray) * 0.5, 1e-6);
+    ray *= saturate(min(guard.x, guard.y));
+    // Use the same height footprint for the entire ray. When the budget would
+    // skip texels, filter the height field rather than skipping narrow crests.
+    float traceTexels = length(ray * textureSize);
+    float pixelTexels = max(length(dx * textureSize), length(dy * textureSize));
+    float filterWidth = max(1.0, max(pixelTexels, 1.5 * traceTexels / maxSteps));
+    float traceMip = min(lastMip, log2(filterWidth));
+    int steps = (int)ceil(clamp(1.5 * traceTexels / filterWidth, minSteps, maxSteps));
+    float invSteps = rcp((float)steps);
+    float2 start = uv + 0.5 * ray;
+    float lo = 0.0, hi = 1.0;
+    float below = 0.0, above = 1.0;
+    [loop] for (int k = 0; k <= steps; ++k)
+    {
+        float t = (float)k * invSteps;
+        float2 at = start - ray * t;
+        float h = settings.w < 0 ? MaterialHeight(at) : DecalMap(settings.w, cols, at, span, extent, traceMip).r;
+        float delta = t + h - 1.0;
+        if (delta >= 0.0 || k == steps) { hi = t; above = delta; break; }
+        lo = t;
+        below = delta;
+    }
+    // Safeguarded secant for steep edges, with bisection if the bracket stalls.
+    // Terminate when either the contact residual or projected interval is tiny.
+    [loop] for (int r = 0; r < 5; ++r)
+    {
+        if (hi - lo <= 0.04 / max(pixels, 1.0) || min(-below, above) < 1e-5) break;
+        float ratio = clamp(-below / max(above - below, 1e-7), 0.15, 0.85);
+        float mid = lerp(lo, hi, (r & 1) == 0 ? ratio : 0.5);
+        float2 at = start - ray * mid;
+        float h = settings.w < 0 ? MaterialHeight(at) : DecalMap(settings.w, cols, at, span, extent, traceMip).r;
+        float delta = mid + h - 1.0;
+        if (delta < 0.0) { lo = mid; below = delta; }
+        else { hi = mid; above = delta; }
+    }
+    float hit = lerp(lo, hi, saturate(-below / max(above - below, 1e-7)));
+    return start - ray * hit;
+}
+
 float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
 {
     float3 n = normalize(i.nrm);
@@ -142,42 +242,89 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
         float value = (gFlags & 256) ? Data(gExtra, i.uv, fallback.xxx).r : fallback;
         return float4(value.xxx, 1);
     }
-    if (inspection == 0 && (gFlags & 256) && MeshOpacity(gExtra, i.uv) < 0.5) discard;
+    float3 dp1 = ddx(i.world), dp2 = ddy(i.world);
+    float2 duv1 = ddx(i.uv), duv2 = ddy(i.uv);
+    // Remove the flat triangle's normal component before reconstructing
+    // the frame so neighbouring triangles share the smooth shading normal.
+    float3 px = dp1 - n * dot(n, dp1);
+    float3 py = dp2 - n * dot(n, dp2);
+    float2 uv = i.uv;
+    if (inspection == 0 && (gFlags & 64) && gPom.x > 0.0)
+        uv = PomUV(uv, v, duv1, duv2, px, py, gPom, 1.0, 0.0, 1.0);
+    if (inspection == 0 && (gFlags & 256) && MeshOpacity(gExtra, uv) < 0.5) discard;
     if (gFlags & 1)
     {
-        float4 c = gBase.SampleLevel(sLinearWrap, i.uv, 0);
+        float4 c = gBase.SampleLevel(sLinearWrap, uv, 0);
         base = lerp(base, Unpremultiply(c).rgb, saturate(c.a));
     }
-    float rough = (gFlags & 2) ? Data(gRough, i.uv, 0.5).r : 0.5;
-    float metal = (gFlags & 4) ? Data(gMetal, i.uv, 0.0).r : 0.0;
-    float ao = (gFlags & 32) ? Data(gAO, i.uv, 1.0).r : 1.0;
+    float rough = (gFlags & 2) ? Data(gRough, uv, 0.5).r : 0.5;
+    float metal = (gFlags & 4) ? Data(gMetal, uv, 0.0).r : 0.0;
+
+    float ao = (gFlags & 32) ? Data(gAO, uv, 1.0).r : 1.0;
     float3 emissive = 0;
     if (gFlags & 16)
     {
-        float4 c = gEmissive.SampleLevel(sLinearWrap, i.uv, 0);
+        float4 c = gEmissive.SampleLevel(sLinearWrap, uv, 0);
         emissive = c.rgb;  // premultiplied linear = color * coverage
     }
     if (gFlags & (8 | 64))
     {
         // Tangent frame from screen-space derivatives (no vertex tangents needed).
-        float3 tn = (gFlags & 8) ? Data(gNormal, i.uv, float3(0.5, 0.5, 1.0)) * 2.0 - 1.0 : float3(0, 0, 1);
+        float3 tn = (gFlags & 8) ? Data(gNormal, uv, float3(0.5, 0.5, 1.0)) * 2.0 - 1.0 : float3(0, 0, 1);
         if (gFlags & 64)
         {
             // Height: central differences one texel apart, added to the normal's slope.
             uint hw, hh;
             gHeight.GetDimensions(hw, hh);
             float2 t = 1.0 / float2(hw, hh);
-            float dhdu = (Data(gHeight, i.uv + float2(t.x, 0), 0.5).r - Data(gHeight, i.uv - float2(t.x, 0), 0.5).r) * 0.5;
-            float dhdv = (Data(gHeight, i.uv + float2(0, t.y), 0.5).r - Data(gHeight, i.uv - float2(0, t.y), 0.5).r) * 0.5;
-            tn = normalize(float3(tn.xy - float2(dhdu, dhdv) * kBumpStrength * tn.z, tn.z));
+            float dhdu = (MaterialHeight(uv + float2(t.x, 0)) - MaterialHeight(uv - float2(t.x, 0))) * 0.5;
+            float dhdv = (MaterialHeight(uv + float2(0, t.y)) - MaterialHeight(uv - float2(0, t.y))) * 0.5;
+            float2 strength = (gFlags & 512) ? gPom.x * float2(hw, hh) : kBumpStrength.xx;
+            tn = normalize(float3(tn.xy - float2(dhdu, dhdv) * strength * tn.z, tn.z));
         }
-        float3 dp1 = ddx(i.world), dp2 = ddy(i.world);
-        float2 duv1 = ddx(i.uv), duv2 = ddy(i.uv);
         float3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);
         float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
         float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
         float inv = rsqrt(max(max(dot(T, T), dot(B, B)), 1e-20));
         n = normalize(T * (inv * tn.x) + B * (inv * tn.y) + n * tn.z);
+    }
+    // Both modes use the clipping volume in object space. No receiver UVs
+    // are modified. Mesh exports use this same frame to cut each triangle.
+    for (uint slot = 0; slot < gOpts.w; ++slot) {
+        uint j = 7 * slot;
+        float4 center = gDecals[j], axis = gDecals[j + 1];
+        float3 delta = i.world - center.xyz;
+        if (abs(dot(delta, axis.xyz)) > center.w || dot(i.nrm, axis.xyz) <= 0.001) continue;
+        float4 u = gDecals[j + 2], vAxis = gDecals[j + 3];
+        float2 local = float2(dot(delta, u.xyz), dot(delta, vAxis.xyz)) + 0.5;
+        if (any(local < 0.0) || any(local > 1.0)) continue;
+        float4 relief = gDecals[j + 6];
+        float4 tiles = gDecals[j + 5];
+        float2 span = gDecals[j + 4].zw;
+        float extent = vAxis.w;
+        float2 dx = float2(dot(dp1, u.xyz), dot(dp1, vAxis.xyz));
+        float2 dy = float2(dot(dp2, u.xyz), dot(dp2, vAxis.xyz));
+        float lod = log2(max(1.0, max(length(dx), length(dy)) * extent));
+        if (inspection == 0 && relief.x > 0.0 && relief.w >= 0.0)
+            local = PomUV(local, v, dx, dy, px, py, relief, tiles.w, span, extent);
+        float4 pixel = DecalMap(u.w, tiles.w, local, span, extent, lod);
+        float coverage = pixel.a * axis.w;
+        if (coverage <= 0.0) continue;
+        base = lerp(base, SrgbToLinear(pixel.rgb), coverage);
+        float3 orm = float3(ao, gDecals[j + 4].xy);
+        if (tiles.y >= 0) orm = DecalMap(tiles.y, tiles.w, local, span, extent, lod).rgb;
+        ao = lerp(ao, orm.r, coverage);
+        rough = lerp(rough, orm.g, coverage);
+        metal = lerp(metal, orm.b, coverage);
+        if (tiles.z >= 0) emissive += SrgbToLinear(DecalMap(tiles.z, tiles.w, local, span, extent, lod).rgb) * coverage;
+        if (tiles.x >= 0) {
+            float3 tn = DecalMap(tiles.x, tiles.w, local, span, extent, lod).rgb * 2.0 - 1.0;
+            float3 geo = normalize(i.nrm);
+            float3 tangent = normalize(u.xyz - geo * dot(geo, u.xyz));
+            float3 up = cross(tangent, geo);
+            float3 mapped = tangent * tn.x + up * tn.y + geo * tn.z;
+            n = normalize(lerp(n, mapped, coverage));
+        }
     }
     rough = clamp(rough, 0.03, 1.0);
     float3 diffColor = base * (1.0 - metal);
@@ -235,7 +382,7 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
         else if (vm == 4) o = (gFlags & 8) ? Data(gNormal, i.uv, float3(0.5, 0.5, 1.0)) : float3(0.5, 0.5, 1.0);
         else if (vm == 5) o = LinearToSrgb(saturate(emissive));
         else if (vm == 6) o = float3(ao, ao, ao);
-        else o = (gFlags & 64) ? Data(gHeight, i.uv, 0.5).rrr : float3(0.5, 0.5, 0.5);
+        else o = (gFlags & 64) ? MaterialHeight(i.uv).rrr : float3(0.5, 0.5, 0.5);
         return float4(o, 1.0);
     }
     return float4(LinearToSrgb(saturate(col)), 1.0);

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.0-alpha.20261213] - 2026-12-13
+<!-- cyinstaller: severity=recommended -->
+### Added
+- Projected and mesh decals in Paint 3D, with editable placement, MeshShade exchange and glTF/OBJ export.
+- Parallax occlusion mapping for materials and decals, with filtered height sampling and adaptive intersection refinement.
+- Opaque PBR export, shared parent materials, editable instances and a standalone HLSL node in the Unreal integration.
+- API explorer and shared discovery, validation and execution for the editor, MCP, CLI and plugin SDKs.
+### Compatibility
+- Keep a backup of projects before saving decals in the new format. Standard glTF viewers use PBR textures without dynamic parallax.
+
 ## [0.1.0-alpha.20261205] - 2026-12-05
 <!-- cyinstaller: severity=recommended -->
 
