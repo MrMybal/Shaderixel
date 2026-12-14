@@ -6,7 +6,7 @@
 cbuffer Root : register(b0)
 {
     uint2 gSize;
-    uint gFlags;        // 1 normal, 2 height, 4 external linear POM map (independent resolution)
+    uint gFlags;        // 1 normal, 2 height, 4 external linear POM map, 8 repeated UVs
     float gStrength;
 };
 
@@ -16,9 +16,14 @@ RWTexture2D<float4> gOut : register(u0);
 
 float3 Visual(Texture2D<float4> t, int2 p, float3 def)
 {
-    p = clamp(p, int2(0, 0), int2(gSize) - 1);
+    p = (gFlags & 8) ? (p + int2(gSize)) % int2(gSize) : clamp(p, int2(0, 0), int2(gSize) - 1);
     float4 c = t.Load(int3(p, 0));
     return lerp(def, LinearToSrgb(saturate(Unpremultiply(c).rgb)), saturate(c.a));
+}
+
+float Height(float2 uv)
+{
+    return (gFlags & 8) ? gHeight.SampleLevel(sLinearWrap, uv, 0).r : gHeight.SampleLevel(sLinearClamp, uv, 0).r;
 }
 
 [numthreads(8, 8, 1)]
@@ -34,8 +39,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float2 uv = (float2(p) + 0.5) / float2(gSize);
         float2 texel = 1.0 / float2(w,h);
         float2 dx = float2(texel.x, 0), dy = float2(0, texel.y);
-        float2 slope = float2(gHeight.SampleLevel(sLinearClamp, uv+dx, 0).r - gHeight.SampleLevel(sLinearClamp, uv-dx, 0).r,
-                              gHeight.SampleLevel(sLinearClamp, uv+dy, 0).r - gHeight.SampleLevel(sLinearClamp, uv-dy, 0).r);
+        float2 slope = float2(Height(uv+dx) - Height(uv-dx), Height(uv+dy) - Height(uv-dy));
         n.xy -= slope * (0.5 * gStrength * n.z) / texel;
     }
     else if (gFlags & 2)

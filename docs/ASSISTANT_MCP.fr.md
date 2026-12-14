@@ -51,6 +51,8 @@ Dans les profils Local contrôlé et Protégé, le chat, le CLI et MCP appliquen
 
 Dans **Plugins > Explorateur API**, recherchez une fonction, ouvrez ses schémas, modifiez les arguments JSON puis choisissez **Vérifier** ou **Exécuter**. Le MCP, le CLI, les actions et les clients C/C++ et Python utilisent le même registre. Les identifiants historiques et les alias courts désignent la même opération.
 
+- Vérifiez le chemin de l’exécutable associé au PID avec `ShaderixelCli.exe instances` et le gestionnaire de processus. Utilisez l’application et le CLI de la même installation. Lancez `ShaderixelCli.exe --instance PID invoke api.status` avant un lot. Le test attend une réponse du thread de l’éditeur pendant cinq secondes. En cas de `NotReady`, vérifiez le PID et réessayez avant de créer un projet. Un simple `list` ne vérifie que le registre.
+- `operationCount` donne le nombre d’opérations distinctes et `aliasCount` celui des noms supplémentaires. `total` et `countsByKind` tiennent compte des filtres avant pagination. Avec `kind: "all"`, les contrôles peuvent changer en fonction du document et de l’indexation. Pour découvrir les outils via MCP, utilisez `cy_tools_search`, puis `cy_tools_describe`.
 - `api.catalog` énumère par défaut les opérations. Utilisez `kind` avec `menu`, `panel`, `control`, `tool`, `action`, `effect`, `brush`, `material`, `function` ou `all`. `query` filtre le texte. Passez `nextOffset` comme nouvel `offset` jusqu’à sa disparition. Le plafond de `limit` est de 100. Attendez la fin de `indexing` pour les menus et panneaux.
 - Chaque ligne fournit `operation` et une première version de `arguments`. Consultez `api.describe` avec `operation` pour les champs requis, les résultats et les droits. `api.check` contrôle les arguments et le profil MCP sans exécuter. L’existence d’un fichier et la compatibilité avec le document sont vérifiées à l’exécution.
 - Les outils, les commandes d’action comme `action.rotate`, les pointes, les matériaux et les fonctions de bibliothèque ont des appels directs. Pour un menu, `ui.activate` déclenche la commande. Pour un panneau ou un contrôle, il le révèle. Les réglages accessibles uniquement dans l’interface se manipulent ensuite avec `ui.state` et `ui.input`. Un dialogue système peut demander une intervention locale.
@@ -105,6 +107,25 @@ Les plugins Python lancés par Shaderixel utilisent le [client Python externe](.
 '{"points":[[0.43,0.5],[0.57,0.5]]}' | .\ShaderixelCli.exe invoke shaderixel.paint3d_stroke -
 ```
 
+### Contrôler le relief avant un export en série
+
+Avec `paint3d.new`, utilisez `mesh: "file"` et `preserveUvs: true` pour un motif répété au-delà de la tuile 0–1. Cela désactive le regroupement automatique en atlas. Les options `autoUv`, `perTile` et `tileResolutions` sont alors incompatibles. Pour plusieurs tuiles UDIM distinctes, gardez le réglage par défaut. Vérifiez `uv.min`, `uv.max` et `uv.addressing` dans `paint3d.info` après import.
+
+`paint3d.preview` rend une image PNG sans l’interface et restitue la caméra, l’exposition, les UV et le POM dans `settings`. Le rendu raster utilise la qualité 0 ou 1 et accepte de 64 à 4096 pixels par dimension. Les réglages de la vue interactive sont restaurés. `parallax: false` désactive le décalage des UV du support et des décalques en gardant les normales. La comparaison dans Unreal reste utile pour contrôler le parent et la compression des textures.
+
+```powershell
+# $cli désigne le CLI installé et $sessionId le PID vérifié dans instances.
+$vue = @{ width = 1280; height = 720; yaw = 1.04; pitch = 0.32; exposure = 0; quality = 1 }
+foreach ($actif in $false, $true) {
+    $vue.parallax = $actif
+    $capture = $vue | ConvertTo-Json -Compress | & $cli --instance $sessionId invoke paint3d.preview - | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw "Échec de la capture" }
+    & $cli --instance $sessionId download $capture.reference.uri "$PWD/grille-$actif.png"
+}
+```
+
+Le CLI et MCP renvoient une référence privée à télécharger dans la même session. Les plugins locaux reçoivent `file` dans leur espace de travail.
+
 ### Décalques et relief POM
 
 **Fichier > Publier un décalque MeshShade** aplatit le composite actuel en PNG RGBA. Choisissez un dossier neuf. Les cartes facultatives sont copiées. Le fichier `Decal.decal.json` suit `MeshShade.Decal.1`. Il conserve l’alpha droit et une opacité séparée. Les normales DirectX sont converties en +Y. ORM contient l’occlusion, la rugosité et le métal. La couleur et l’émission sont en sRGB. Une hauteur produit en plus `Decal.sxdecal.json` pour les clients Shaderixel qui prennent en charge le POM.
@@ -129,7 +150,9 @@ print(call("paint3d.export_unreal", {"folder": "D:/Exports/Essai01"}))
 ```
 
 - `decal.list` donne les identifiants, les réglages et le repère du modèle. La position source avant conversion OBJ vaut `center / srcScale + srcCenter`. Les dimensions sont totales, la rotation est en degrés horaires. `decal.update` accepte aussi `index` à partir de zéro, `enabled`, `path`, `heightMap` et `pom`. `decal.delete` est annulable.
-- `decal.publish` publie depuis le composite. `decal.export` exporte la pile visible, les préréglages et les PNG mutualisés, le manifeste `.sxdecals.json`, les OBJ et les glTF. `paint3d.export_unreal` ajoute le support et ses textures au paquet `.sxmat.json`. Chaque appel attend un nouveau dossier absolu dans `folder`.
+- `decal.publish` publie depuis le composite. `decal.export` exporte la pile visible, les préréglages et les PNG mutualisés, le manifeste `.sxdecals.json`, les OBJ et les glTF. Ces deux opérations attendent un nouveau dossier absolu dans `folder`.
+- `paint3d.export_unreal` accepte un dossier absolu absent ou vide. Un fichier ou un dossier occupé provoque `AlreadyExists`, un chemin relatif `InvalidParameters` et un échec d’écriture `WriteFailed`. Pour conserver les exports précédents, passez `onConflict: "newRevision"` et lisez les chemins `folder` et `manifest` retournés. La première révision libre porte le suffixe `_2`, puis `_3` et ainsi de suite.
+- Pour habiller un maillage déjà assemblé, passez `materialOnly: true`. Affectez l’instance au bon emplacement de matériau dans Unreal. L’export exclut alors l’OBJ et les décalques. Contrôlez `expectedParent`, `normalConvention`, `uv` et `warnings` dans la réponse, puis le parent effectivement chargé dans le journal Unreal.
 - Réglez le POM du support dans **Calques 3D** ou via `paint3d.pom`. Un `heightMap` vide rétablit le canal Hauteur du projet. Les décalques utilisent leur propre carte. Le rouge est linéaire, le blanc représente le sommet et le gris moyen le plan de référence. `scale` donne la profondeur en UV de 0 à 0,25. Les bornes de pas vont de 2 à 64. Commencez vers 0,02 avec des biseaux progressifs. Une hauteur binaire très contrastée accentue les cassures à angle rasant.
 - L’aperçu PBR raster accepte 32 décalques, des fichiers de 32 Mo et des images de 4096 × 4096 maximum par carte. Les tuiles filtrées de l’aperçu font 1024, 512 ou 256 pixels selon le nombre de cartes distinctes. Les PNG exportés gardent la résolution d’origine. La vue de rendu par lancer de rayons utilise un autre chemin. Le POM modifie les UV et laisse la silhouette géométrique intacte.
 - Le [plugin Unreal](../unreal/ShaderixelLink/README.md) reconstruit les deux types. Le [script MeshShade](../sdk/examples/meshshade_decals.py) convertit un paquet complet en scène MeshShade et peut produire un GLB avec `--exchange`. Placez le dossier `bin/resources` de MeshShade dans `PYTHONPATH` et passez au script le chemin de `meshshade-cli`, le `.sxmat.json` puis le nouveau `.meshshade`. Le projet MeshShade conserve les références aux PNG. Le GLB embarque les marquages statiques. Les clients glTF peuvent lire la hauteur et ses réglages dans `material.extras.shaderixelPom` des glTF individuels.

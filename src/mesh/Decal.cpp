@@ -6,6 +6,28 @@
 
 namespace sx {
 
+MaterialUVs::MaterialUVs(const MeshData& mesh) {
+    if (mesh.vertices.empty()) return;
+    low = high = mesh.vertices.front().uv;
+    for (const auto& v : mesh.vertices) {
+        low.x = std::min(low.x, v.uv.x);
+        low.y = std::min(low.y, v.uv.y);
+        high.x = std::max(high.x, v.uv.x);
+        high.y = std::max(high.y, v.uv.y);
+    }
+    constexpr float epsilon = 1e-6f;
+    outside = low.x < -epsilon || low.y < -epsilon || high.x > 1+epsilon || high.y > 1+epsilon;
+}
+
+Json MaterialUVs::Describe() const {
+    Json j = Json::Object();
+    j["min"].Push(low.x); j["min"].Push(low.y);
+    j["max"].Push(high.x); j["max"].Push(high.y);
+    j["outside01"] = outside;
+    j["addressing"] = outside ? "repeat" : "bounded";
+    return j;
+}
+
 Json PomProperties(const PomSettings& p) {
     Json j = Json::Object();
     j["enabled"] = p.enabled;

@@ -8,6 +8,7 @@
 // writes the requested outputs and result.json, which the plugin reimports. "Direct" sends them
 // by itself a moment after each change (the plugin polls result.json), without saving the project.
 #include "ui/App.h"
+#include "core/AppPaths.h"
 
 #ifdef _WIN32
 #include <ShlObj.h>
@@ -118,10 +119,30 @@ void WriteSolidPng(const std::string& path, u8 r, u8 g, u8 b) {
 }  // namespace
 
 void App::InitLink() {
+    // Automation must never consume the interactive inbox or register a temporary binary.
+    if (Automated() || aiTest || GetEnvironmentVariableA("SHADERIXEL_LINK_DISABLE", nullptr, 0)) return;
     std::error_code ec;
+#ifdef _WIN32
+    // A local development build shares the user's default data directory.
+    // Leave it to the registered installation when both receipts agree.
+    const auto& paths = AppPaths();
+    if (!paths.managed && !paths.portable) {
+        std::string bytes;
+        Json receipt;
+        const auto file = paths.data.parent_path() / "CyInstaller" / "apps" / CyInstallerAppId / "receipt.json";
+        if (ReadTextFile(PathUtf8(file), bytes) && Json::Parse(bytes, receipt) && receipt["app_id"].S() == CyInstallerAppId) {
+            const auto root = Utf8Path(receipt["install_dir"].S());
+            if (root.is_absolute() && fs::is_regular_file(root / "Shaderixel.exe", ec) &&
+                !fs::equivalent(root, paths.root, ec) && !ec) {
+                Json local;
+                if (ReadTextFile(PathUtf8(root / "_cyinstall" / "app-install.json"), bytes) && Json::Parse(bytes, local) &&
+                    local["app_id"].S() == CyInstallerAppId && fs::equivalent(root, Utf8Path(local["install_dir"].S()), ec)) return;
+            }
+        }
+    }
+#endif
     fs::create_directories(Utf8Path(LinkDir() + "/inbox"), ec);
     // This instance accepts sessions through the inbox (the plugin checks the process is alive).
-    if (demoMode || testEffects) return;
     Json j = Json::Object();
     j["pid"] = (u32)GetCurrentProcessId();
     j["exe"] = ExeDir() + "/Shaderixel.exe";

@@ -163,6 +163,7 @@ std::array<gpu::ReadbackPtr,4> App::ReadSetNormals8(DocView& v, const std::vecto
     auto* height = ChannelTexture(v,PbrChannel::Height);
     const auto& pom = d.S().pom;
     const bool overrideHeight = exportWholeTexture && v.mesh && pom.enabled && pom.heightMap && pom.scale > 0;
+    const bool repeatUVs = exportWholeTexture && v.mesh && pom.enabled && MaterialUVs(v.mesh->data).outside;
     if (overrideHeight) {
         PrepareDecals(v);
         height = v.mesh->pomHeight.get();
@@ -173,7 +174,7 @@ std::array<gpu::ReadbackPtr,4> App::ReadSetNormals8(DocView& v, const std::vecto
     for (int variant : variants) {
         auto* t = (variant & 1) ? normal : nullptr;
         auto baked = (overrideHeight || (variant & 2)) && height
-            ? v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height(),overrideHeight ? pom.scale : 0.f) : nullptr;
+            ? v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height(),overrideHeight ? pom.scale : 0.f,repeatUVs) : nullptr;
         if (baked) t = baked.get();
         if (t) out[variant] = v.renderer.ExportRGBA8(*ctx,t);
     }

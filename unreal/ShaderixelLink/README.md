@@ -17,9 +17,11 @@ If your package contains source only, copy `Unreal/Sources/ShaderixelLink` into
 the `Plugins` folder of a C++ Unreal project, then build the project's Editor
 target for your engine version.
 
-The plugin automatically locates the most recently launched Shaderixel executable
-on the computer. To select it manually, open **Project Settings > Plugins >
-Shaderixel Link > Executable Path**.
+On Windows the plugin checks the CyInstaller receipt against the installation's
+local receipt. It falls back to the last registered executable if no installation
+is found. To override discovery, open **Project Settings > Plugins > Shaderixel
+Link > Executable Path**. The `SHADERIXEL_LINK_EXE` environment variable takes
+precedence over that setting. An existing session must match the chosen path.
 
 ## Usage
 
@@ -93,9 +95,21 @@ with relative paths to the decals. Keep the subdirectory next to the manifest.
 Enable **Parallax occlusion mapping (POM)** in the 3D Layers panel for the
 receiver or in a decal's own settings. The receiver can use the live Height
 channel or an external height map. Each decal needs its own height map. The
-default POM parent is `M_ShaderixelPBR_POM_HQ`. Existing user-specified parents
-are respected. A custom parent must implement the same UV adjustment and
+default POM parent is `M_ShaderixelPBR_POM_HQ` for the unit tile. With
+`uv.addressing` set to `repeat`, the importer uses `M_ShaderixelPBR_POM_Tiled`
+so the ray can cross tile boundaries. Decal rays stay within their atlas
+region. On OBJ import, use `paint3d.new` with `preserveUvs: true` to keep
+repeated coordinates out of the automatic UDIM atlas. Re-export older
+packages to include the addressing mode. A custom parent takes priority
+and must implement the same UV adjustment and
 expose `Height`, `POMScale`, `POMMinSteps` and `POMMaxSteps`.
+
+Use `paint3d.export_unreal` with `materialOnly: true` to import just the
+textures and material instance. Assign that instance to the existing mesh
+section. The manifest records the predicted parent in `material.expectedParent`.
+Check the Unreal Output Log for `Shaderixel import` to verify the actual parent.
+The plugin enables full-precision UVs for meshes imported with POM. When you
+reuse an existing mesh, check its UV precision if the pattern drifts between tiles.
 
 The [Custom expression](Source/ShaderixelLink/Private/ShaderixelPom.h) is
 embedded in the generated material. Its inputs use a linear red channel and

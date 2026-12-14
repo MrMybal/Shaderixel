@@ -21,6 +21,9 @@ namespace sx {
 namespace {
 
 using cymcp::LocalAccessProfile;
+bool IsPngOperation(const std::string& id) {
+    return id == "shaderixel.render" || id == "shaderixel.ui_capture" || id == "shaderixel.paint3d_preview";
+}
 constexpr McpAccessOption accessOptions[] = {
     {LocalAccessProfile::free, "free", "Free"},
     {LocalAccessProfile::local_controlled, "local_controlled", "Local contrôlé"},
@@ -139,12 +142,12 @@ struct AiBridge::Sdk {
         call.op = name;
         call.params = FromSdk(arguments);
         std::shared_ptr<RenderWorkspace> render;
-        if (name == "shaderixel.render" || name == "shaderixel.ui_capture") {
+        if (IsPngOperation(name)) {
             if (state.empty()) throw cymcp::Error("FileError", "Private result directory is unavailable");
             render = std::make_shared<RenderWorkspace>();
             render->directory = state / "work" / cymcp::random_token(16);
             cymcp::private_directory(render->directory);
-            call.params["file"] = "render.png";
+            if (name == "shaderixel.render") call.params["file"] = "render.png";
             call.workspace = cymcp::path_utf8(render->directory);
         }
         call.cancelled = [cancellation] {
@@ -158,7 +161,12 @@ struct AiBridge::Sdk {
             promise->set_value(std::move(result));
         };
         if (!host.Queue(std::move(call))) throw cymcp::Error("Busy", "Shaderixel is closing or its operation queue is full");
-        while (future.wait_for(20ms) != std::future_status::ready) cancellation.check();
+        const auto probeDeadline = cymcp::Clock::now() + 5s;
+        while (future.wait_for(20ms) != std::future_status::ready) {
+            cancellation.check();
+            if (name == "shaderixel.api_status" && cymcp::Clock::now() >= probeDeadline)
+                throw cymcp::Error("NotReady", "Le thread de l’éditeur n’a pas répondu en 5 s. Vérifiez le PID et réessayez.");
+        }
         const auto reply = future.get();
         if (!reply.errorCode.empty()) throw cymcp::Error(reply.errorCode, reply.errorMessage);
         if (!render) return ToSdk(reply.result.IsObject() ? reply.result : Json::Object());
@@ -175,7 +183,9 @@ struct AiBridge::Sdk {
             }
             if (!file.eof()) throw cymcp::Error("FileError", "Shaderixel could not read its PNG export");
         }, "image/png", storageContext, true);
-        return {{"width", reply.result["width"].I()}, {"height", reply.result["height"].I()}, {"reference", reference}};
+        cymcp::Json image = {{"width", reply.result["width"].I()}, {"height", reply.result["height"].I()}, {"reference", reference}};
+        if (reply.result.Has("settings")) image["settings"] = ToSdk(reply.result["settings"]);
+        return image;
     }
 };
 
@@ -335,10 +345,11 @@ void AiBridge::Register(AiOperation op) {
     try {
         const auto output = op.outputSchema.IsObject() ? ToSdk(op.outputSchema) : OutputSchema(id);
         // SDK calls receive local capture paths. MCP wraps those files in resource references.
-        if (id == "shaderixel.render" || id == "shaderixel.ui_capture") {
+        if (IsPngOperation(id)) {
             op.remoteOutput = FromSdk(output);
             op.outputSchema = FromSdk({{"type", "object"}, {"properties", {{"file", {{"type", "string"}}},
                 {"width", {{"type", "integer"}}}, {"height", {{"type", "integer"}}}}}});
+            if (id == "shaderixel.paint3d_preview") op.outputSchema["properties"]["settings"] = op.remoteOutput["properties"]["settings"];
         } else if (!op.outputSchema.IsObject()) op.outputSchema = FromSdk(output);
         cymcp::Operation operation{id, op.description, ToSdk(op.inputSchema), output,
             !op.write, [this, id](const cymcp::Json& args, const cymcp::CallContext& c) { return sdk->Invoke(id, args, c); }};

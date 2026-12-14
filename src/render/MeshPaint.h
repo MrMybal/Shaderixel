@@ -41,6 +41,7 @@ struct MeshScene {
     gpu::TexturePtr pomHeight;
     PngMap pomSource;
     float4 pomParams;
+    bool repeatMaterialUV = false;
     gpu::TexturePtr decalAtlas;
     std::vector<std::shared_ptr<const std::vector<u8>>> decalImages;
     std::vector<float4> decalParams;

@@ -4,32 +4,84 @@
 #include "mesh/Decal.h"
 #include <filesystem>
 #include <fstream>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 namespace sx::decalio {
 namespace fs = std::filesystem;
 
-// Stage all files together. Never modify a partially populated or existing destination.
+// Validate the destination twice. Only publish a complete sibling directory.
 struct Package {
     fs::path dest, scratch;
-    explicit Package(const fs::path& out) : dest(out) {}
+    std::string code = "WriteFailed", message = "Création du dossier temporaire impossible";
+    bool emptyAllowed = false;
+    explicit Package(const fs::path& out) : dest(out) {
+        while (!dest.empty() && dest != dest.root_path() && dest.filename().empty()) dest = dest.parent_path();
+    }
     Package(const Package&) = delete;
     Package& operator=(const Package&) = delete;
     ~Package() { std::error_code ec; if (!scratch.empty()) fs::remove_all(scratch, ec); }
-    bool Begin() {
+    bool Fail(const char* type, const std::string& reason) {
+        code = type;
+        message = reason;
+        return false;
+    }
+    bool Available(bool allowEmpty) {
         std::error_code ec;
-        if (!dest.is_absolute() || dest.filename().empty() || fs::exists(dest, ec) || ec) return false;
+        auto status = fs::symlink_status(dest, ec);
+        if (status.type() == fs::file_type::not_found) return true;
+        if (ec) return Fail("WriteFailed", "Destination inaccessible");
+        if (!fs::is_directory(status)) return Fail("AlreadyExists", "Un fichier ou un lien occupe la destination");
+        if (allowEmpty && fs::is_empty(dest, ec)) return true;
+        if (ec) return Fail("WriteFailed", "Lecture du dossier impossible");
+        return Fail("AlreadyExists", allowEmpty ? "Dossier non vide. Choisissez un dossier vide ou une nouvelle destination."
+                                               : "Ce dossier existe déjà.");
+    }
+    bool Begin(bool allowEmpty = false, bool newRevision = false) {
+        if (!dest.is_absolute() || dest.filename().empty() || dest.filename() == "." || dest.filename() == "..")
+            return Fail("InvalidParameters", "Chemin absolu vers un sous-dossier requis");
+        emptyAllowed = allowEmpty;
+        if (!Available(emptyAllowed)) {
+            if (!newRevision || code != "AlreadyExists") return false;
+            const auto base = dest;
+            emptyAllowed = false;
+            for (int i = 2; ; ++i) {
+                if (i > 10000) return Fail("AlreadyExists", "Aucune révision disponible");
+                dest = base;
+                dest += "_" + std::to_string(i);
+                if (Available(false)) break;
+                if (code != "AlreadyExists") return false;
+            }
+        }
+        std::error_code ec;
         const auto token = net::RandomToken(12);
-        if (token.empty()) return false;
         const auto path = dest.parent_path() / ("sx-decal-" + token);
-        if (!fs::create_directories(path, ec)) return false;
+        if (token.empty() || !fs::create_directories(path, ec))
+            return Fail("WriteFailed", "Création du dossier temporaire impossible");
         scratch = path;
         return true;
     }
     bool Publish() {
         std::error_code ec;
-        if (scratch.empty() || fs::exists(dest, ec) || ec) return false;
+        if (scratch.empty() || !Available(emptyAllowed)) return false;
+#ifdef _WIN32
+        // Windows cannot rename over an empty directory. _wrmdir only accepts
+        // empty directories, even if a concurrent writer just created a file.
+        const bool removeEmpty = emptyAllowed && fs::exists(dest, ec);
+        if (removeEmpty && _wrmdir(dest.c_str()) != 0) {
+            if (!Available(true)) return false;
+            return Fail("WriteFailed", "Dossier vide verrouillé ou inaccessible");
+        }
+#endif
         fs::rename(scratch, dest, ec);
-        if (ec) return false;
+        if (ec) {
+#ifdef _WIN32
+            if (removeEmpty) fs::create_directory(dest, ec);
+#endif
+            if (!Available(emptyAllowed)) return false;
+            return Fail("WriteFailed", "Publication du dossier impossible");
+        }
         scratch.clear();
         return true;
     }

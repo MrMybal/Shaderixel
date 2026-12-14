@@ -29,6 +29,37 @@ Json Camera(const MeshScene& mesh) {
     return r;
 }
 
+// Restore the interactive view even if preparing the preview throws.
+struct PreviewState {
+    MeshScene& s;
+    float yaw = s.yaw, pitch = s.pitch, distance = s.distance, fov = s.fov, exposure = s.post.exposure;
+    float3 target = s.target, pos = s.camPos;
+    Mat4 vp = s.viewProj;
+    bool ortho = s.ortho, wireframe = s.wireframe;
+    int quality = s.quality, channel = s.viewChannel;
+    gpu::TexturePtr color = std::move(s.color), depth = std::move(s.depth), ao = std::move(s.aoTex);
+    PostChain post = std::move(s.postChain);
+
+    ~PreviewState() {
+        s.yaw = yaw;
+        s.pitch = pitch;
+        s.distance = distance;
+        s.fov = fov;
+        s.post.exposure = exposure;
+        s.target = target;
+        s.camPos = pos;
+        s.viewProj = vp;
+        s.ortho = ortho;
+        s.wireframe = wireframe;
+        s.quality = quality;
+        s.viewChannel = channel;
+        s.color = std::move(color);
+        s.depth = std::move(depth);
+        s.aoTex = std::move(ao);
+        s.postChain = std::move(post);
+    }
+};
+
 Json ChannelNames(u32 mask) {
     Json result = Json::Array();
     for (size_t i = 0; i < std::size(channels); ++i) if (mask & (1u << i)) result.Push(channels[i]);
@@ -81,6 +112,7 @@ void App::RegisterAiPaint3D() {
             const auto& state = v->doc->S();
             Json r = Json::Object();
             r["mesh"] = mesh.name;
+            r["uv"] = MaterialUVs(mesh).Describe();
             r["vertices"] = static_cast<u32>(mesh.vertices.size());
             r["triangles"] = static_cast<u32>(mesh.indices.size() / 3);
             r["width"] = v->doc->Width(); r["height"] = v->doc->Height();
@@ -116,12 +148,13 @@ void App::RegisterAiPaint3D() {
             }
             for (int i = 0; i < MaterialPresetCount(); ++i) r["presets"].Push(MaterialPresetName(i));
             return AiResult::Ok(std::move(r));
-        }, Schema({{"camera", T("object")}, {"udims", T("array")}, {"materials", T("array")}, {"textureSets", T("array")}},
+        }, Schema({{"camera", T("object")}, {"uv", T("object")}, {"udims", T("array")}, {"materials", T("array")}, {"textureSets", T("array")}},
                   {"camera", "udims", "materials", "textureSets"})});
 
     bridge.Register({"shaderixel.paint3d_new", "Crée le même projet Paint 3D que le dialogue Nouveau. Accepte une primitive ou un fichier OBJ, FBX, GLTF/GLB, avec UV automatiques ou tuiles natives.",
         Schema({{"mesh", Enum({"sphere", "cube", "plane", "file"})}, {"path", T("string")}, {"name", T("string")},
                 {"resolution", Range("integer", 1024, 4096)}, {"autoUv", T("boolean")}, {"perTile", T("boolean")},
+                {"preserveUvs", T("boolean", "Fichier avec UV répétées. Conserve les UV sans générer d’atlas UDIM ni de tuiles par matériau.")},
                 {"tileResolutions", T("string")}, {"channels", T("array")}, {"basePreset", Range("integer", 0, 4096)}}),
         true, {"path"}, [this](const Json& p, const std::string&) {
             const auto mesh = p["mesh"].S("sphere");
@@ -142,6 +175,11 @@ void App::RegisterAiPaint3D() {
             options.autoUv = p["autoUv"].B();
             options.resolutionPerTile = p["perTile"].B();
             options.tileResolutions = p["tileResolutions"].S();
+            if (p["preserveUvs"].B()) {
+                if (mesh != "file" || options.autoUv || options.resolutionPerTile || !options.tileResolutions.empty())
+                    return AiResult::Fail("InvalidParameters", "preserveUvs requiert un fichier sans autoUv, perTile ni tileResolutions");
+                options.tileMode = 3;
+            }
             options.basePreset = p["basePreset"].I(1);
             if (options.basePreset >= MaterialPresetCount())
                 return AiResult::Fail("InvalidParameters", "Préréglage de matière inconnu");
@@ -167,31 +205,78 @@ void App::RegisterAiPaint3D() {
             return AiResult::Ok(std::move(r));
         }});
 
+    auto setCamera = [this](MeshScene& s, const Json& p) {
+        const char* presets[] = {"front", "back", "left", "right", "top", "bottom"};
+        const auto found = std::ranges::find(presets, p["preset"].S());
+        if (found != std::end(presets)) SetView3DPreset(s, static_cast<int>(found - std::begin(presets)));
+        s.yaw = Bounded(p["yaw"], s.yaw, -20, 20);
+        s.pitch = Bounded(p["pitch"], s.pitch, -1.5695f, 1.5695f);
+        s.distance = Bounded(p["distance"], s.distance, 0.2f, 50);
+        s.fov = Bounded(p["fov"], s.fov, 0.1f, 2.3f);
+        s.ortho = p["ortho"].B(s.ortho);
+        s.wireframe = p["wireframe"].B(s.wireframe);
+        s.quality = std::clamp(p["quality"].I(s.quality), 0, 2);
+        s.viewChannel = std::clamp(p["viewChannel"].I(s.viewChannel), 0, 16);
+        if (p.Has("target")) s.target = {p["target"].At(0).F(), p["target"].At(1).F(), p["target"].At(2).F()};
+    };
     bridge.Register({"shaderixel.paint3d_camera", "Règle la caméra orbitale de la vue 3D. Angles en radians. Utilisez un preset ou réglez la projection, le filaire, la qualité et le canal affiché.",
         Schema({{"preset", Enum({"front", "back", "left", "right", "top", "bottom"})}, {"yaw", Range("number", -20, 20)},
                 {"pitch", Range("number", -1.5695, 1.5695)}, {"fov", Range("number", 0.1, 2.3)}, {"distance", Range("number", 0.2, 50)},
                 {"target", T("array")}, {"ortho", T("boolean")}, {"wireframe", T("boolean")},
                 {"quality", Range("integer", 0, 2)}, {"viewChannel", Range("integer", 0, 16)}}),
-        true, {}, [this](const Json& p, const std::string&) {
+        true, {}, [this, setCamera](const Json& p, const std::string&) {
             auto* v = Active();
             if (!v || !v->mesh) return NoMesh();
             if (p.Has("target") && !Vector(p["target"], 3, -100, 100))
                 return AiResult::Fail("InvalidParameters", "target attend trois coordonnées finies");
             auto& s = *v->mesh;
-            const char* presets[] = {"front", "back", "left", "right", "top", "bottom"};
-            const auto found = std::ranges::find(presets, p["preset"].S());
-            if (found != std::end(presets)) SetView3DPreset(s, static_cast<int>(found - std::begin(presets)));
-            s.yaw = Bounded(p["yaw"], s.yaw, -20, 20);
-            s.pitch = Bounded(p["pitch"], s.pitch, -1.5695f, 1.5695f);
-            s.distance = Bounded(p["distance"], s.distance, 0.2f, 50);
-            s.fov = Bounded(p["fov"], s.fov, 0.1f, 2.3f);
-            s.ortho = p["ortho"].B(s.ortho);
-            s.wireframe = p["wireframe"].B(s.wireframe);
-            s.quality = std::clamp(p["quality"].I(s.quality), 0, 2);
-            s.viewChannel = std::clamp(p["viewChannel"].I(s.viewChannel), 0, 16);
-            if (p.Has("target")) s.target = {p["target"].At(0).F(), p["target"].At(1).F(), p["target"].At(2).F()};
+            setCamera(s, p);
             return AiResult::Ok(Camera(s));
         }});
+
+    bridge.Register({"shaderixel.paint3d_preview",
+        "Rendu raster Paint 3D hors écran sans interface. La caméra et l’exposition sont temporaires. "
+        "Comparer parallax=false et true pour isoler le décalage UV en conservant les normales. PNG privé et réglages effectifs.",
+        Schema({{"width", Range("integer", 64, 4096)}, {"height", Range("integer", 64, 4096)},
+                {"parallax", T("boolean", "Autorise le POM configuré du matériau et des décalques, par défaut true")},
+                {"exposure", Range("number", -12, 12)}, {"quality", Range("integer", 0, 1)},
+                {"preset", Enum({"front", "back", "left", "right", "top", "bottom"})},
+                {"yaw", Range("number", -20, 20)}, {"pitch", Range("number", -1.5695, 1.5695)},
+                {"distance", Range("number", 0.2, 50)}, {"fov", Range("number", 0.1, 2.3)},
+                {"target", T("array")}, {"ortho", T("boolean")}}),
+        false, {}, [this, setCamera](const Json& p, const std::string& workspace) {
+            auto* v = Active();
+            if (!v || !v->mesh) return NoMesh();
+            if (p.Has("target") && !Vector(p["target"], 3, -100, 100))
+                return AiResult::Fail("InvalidParameters", "target attend trois coordonnées finies");
+            auto& s = *v->mesh;
+            auto& renderer = v->renderer;
+            if (!renderer.MeshPrepare(*v->doc, *ctx, s))
+                return AiResult::Fail("NotReady", "Préparation du maillage en cours");
+            const auto w = p["width"].U(1024), h = p["height"].U(1024);
+            const bool parallax = p["parallax"].B(true);
+            PreviewState saved{s};
+            setCamera(s, p);
+            s.quality = std::min(s.quality, 1);
+            s.viewChannel = 0;
+            s.wireframe = false;
+            s.post.exposure = p["exposure"].F(saved.exposure);
+            auto material = GatherMaterial(*v);
+            auto* image = renderer.MeshRender(*ctx, s, material, w, h, parallax, true);
+            auto pixels = image && image->GetFormat() == gpu::Format::RGBA8 ? ctx->ReadbackTexture(image) : nullptr;
+            Json settings = Json::Object();
+            settings["camera"] = Camera(s);
+            settings["renderer"] = "raster";
+            settings["exposure"] = s.post.exposure;
+            settings["parallax"] = parallax;
+            settings["pom"] = PomProperties(v->doc->S().pom);
+            settings["pom"]["source"] = v->doc->S().pom.heightMap ? "image" : "channel";
+            settings["pom"]["active"] = parallax && s.pomParams.x > 0 &&
+                (s.pomHeight || material.tex[(int)PbrChannel::Height]);
+            settings["uv"] = MaterialUVs(s.data).Describe();
+            return CapturePng(pixels, workspace, std::move(settings));
+        }, Schema({{"width", T("integer")}, {"height", T("integer")}, {"reference", T("object")}, {"settings", T("object")}},
+                  {"width", "height", "reference", "settings"})});
 
     bridge.Register({"shaderixel.paint3d_environment", "Charge un environnement HDRI dans la vue 3D ou modifie son intensité, sa rotation et son arrière-plan.",
         Schema({{"path", T("string")}, {"intensity", Range("number", 0, 20)}, {"rotation", Range("number", -20, 20)},

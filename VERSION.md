@@ -2,6 +2,17 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.1.0-alpha.20261214 · Unreal export and POM previews
+
+- Unreal export accepts empty folders and can create a new revision without overwriting an earlier export. Material-only packages avoid duplicate geometry.
+- Paint 3D can preserve repeated UV coordinates on import. ShaderixelLink selects a tiled POM parent and uses full-precision UVs for meshes imported with POM.
+- `paint3d.preview` renders with and without parallax at fixed camera and exposure settings. It preserves normal maps and the interactive view.
+- `api.status` checks editor responsiveness before a batch. The catalog separates operations, aliases and interface entries.
+- On Windows, ShaderixelLink prefers the verified CyInstaller installation. Isolated tests leave its path intact.
+- To use the tiled POM parent, update the ShaderixelLink sources in your Unreal project, rebuild the plugin and re-export materials that use repeating UVs.
+
+[Release and SHA-256 checksums](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261214)
+
 ## 0.1.0-alpha.20261213 · Decals, parallax and shared API
 
 - Paint 3D now supports editable projected and mesh decals, project persistence, MeshShade exchange and glTF and OBJ export.

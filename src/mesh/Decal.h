@@ -18,6 +18,13 @@ struct PomSettings {
     }
 };
 Json PomProperties(const PomSettings& pom);
+// Coverage of the actual, possibly packed, UVs sent to the rasterizer and OBJ.
+struct MaterialUVs {
+    float2 low{}, high{};
+    bool outside = false;
+    explicit MaterialUVs(const MeshData& mesh);
+    Json Describe() const;
+};
 bool ReadPom(PomSettings& pom, const Json& json);
 struct SurfaceDecal {
     u32 id = 0;

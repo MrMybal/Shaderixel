@@ -154,7 +154,8 @@ float4 DecalMap(float tile, float cols, float2 uv, float2 invAtlas, float extent
 
 float MaterialHeight(float2 uv)
 {
-    return (gFlags & 512) ? gHeight.SampleLevel(sLinearClamp, uv, 0).r : Data(gHeight, uv, 0.5).r;
+    if (!(gFlags & 512)) return Data(gHeight, uv, 0.5).r;
+    return (gFlags & 1024) ? gHeight.SampleLevel(sLinearWrap, uv, 0).r : gHeight.SampleLevel(sLinearClamp, uv, 0).r;
 }
 
 float2 PomUV(float2 uv, float3 eye, float2 dx, float2 dy, float3 px, float3 py,
@@ -190,7 +191,7 @@ float2 PomUV(float2 uv, float3 eye, float2 dx, float2 dy, float3 px, float3 py,
     // projected decal cannot sample a neighbouring atlas cell or wrap its UVs.
     float2 room = max(min(uv, 1.0 - uv) - footprint * 0.5, 0.0);
     float2 guard = room / max(abs(ray) * 0.5, 1e-6);
-    ray *= saturate(min(guard.x, guard.y));
+    if (settings.w >= 0 || !(gFlags & 1024)) ray *= saturate(min(guard.x, guard.y));
     // Use the same height footprint for the entire ray. When the budget would
     // skip texels, filter the height field rather than skipping narrow crests.
     float traceTexels = length(ray * textureSize);
@@ -249,7 +250,7 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
     float3 px = dp1 - n * dot(n, dp1);
     float3 py = dp2 - n * dot(n, dp2);
     float2 uv = i.uv;
-    if (inspection == 0 && (gFlags & 64) && gPom.x > 0.0)
+    if (inspection == 0 && !(gFlags & 2048) && (gFlags & 64) && gPom.x > 0.0)
         uv = PomUV(uv, v, duv1, duv2, px, py, gPom, 1.0, 0.0, 1.0);
     if (inspection == 0 && (gFlags & 256) && MeshOpacity(gExtra, uv) < 0.5) discard;
     if (gFlags & 1)
@@ -305,7 +306,7 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
         float2 dx = float2(dot(dp1, u.xyz), dot(dp1, vAxis.xyz));
         float2 dy = float2(dot(dp2, u.xyz), dot(dp2, vAxis.xyz));
         float lod = log2(max(1.0, max(length(dx), length(dy)) * extent));
-        if (inspection == 0 && relief.x > 0.0 && relief.w >= 0.0)
+        if (inspection == 0 && !(gFlags & 2048) && relief.x > 0.0 && relief.w >= 0.0)
             local = PomUV(local, v, dx, dy, px, py, relief, tiles.w, span, extent);
         float4 pixel = DecalMap(u.w, tiles.w, local, span, extent, lod);
         float coverage = pixel.a * axis.w;

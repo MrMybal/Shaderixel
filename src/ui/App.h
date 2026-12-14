@@ -546,7 +546,7 @@ private:
     std::string exportUnrealDir;  // --export-unreal <folder>
     bool unrealDialog = false;
     Json UnrealSettings(Document& d);
-    std::string ExportForUnreal(DocView& v, const std::string& folder);  // returns the description path
+    std::string ExportForUnreal(DocView& v, const std::string& folder, bool materialOnly = false);
     void DrawUnrealExportDialog();
     void DrawLayoutSavePopup();
 
@@ -715,6 +715,7 @@ private:
     void RegisterAiParticleOps();
     void RegisterAiTextureExport();
     void RegisterAiInterface();
+    static AiResult CapturePng(const gpu::ReadbackPtr& pixels, const std::string& workspace, Json settings);
     void RegisterApi();
     void RegisterToolApi();
     void RegisterDecalApi();
@@ -1734,7 +1735,7 @@ private:
         bool autoUv = false;  // xatlas UVs at creation (meshes without usable UVs)
         bool resolutionPerTile = false;
         std::string tileResolutions; // optional "UDIM or material name = pixel size", one per line
-        int tileMode = 0;     // several materials: 0 a UV tile each when they overlap, 1 always, 2 keep the UVs
+        int tileMode = 0;     // 0 split overlaps, 1 split all, 2 keep material UVs, 3 skip all packing including UDIM
         bool skipPaintLayer = false;  // no "Peinture 1" (the caller adds its layers first)
     } p3dNew;
     struct {

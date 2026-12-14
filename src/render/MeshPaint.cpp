@@ -207,6 +207,7 @@ Rect MeshBrushRegion(const MeshScene& scene, const float4* dabs, size_t count, u
 
 bool Renderer::MeshPrepare(Document& doc, gpu::CommandContext& ctx, MeshScene& s) {
     if (!s.vb || s.gpuDirty) {
+        s.repeatMaterialUV = MaterialUVs(s.data).outside;
         s.vb = gpu::Dev().CreateBuffer(ctx, s.data.vertices.data(), s.data.vertices.size() * sizeof(MeshVertex), "MeshVB");
         s.ib = gpu::Dev().CreateBuffer(ctx, s.data.indices.data(), s.data.indices.size() * sizeof(u32), "MeshIB");
         s.gpuDirty = false;
@@ -274,12 +275,13 @@ bool Renderer::MeshPrepare(Document& doc, gpu::CommandContext& ctx, MeshScene& s
 }
 
 gpu::TexturePtr Renderer::BakeNormal(gpu::CommandContext& ctx, gpu::Texture* normal, gpu::Texture* height, u32 w, u32 h,
-                                     float linearMapDepth) {
+                                     float linearMapDepth, bool repeatUVs) {
     auto* k = Kernel("bake_normal.slang");
     if (!k) return nullptr;
     auto out = gpu::Dev().CreateTexture(w, h, gpu::Format::RGBA16F, "BakedNormal");
     struct { u32 w, h, flags; float strength; } root = {w, h, (normal ? 1u : 0u) | (height ? 2u : 0u), 32.0f};
     if (linearMapDepth > 0) { root.flags |= 4u; root.strength = linearMapDepth; }
+    if (repeatUVs) root.flags |= 8u;
     gpu::DispatchDesc d;
     d.pipeline = k;
     d.srv[0] = normal;
@@ -290,13 +292,15 @@ gpu::TexturePtr Renderer::BakeNormal(gpu::CommandContext& ctx, gpu::Texture* nor
     return out;
 }
 
-gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const MeshMaterial& material, u32 w, u32 h) {
+gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const MeshMaterial& material, u32 w, u32 h,
+                                   bool parallax, bool fixedTime) {
     if (!s.vb || w == 0 || h == 0) return nullptr;
     // Linear HDR target; the post-process (exposure, bloom, tone curve...) makes the display image.
     if (!s.color || s.color->Width() != w || s.color->Height() != h) {
         s.color = gpu::Dev().CreateTexture(w, h, gpu::Format::RGBA16F, "MeshView", gpu::UsageRenderTarget);
         s.depth = gpu::Dev().CreateTexture(w, h, gpu::Format::D32F, "MeshDepth");
     }
+    if (!s.color || !s.depth) return nullptr;
     gpu::GraphicsDesc gd;
     gd.colorFormats = {gpu::Format::RGBA16F};
     auto* p = MeshPipeline("mesh_view.slang", gd);
@@ -428,6 +432,8 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
         if (material.tex[c]) cb.flags |= 1u << c;
     }
     cb.pom = s.pomParams;
+    if (s.repeatMaterialUV) cb.flags |= 1024u;
+    if (!parallax) cb.flags |= 2048u; // Keep height-derived normals for A/B renders.
     if (s.pomHeight && cb.pom.x > 0) {
         d.srv[6] = s.pomHeight.get();
         cb.flags |= 64u | 512u;
@@ -512,7 +518,7 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
     // Channel views are display values: copied as they are.
     static const auto t0 = std::chrono::steady_clock::now();
     const float time = std::chrono::duration<float>(std::chrono::steady_clock::now() - t0).count();
-    gpu::Texture* out = s.postChain.Run(ctx, s.color.get(), false, s.viewChannel != 0, s.post, time);
+    gpu::Texture* out = s.postChain.Run(ctx, s.color.get(), false, s.viewChannel != 0, s.post, fixedTime ? 0.f : time);
     return out ? out : s.color.get();
 }
 

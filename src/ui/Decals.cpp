@@ -340,14 +340,17 @@ void App::RegisterDecalApi() {
             return result;
         }, Schema({{"path", T("string")}, {"native", T("string")}}, {"path"}), true});
     bridge.Register({"shaderixel.paint3d_export_unreal",
-        "Exporte le modèle et ses textures PBR avec les décalques visibles. Attend la fin des écritures avant de retourner le chemin .sxmat.json.",
-        Schema({{"folder", T("string", "Nouveau dossier absolu")}}, {"folder"}), true, {"folder"},
+        "Exporte le paquet Unreal dans un dossier absolu absent ou vide. Refuse tout écrasement. "
+        "onConflict=newRevision choisit un dossier voisin libre (_2, _3...). Retourne les chemins réellement publiés.",
+        Schema({{"folder", T("string", "Dossier absolu absent ou vide, hors racine")},
+                {"onConflict", Enum({"fail", "newRevision"})},
+                {"materialOnly", T("boolean", "Textures et instance seules, sans OBJ ni décalques")}}, {"folder"}), true, {"folder"},
         [this, active](const Json& p, const std::string&) {
             auto* v = active();
             if (!v) return AiResult::Fail("WrongMode", "Projet Paint 3D requis");
             auto pack = std::make_shared<decalio::Package>(Utf8Path(p["folder"].S()));
-            if (!pack->Begin()) return AiResult::Fail("WriteFailed", "Choisissez un nouveau dossier absolu");
-            auto file = ExportForUnreal(*v, PathUtf8(pack->scratch));
+            if (!pack->Begin(true, p["onConflict"].S() == "newRevision")) return AiResult::Fail(pack->code, pack->message);
+            auto file = ExportForUnreal(*v, PathUtf8(pack->scratch), p["materialOnly"].B());
             if (file.empty()) return AiResult::Fail("WriteFailed", statusMsg);
             AiResult result;
             result.done = false;
@@ -370,14 +373,26 @@ void App::RegisterDecalApi() {
                     if (!png.seekg(-8, std::ios::end).read(end, 8) || std::memcmp(end, "IEND\xae\x42\x60\x82", 8))
                         return fail(PathUtf8(path.filename()));
                 }
-                if (!pack->Publish()) return fail(PathUtf8(pack->dest));
+                if (!pack->Publish()) {
+                    out.errorCode = pack->code;
+                    out.errorMessage = pack->message;
+                    return true;
+                }
+                out.result["folder"] = PathUtf8(pack->dest);
+                out.result["materialOnly"] = manifest["materialOnly"];
+                out.result["expectedParent"] = manifest["material"]["expectedParent"];
+                out.result["normalConvention"] = manifest["material"]["normalConvention"];
+                out.result["uv"] = manifest["uv"];
+                out.result["warnings"] = manifest["warnings"];
                 out.result["manifest"] = PathUtf8(pack->dest / Utf8Path(file).filename());
                 if (manifest.Has("decalManifest"))
                     out.result["decals"] = PathUtf8(pack->dest / Utf8Path(manifest["decalManifest"].S()));
                 return true;
             };
             return result;
-        }, Schema({{"manifest", T("string")}, {"decals", T("string")}}, {"manifest"}), true});
+        }, Schema({{"manifest", T("string")}, {"decals", T("string")}, {"folder", T("string")},
+                   {"materialOnly", T("boolean")}, {"expectedParent", T("string")}, {"normalConvention", T("string")},
+                   {"uv", T("object")}, {"warnings", T("array")}}, {"manifest", "folder", "materialOnly", "uv"}), true});
     bridge.Register({"shaderixel.decal_export", "Exporte les décalques visibles dans un nouveau dossier. Préréglages MeshShade, PNG, volumes JSON et géométrie OBJ et glTF.",
         Schema({{"folder", T("string", "Nouveau dossier absolu")}}, {"folder"}), true, {"folder"},
         [this, active](const Json& p, const std::string&) {

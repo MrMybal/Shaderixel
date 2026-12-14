@@ -147,6 +147,37 @@ void App::PumpAiInterface() {
     if (!event.text.empty()) io.AddInputCharactersUTF8(event.text.c_str());
 }
 
+AiResult App::CapturePng(const gpu::ReadbackPtr& pixels, const std::string& workspace, Json settings) {
+    if (!pixels) return AiResult::Fail("NotReady", "Lecture GPU indisponible");
+    if (workspace.empty()) return AiResult::Fail("FileError", "Espace privé de capture indisponible");
+    const auto path = Utf8Path(workspace) / L"render.png";
+    AiResult pending;
+    pending.done = false;
+    pending.poll = [pixels, path, settings = std::move(settings)](AiResult& out) {
+        if (!pixels->ready) return false;
+        auto& data = pixels->data;
+        if (!pixels->width || !pixels->height || data.size() != static_cast<size_t>(pixels->width) * pixels->height * 4) {
+            out = AiResult::Fail("CaptureFailed", "Capture GPU incomplète");
+            return true;
+        }
+        for (size_t i = 3; i < data.size(); i += 4) data[i] = 255;
+        std::ofstream png(path, std::ios::binary | std::ios::trunc);
+        auto write = [](void* stream, void* bytes, int count) {
+            static_cast<std::ofstream*>(stream)->write(static_cast<char*>(bytes), count);
+        };
+        if (!png || !stbi_write_png_to_func(write, &png, pixels->width, pixels->height, 4, data.data(), pixels->width * 4) || !png.flush()) {
+            out = AiResult::Fail("WriteFailed", "Impossible d’encoder cette capture");
+        } else {
+            if (settings.IsObject()) out.result["settings"] = settings;
+            out.result["width"] = pixels->width;
+            out.result["height"] = pixels->height;
+            out.result["file"] = PathUtf8(path);
+        }
+        return true;
+    };
+    return pending;
+}
+
 void App::RegisterAiInterface() {
     using namespace ai;
     bridge.Register({"shaderixel.ui_state", "Observe les panneaux et contrôles visibles dans la fenêtre principale de Shaderixel. Les rectangles sont en pixels relatifs à la capture. query recherche aussi dans le catalogue des menus et panneaux.",
@@ -346,31 +377,7 @@ void App::RegisterAiInterface() {
             if (!pixels || pixels->ready) pixels = gpu::Dev().CaptureNextFrame();
             if (!pixels) return AiResult::Fail("NotReady", "Capture indisponible");
             aiUiCapture = pixels;
-            const auto path = Utf8Path(workspace) / L"render.png";
-            AiResult pending;
-            pending.done = false;
-            pending.poll = [pixels, path](AiResult& out) {
-                if (!pixels->ready) return false;
-                auto& data = pixels->data;
-                if (!pixels->width || !pixels->height || data.size() != static_cast<size_t>(pixels->width) * pixels->height * 4) {
-                    out = AiResult::Fail("CaptureFailed", "Capture GPU incomplète");
-                    return true;
-                }
-                for (size_t i = 3; i < data.size(); i += 4) data[i] = 255;
-                std::ofstream png(path, std::ios::binary | std::ios::trunc);
-                auto write = [](void* stream, void* bytes, int count) {
-                    static_cast<std::ofstream*>(stream)->write(static_cast<char*>(bytes), count);
-                };
-                if (!png || !stbi_write_png_to_func(write, &png, pixels->width, pixels->height, 4, data.data(), pixels->width * 4) || !png.flush()) {
-                    out = AiResult::Fail("WriteFailed", "Impossible d’encoder cette capture");
-                } else {
-                    out.result["width"] = pixels->width;
-                    out.result["height"] = pixels->height;
-                    out.result["file"] = PathUtf8(path);
-                }
-                return true;
-            };
-            return pending;
+            return CapturePng(pixels, workspace, {});
         }});
 
     bridge.Register({"shaderixel.documents", "Liste les onglets ouverts, leurs dimensions, leur état modifié et l’index de l’onglet actif.",

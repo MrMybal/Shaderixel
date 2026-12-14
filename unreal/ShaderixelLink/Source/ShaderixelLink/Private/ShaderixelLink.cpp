@@ -69,7 +69,7 @@ using FSxVec2 = FVector2D;
 
 // Static mesh from the OBJ written by Shaderixel (Y up, file units): Unreal X = -Z, Y = X, Z = Y, times Scale.
 UStaticMesh* BuildStaticMeshFromObj(const FString& ObjFile, const FString& PackagePath, const FString& AssetName, float Scale, UMaterialInterface* Material,
-	FString& Error)
+	FString& Error, bool bPreciseUVs = false)
 {
 	TArray<FString> Lines;
 	if (!FFileHelper::LoadFileToStringArray(Lines, *ObjFile))
@@ -145,6 +145,8 @@ UStaticMesh* BuildStaticMeshFromObj(const FString& ObjFile, const FString& Packa
 	FStaticMeshSourceModel& Src = Mesh->GetSourceModel(0);
 	Src.BuildSettings.bRecomputeNormals = false;
 	Src.BuildSettings.bRecomputeTangents = true;
+	// Half UVs lose fractions of a texel on repeated high-frequency height maps.
+	if (bPreciseUVs) Src.BuildSettings.bUseFullPrecisionUVs = true;
 	Src.BuildSettings.bGenerateLightmapUVs = true;
 	Src.BuildSettings.SrcLightmapIndex = 0;
 	Src.BuildSettings.DstLightmapIndex = 1;
@@ -477,11 +479,14 @@ bool FShaderixelLink::Launch(const FString& SessionFile)
 {
 	// Automated tests: a separate, minimized Shaderixel with extra arguments (never the user's instance).
 	const FString TestArgs = FPlatformMisc::GetEnvironmentVariable(TEXT("SHADERIXEL_LINK_TEST_ARGS"));
+	const FString Exe = FindExecutable();
 	// A running Shaderixel takes the session from its inbox.
 	if (TSharedPtr<FJsonObject> Inst = TestArgs.IsEmpty() ? LoadJson(FPaths::Combine(LinkDir(), TEXT("instance.json"))) : nullptr)
 	{
 		const uint32 Pid = (uint32)Inst->GetNumberField(TEXT("pid"));
-		if (Pid && FPlatformProcess::IsApplicationRunning(Pid))
+		FString RunningExe;
+		if (!Exe.IsEmpty() && Inst->TryGetStringField(TEXT("exe"), RunningExe) && FPaths::IsSamePath(RunningExe, Exe)
+			&& Pid && FPlatformProcess::IsApplicationRunning(Pid))
 		{
 			TSharedRef<FJsonObject> Req = MakeShared<FJsonObject>();
 			Req->SetStringField(TEXT("session"), SessionFile);
@@ -497,7 +502,6 @@ bool FShaderixelLink::Launch(const FString& SessionFile)
 			}
 		}
 	}
-	const FString Exe = FindExecutable();
 	if (Exe.IsEmpty())
 	{
 		Notify(TEXT("Shaderixel introuvable : lancez Shaderixel une fois, ou réglez son chemin dans Project Settings > Plugins > Shaderixel Link."), true);
@@ -753,20 +757,23 @@ UTexture* FShaderixelLink::ImportOrReimport(const FShaderixelOutput& Out, bool& 
 	return Tex;
 }
 
-UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>& Textures)
+UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>& Textures, bool bTiledPom)
 {
 	UTexture* Height = Textures.FindRef(TEXT("Height"));
-	const TCHAR* ParentPath = Height ? TEXT("/Game/Shaderixel/M_ShaderixelPBR_POM_HQ.M_ShaderixelPBR_POM_HQ") : MasterMaterialPath;
+	// A separate parent preserves existing bounded projects and the decal atlas guard.
+	const TCHAR* ParentPath = !Height ? MasterMaterialPath : bTiledPom ?
+		TEXT("/Game/Shaderixel/M_ShaderixelPBR_POM_Tiled.M_ShaderixelPBR_POM_Tiled") :
+		TEXT("/Game/Shaderixel/M_ShaderixelPBR_POM_HQ.M_ShaderixelPBR_POM_HQ");
 	if (UMaterial* Master = LoadObject<UMaterial>(nullptr, ParentPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
 		return Master;
 	// BaseColor, Normal, ORM (R occlusion, G roughness, B metallic), Emissive x EmissiveStrength.
 	IAssetTools& Tools = FModuleManager::LoadModuleChecked<FAssetToolsModule>(TEXT("AssetTools")).Get();
 	UMaterialFactoryNew* Factory = NewObject<UMaterialFactoryNew>();
-	UMaterial* Master = Cast<UMaterial>(Tools.CreateAsset(Height ? TEXT("M_ShaderixelPBR_POM_HQ") : TEXT("M_ShaderixelPBR2"), TEXT("/Game/Shaderixel"), UMaterial::StaticClass(), Factory));
+	UMaterial* Master = Cast<UMaterial>(Tools.CreateAsset(FPackageName::ObjectPathToObjectName(FString(ParentPath)), TEXT("/Game/Shaderixel"), UMaterial::StaticClass(), Factory));
 	if (!Master)
 		return nullptr;
 	FShaderixelPom Pom;
-	if (!Pom.Build(Master, Height)) return nullptr;
+	if (!Pom.Build(Master, Height, bTiledPom)) return nullptr;
 	auto Param = [&](const TCHAR* ParamName, int32 Y, EMaterialSamplerType Sampler, const TCHAR* Fallback) -> UMaterialExpressionTextureSampleParameter2D*
 	{
 		// Default texture: the first imported one, otherwise an engine texture of the same kind.
@@ -831,7 +838,7 @@ UMaterialInterface* FShaderixelLink::EnsureMaterialInstance(const FString& Packa
 			Notify(TEXT("Matériau parent introuvable : ") + Settings->Parent + TEXT(" (celui du plugin est utilisé)"), true);
 	}
 	if (!Parent)
-		Parent = EnsureMasterMaterial(Textures);
+		Parent = EnsureMasterMaterial(Textures, Settings && Settings->bTiledPom);
 	if (!Parent)
 		return nullptr;
 	const FString Path = PackagePath / Name + TEXT(".") + Name;
@@ -958,6 +965,26 @@ FString FShaderixelLink::FindExecutable() const
 	FString Exe = FPlatformMisc::GetEnvironmentVariable(TEXT("SHADERIXEL_LINK_EXE"));
 	if (Exe.IsEmpty())
 		Exe = GetDefault<UShaderixelLinkSettings>()->ExecutablePath.FilePath;
+#if PLATFORM_WINDOWS
+	// Prefer a verified installation over a path left by an older development build.
+	if (Exe.IsEmpty())
+	{
+		const FString Local = FPlatformMisc::GetEnvironmentVariable(TEXT("LOCALAPPDATA"));
+		const FString Id = TEXT("mrmybal.shaderixel");
+		auto ReadRoot = [&Id](const FString& File, FString& Root)
+		{
+			TSharedPtr<FJsonObject> Receipt = LoadJson(File);
+			FString AppId;
+			return Receipt.IsValid() && Receipt->TryGetStringField(TEXT("app_id"), AppId) && AppId == Id
+				&& Receipt->TryGetStringField(TEXT("install_dir"), Root) && !Root.IsEmpty() && !FPaths::IsRelative(Root);
+		};
+		FString Root, Confirmed;
+		if (!Local.IsEmpty() && ReadRoot(Local / TEXT("CyInstaller/apps") / Id / TEXT("receipt.json"), Root)
+			&& ReadRoot(Root / TEXT("_cyinstall/app-install.json"), Confirmed) && FPaths::IsSamePath(Root, Confirmed)
+			&& FPaths::FileExists(Root / TEXT("Shaderixel.exe")))
+			Exe = Root / TEXT("Shaderixel.exe");
+	}
+#endif
 	if (Exe.IsEmpty())
 	{
 		FFileHelper::LoadFileToString(Exe, *FPaths::Combine(LinkDir(), TEXT("last_exe.txt")));
@@ -1004,6 +1031,11 @@ UMaterialInterface* FShaderixelLink::ImportMaterialDescription(const TSharedPtr<
 		return nullptr;
 	FShaderixelMaterialSettings Settings;
 	FString MaterialAsset = TEXT("MI_") + Name;
+	const TSharedPtr<FJsonObject>* UvInfo = nullptr;
+	FString Addressing;
+	if (Desc->TryGetObjectField(TEXT("uv"), UvInfo) && UvInfo && UvInfo->IsValid() &&
+		(*UvInfo)->TryGetStringField(TEXT("addressing"), Addressing))
+		Settings.bTiledPom = Addressing == TEXT("repeat");
 	const TSharedPtr<FJsonObject>* Mat = nullptr;
 	if (Desc->TryGetObjectField(TEXT("material"), Mat) && Mat && (*Mat).IsValid())
 	{
@@ -1070,6 +1102,18 @@ UStaticMesh* FShaderixelLink::ImportShaderixelModel(const FString& File, const F
 		PackagePath = TEXT("/Game/Shaderixel/") + Name;
 	int32 NumTextures = 0;
 	UMaterialInterface* Material = ImportMaterialDescription(D, Dir, PackagePath, NumTextures);
+	if (const auto* MI = Cast<UMaterialInstanceConstant>(Material))
+	{
+		UE_LOG(LogTemp, Display, TEXT("Shaderixel import %s | parent=%s | textures=%d"),
+			*MI->GetPathName(), *GetPathNameSafe(MI->Parent.Get()), NumTextures);
+	}
+	bool bMaterialOnly = false;
+	if (D->TryGetBoolField(TEXT("materialOnly"), bMaterialOnly) && bMaterialOnly)
+	{
+		Notify(Material ? FString::Printf(TEXT("Shaderixel : %s (%d textures, sans maillage)"), *Material->GetPathName(), NumTextures)
+		                : FString(TEXT("Shaderixel : échec de l'import du matériau")), !Material);
+		return nullptr;
+	}
 	UStaticMesh* Mesh = nullptr;
 	const TSharedPtr<FJsonObject>* MeshObj = nullptr;
 	if (D->TryGetObjectField(TEXT("mesh"), MeshObj) && MeshObj && (*MeshObj).IsValid())
@@ -1080,7 +1124,8 @@ UStaticMesh* FShaderixelLink::ImportShaderixelModel(const FString& File, const F
 		double Scale = 100.0;
 		(*MeshObj)->TryGetNumberField(TEXT("importScale"), Scale);
 		FString Error;
-		Mesh = BuildStaticMeshFromObj(FPaths::Combine(Dir, (*MeshObj)->GetStringField(TEXT("file"))), PackagePath, Asset, (float)Scale, Material, Error);
+		Mesh = BuildStaticMeshFromObj(FPaths::Combine(Dir, (*MeshObj)->GetStringField(TEXT("file"))), PackagePath, Asset, (float)Scale, Material, Error,
+			D->HasTypedField<EJson::Object>(TEXT("pom")));
 		if (!Mesh)
 			Notify(TEXT("Maillage non importé : ") + Error, true);
 	}

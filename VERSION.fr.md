@@ -2,6 +2,17 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.1.0-alpha.20261214 · Export Unreal et contrôle du relief
+
+- L’export Unreal accepte les dossiers vides et peut créer une révision voisine sans écraser un export existant. Le mode matériau seul évite de dupliquer la géométrie.
+- Pour les UV répétées, Paint 3D peut conserver les coordonnées du fichier. ShaderixelLink utilise un parent POM adapté et importe les maillages avec relief en pleine précision UV.
+- `paint3d.preview` compare le rendu avec et sans parallaxe à caméra et exposition fixes. Les normales et les réglages de la vue interactive sont conservés.
+- `api.status` vérifie que l’éditeur répond avant un traitement par lot. Le catalogue distingue les opérations, les alias et les entrées de l’interface.
+- Sous Windows, ShaderixelLink privilégie l’installation CyInstaller vérifiée. Les tests isolés ne remplacent plus son chemin.
+- Pour utiliser le nouveau parent POM, mettez à jour les sources de ShaderixelLink dans votre projet Unreal, recompilez le plugin et réexportez les matériaux à UV répétées.
+
+[Publication et empreintes SHA-256](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261214)
+
 ## 0.1.0-alpha.20261213 · Décalques, relief et API commune
 
 - Paint 3D permet de placer et de modifier des décalques projetés ou adaptés au maillage. Les projets conservent leurs réglages. L’échange avec MeshShade et les exports glTF et OBJ sont inclus.

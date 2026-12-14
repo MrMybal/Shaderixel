@@ -28,7 +28,7 @@ struct FShaderixelPom
 		Sample->CoordinatesDY.Connect(0, Dy);
 	}
 
-	bool Build(UMaterial* Material, UTexture* Height)
+	bool Build(UMaterial* Material, UTexture* Height, bool bTiled = false)
 	{
 		if (!Height) return true;
 		auto Node = [Material](UClass* Class, int32 X, int32 Y) {
@@ -71,7 +71,8 @@ struct FShaderixelPom
 			return true;
 		};
 		if (!Scalar(TEXT("POMScale"), .025f, 380) || !Scalar(TEXT("POMMinSteps"), 8, 560) || !Scalar(TEXT("POMMaxSteps"), 48, 740)) return false;
-		UV->Code = TEXT(R"SXPOM(
+		UV->Code = bTiled ? TEXT("const bool boundRay = false;\n") : TEXT("const bool boundRay = true;\n");
+		UV->Code += TEXT(R"SXPOM(
 float2 uv = BaseUV;
 float2 dx = ddx(uv), dy = ddy(uv);
 float3 px = ddx(RelativeWS), py = ddy(RelativeWS);
@@ -104,7 +105,7 @@ ray *= smoothstep(0.25, 1.25, pixels);
 // projected decal cannot sample a neighbouring atlas cell or wrap its UVs.
 float2 room = max(min(uv, 1.0 - uv) - footprint * 0.5, 0.0);
 float2 guard = room / max(abs(ray) * 0.5, 1e-6);
-ray *= saturate(min(guard.x, guard.y));
+if (boundRay) ray *= saturate(min(guard.x, guard.y));
 // Use the same height footprint for the entire ray. When the budget would
 // skip texels, filter the height field rather than skipping narrow crests.
 float traceTexels = length(ray * textureSize);

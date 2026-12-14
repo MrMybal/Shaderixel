@@ -139,6 +139,11 @@ def run_instance(build, work, fixture, mock, backend, access, width, test):
                                      'invoke', name, '-'], env=env, input=json.dumps(params), text=True,
                                     encoding='utf-8', check=True, capture_output=True, timeout=30)
             return json.loads(result.stdout)
+
+        def download(uri, path):
+            subprocess.run([str(build / ('ShaderixelCli' + SUFFIX)), '--instance', str(proc.pid),
+                            'download', uri, str(path)], env=env, check=True, capture_output=True, timeout=30)
+        cli.download = download
         return test(client, cli)
     finally:
         if proc.poll() is None:

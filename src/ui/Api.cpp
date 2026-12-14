@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <sstream>
+#include <unordered_set>
 #include <imgui_stdlib.h>
 
 namespace sx {
@@ -117,6 +118,12 @@ Json App::ApiCatalog(const Json& request) {
         for (const auto& f : FunctionLibrary())
             add("function", f.name, "library.function", FunctionKey(f), Arguments("id", FunctionKey(f)));
 
+    std::unordered_set<std::string_view> routes;
+    for (const auto& op : bridge.Operations()) {
+        routes.insert(op.id);
+        if (!op.alias.empty()) routes.insert(op.alias);
+    }
+    std::erase_if(rows, [&](const Row& row) { return !routes.contains(row.route); });
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
         return std::tie(a.kind, a.label, a.detail) < std::tie(b.kind, b.label, b.detail);
     });
@@ -124,6 +131,15 @@ Json App::ApiCatalog(const Json& request) {
     const auto limit = std::clamp(request["limit"].U(25), 1u, 100u);
     Json result = Json::Object();
     result["total"] = u32(rows.size());
+    result["countsByKind"] = Json::Object();
+    for (const auto& row : rows) {
+        auto& count = result["countsByKind"][row.kind];
+        count = count.U() + 1;
+    }
+    result["operationCount"] = u32(bridge.Operations().size());
+    result["aliasCount"] = u32(std::ranges::count_if(bridge.Operations(), [](const auto& op) {
+        return op.schemaError.empty() && !op.alias.empty() && op.id != op.alias;
+    }));
     result["offset"] = offset;
     result["indexing"] = search.Crawling() || !searchCrawlChecked;
     result["permissions"]["writes"] = bridge.CanWrite();
@@ -155,12 +171,26 @@ Json App::ApiCatalog(const Json& request) {
 
 void App::RegisterApi() {
     using namespace ai;
+    bridge.Register({"shaderixel.api_status",
+        "Vérifie que le thread de l’éditeur répond avant un traitement par lot. Délai de 5 s via MCP et CLI.",
+        Schema({}), false, {}, [this](const Json&, const std::string&) {
+            Json status = Json::Object();
+            status["ready"] = true;
+            status["documentOpen"] = Active() != nullptr;
+            status["paint3d"] = Active() && Active()->mesh && Active()->doc->kind == 1;
+            status["indexing"] = GlobalSearch::Get().Crawling() || !searchCrawlChecked;
+            status["operationCount"] = u32(bridge.Operations().size());
+            return AiResult::Ok(std::move(status));
+        }, Schema({{"ready", T("boolean")}, {"documentOpen", T("boolean")}, {"paint3d", T("boolean")},
+                   {"indexing", T("boolean")}, {"operationCount", T("integer")}}, {"ready", "documentOpen", "paint3d"})});
     bridge.Register({"shaderixel.api_catalog",
         "Recherche paginée de toutes les opérations et des entrées de l'interface. kind=all ou une famille. "
-        "Chaque entrée donne operation et arguments à compléter via api.describe. Les contrôles sont révélés, les menus déclenchés.",
+        "operationCount et aliasCount décrivent le registre complet. total et countsByKind comptent les entrées filtrées avant pagination. "
+        "Chaque entrée donne operation et arguments à compléter via api.describe.",
         Schema({{"kind", KindSchema()}, {"query", T("string")}, {"offset", Range("integer", 0, 10000000)}, {"limit", Range("integer", 1, 100)}}),
         false, {}, [this](const Json& p, const std::string&) { return AiResult::Ok(ApiCatalog(p)); },
         Schema({{"items", T("array")}, {"offset", T("integer")}, {"total", T("integer")}, {"nextOffset", T("integer")},
+                {"countsByKind", T("object")}, {"operationCount", T("integer")}, {"aliasCount", T("integer")},
                 {"permissions", T("object")}, {"indexing", T("boolean")}}, {"items", "offset", "total", "indexing", "permissions"})});
 
     bridge.Register({"shaderixel.api_describe", "Schémas, alias et droits d'une opération. Accepte le nom court ou complet.",
@@ -169,7 +199,8 @@ void App::RegisterApi() {
             if (!op) return AiResult::Fail("UnknownOperation", "Opération inconnue");
             return AiResult::Ok(AiBridge::Metadata(*op));
         }, Schema({{"id", T("string")}, {"alias", T("string")}, {"inputSchema", T("object")}, {"outputSchema", T("object")},
-                   {"writes", T("boolean")}, {"files", T("string")}, {"mcp", T("boolean")}}, {"id", "alias", "writes", "files", "mcp"})});
+                   {"mcpOutputSchema", T("object")}, {"writes", T("boolean")}, {"files", T("string")}, {"mcp", T("boolean")}},
+                  {"id", "alias", "writes", "files", "mcp"})});
     bridge.Register({"shaderixel.api_check", "Vérifie le schéma des arguments et les autorisations du profil MCP sans exécuter. Ne vérifie pas l'état du document.",
         Schema({{"operation", T("string")}, {"arguments", T("object")}}, {"operation", "arguments"}), false, {},
         [this](const Json& p, const std::string&) { return bridge.Check(p["operation"].S(), p["arguments"]); },

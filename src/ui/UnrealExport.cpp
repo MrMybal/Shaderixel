@@ -36,7 +36,7 @@ Json App::UnrealSettings(Document& d) {
     return u;
 }
 
-std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
+std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool materialOnly) {
     Document& d = *v.doc;
     if (!v.mesh || d.kind != 1) { Status("Export Unreal : ouvrez un projet Paint 3D"); return ""; }
     Json u = UnrealSettings(d);
@@ -47,7 +47,7 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
     const std::string obj = name + ".obj";
     // One texture set (the whole texture) with the UVs as packed in it: material tiles and UDIM cells included, the
     // mesh and the textures listed below always match.
-    if (!SaveObj(folder + "/" + obj, v.mesh->data, true, &err, false)) { Status("Export Unreal : " + err); return ""; }
+    if (!materialOnly && !SaveObj(folder + "/" + obj, v.mesh->data, true, &err, false)) { Status("Export Unreal : " + err); return ""; }
     const bool emissive = (d.pbrChannels & (1u << (int)PbrChannel::Emissive)) != 0;
     // The description read by the plugin.
     Json m = Json::Object();
@@ -61,10 +61,26 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
     mesh["asset"] = "SM_" + name;
     mesh["axes"] = "obj-y-up";            // Unreal X = -Z, Y = X, Z = Y
     mesh["importScale"] = u["importScale"].F(100);  // file units -> centimeters
-    m["mesh"] = mesh;
+    if (!materialOnly) m["mesh"] = mesh;
+    m["materialOnly"] = materialOnly;
+    const MaterialUVs uv(v.mesh->data);
+    m["uv"] = uv.Describe();
+    m["uv"]["space"] = "texture-top-left";
+    m["uv"]["packedUdim"] = !v.mesh->data.udims.empty();
+    const auto& pom = d.S().pom;
     Json mat = Json::Object();
     mat["asset"] = "MI_" + name;
-    mat["parent"] = u["parent"].S();      // empty: the plugin's master material (M_ShaderixelPBR2)
+    mat["parent"] = u["parent"].S(); // empty selects the plugin parent on import
+    const char* standard = !pom.enabled ? "M_ShaderixelPBR2" :
+                           uv.outside ? "M_ShaderixelPBR_POM_Tiled" : "M_ShaderixelPBR_POM_HQ";
+    mat["defaultParent"] = std::string("/Game/Shaderixel/") + standard + "." + standard;
+    mat["expectedParent"] = u["parent"].S().empty() ? mat["defaultParent"].S() : u["parent"].S();
+    mat["normalConvention"] = "DirectX";
+    m["warnings"] = Json::Array();
+    if (pom.enabled && uv.outside)
+        m["warnings"].Push("UV hors de [0,1]. Le parent POM doit accepter les textures répétées.");
+    if (pom.enabled && !u["parent"].S().empty())
+        m["warnings"].Push("Parent personnalisé. Vérifiez Height, POMScale et le mode d’adressage des UV dans Unreal.");
     mat["twoSided"] = u["twoSided"].B();
     Json scalars = Json::Object();
     scalars["EmissiveStrength"] = u["emissiveStrength"].F(1);
@@ -92,7 +108,6 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
     add("Normal", false, "Normalmap", "Normal");
     add("ORM", false, "Masks", "ORM");
     if (emissive) add("Emissive", true, "Default", "Emissive");
-    const auto& pom = d.S().pom;
     if (pom.enabled) {
         add("Height", false, "Masks", "Height");
         m["pom"] = PomProperties(pom);
@@ -102,7 +117,7 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
         params["POMMaxSteps"] = pom.maxSteps;
     }
     m["textures"] = texs;
-    if (std::ranges::any_of(d.S().decals, [](const auto& decal) { return decal.enabled; })) {
+    if (!materialOnly && std::ranges::any_of(d.S().decals, [](const auto& decal) { return decal.enabled; })) {
         std::string subdir = name + "_Decals";
         for (int i = 2; std::filesystem::exists(Utf8Path(folder + "/" + subdir), ec); ++i)
             subdir = name + "_Decals_" + std::to_string(i);
@@ -137,7 +152,7 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder) {
     d.exportTemplate = keep;
     // Kept with the project.
     d.unrealSettings = u.Dump(0);
-    Status("Export Unreal : " + desc + " (modèle, textures, matériau) - dans Unreal : Outils > Importer un modèle Shaderixel");
+    Status("Export Unreal : " + desc + (materialOnly ? " (matériau seul)" : " (modèle, textures, matériau)"));
     return desc;
 }
 
@@ -170,9 +185,14 @@ void App::DrawUnrealExportDialog() {
     bool two = u["twoSided"].B();
     if (ImGui::Checkbox("Double face", &two)) { u["twoSided"] = two; changed = true; }
     std::string parent = u["parent"].S();
-    if (ImGui::InputTextWithHint("Matériau parent", "matériau du plugin (M_ShaderixelPBR2)", &parent)) { u["parent"] = parent; changed = true; }
+    const char* defaultParent = !d.S().pom.enabled ? "M_ShaderixelPBR2" :
+        v->mesh->repeatMaterialUV ? "M_ShaderixelPBR_POM_Tiled" : "M_ShaderixelPBR_POM_HQ";
+    if (ImGui::InputTextWithHint("Matériau parent", defaultParent, &parent)) { u["parent"] = parent; changed = true; }
     ui::HelpTooltip("Chemin d'un matériau de votre projet (ex. /Game/Materials/M_Master) ayant les paramètres\nBaseColor, Normal, ORM, Emissive (textures) et EmissiveStrength ; vide : celui du plugin.");
     ImGui::PopItemWidth();
+    bool materialOnly = u["materialOnly"].B();
+    if (ImGui::Checkbox("Matériau seul (sans modèle ni décalques)", &materialOnly)) { u["materialOnly"] = materialOnly; changed = true; }
+    if (d.S().pom.enabled && v->mesh->repeatMaterialUV) ImGui::TextDisabled("UV hors de [0,1] (POM répété)");
     if (changed) {
         d.unrealSettings = u.Dump(0);
         d.dirty = true;
@@ -181,7 +201,7 @@ void App::DrawUnrealExportDialog() {
     if (ImGui::Button("Exporter...", ImVec2(140 * dpi, 0))) {
         std::string f = platform::SaveFileDialog(hwnd, L"Description de matériau Shaderixel (*.sxmat.json)\0*.sxmat.json\0", L"sxmat.json");
         if (!f.empty()) {
-            ExportForUnreal(*v, PathUtf8(Utf8Path(f).parent_path()));
+            ExportForUnreal(*v, PathUtf8(Utf8Path(f).parent_path()), materialOnly);
             unrealDialog = false;
         }
     }

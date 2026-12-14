@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.0-alpha.20261214] - 2026-12-14
+<!-- cyinstaller: severity=recommended -->
+### Added
+- Offscreen Paint 3D previews with temporary camera, exposure and parallax controls.
+- Material-only Unreal export, automatic export revisions and UV diagnostics.
+- Editor readiness probe and separate operation, alias and interface counts.
+### Fixed
+- Unreal exports now accept empty folders while protecting existing files.
+- Repeating UVs retain parallax in Paint 3D and Unreal. POM mesh imports use full-precision UVs.
+- Windows Unreal Link prefers the verified installation and ignores temporary test sessions.
+### Compatibility
+- Rebuild ShaderixelLink from the included sources and re-export tiled materials for the new POM parent.
+
 ## [0.1.0-alpha.20261213] - 2026-12-13
 <!-- cyinstaller: severity=recommended -->
 ### Added
