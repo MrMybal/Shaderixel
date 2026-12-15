@@ -9,6 +9,7 @@ struct InstallationPaths {
     bool managed = false;
     bool portable = false;
     bool deb = false;
+    bool batch = false;  // private worker profile, never an interactive document
 };
 std::filesystem::path ApplicationDirectory();
 InstallationPaths ReadInstallationPaths(const std::filesystem::path& root);

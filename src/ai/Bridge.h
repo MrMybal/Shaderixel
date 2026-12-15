@@ -110,6 +110,8 @@ public:
     bool Start(const std::string& projectHint);  // HTTP endpoint + connection file
     void Shutdown();
     void Pump();                                  // main thread, once per frame
+    bool NeedsFrame();                           // main thread, also when minimized
+    void SetActivity(std::string operation);
 
     bool StartMcp(std::string& error);
     void StopMcp();
@@ -150,6 +152,7 @@ private:
     std::mutex mutex;
     mutable std::mutex opsMutex;
     std::deque<Call> queue;
+    std::string activity = "starting"; // last main-thread activity, guarded by mutex
     std::vector<Pending> pending;
     std::unordered_map<std::string, std::shared_future<std::string>> calls;  // callId -> response
     bool closing = false; // guarded by mutex

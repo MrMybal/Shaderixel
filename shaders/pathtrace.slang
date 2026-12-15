@@ -32,6 +32,7 @@ cbuffer Scene : register(b1)
     float4 gEnvInfo;     // luminance total, indirect clamp
     float4 gMat[768];    // 192 materials (kMaxMaterials in PathTracerGpu.cpp): (base, roughness) (emission, metallic) (transmission, ior, project, 0) (coat, coat roughness, 0, 0)
     float4 gLight[64];   // 16 lights: (pos, type) (dir, size) (radiance, cos outer) (cos inner, 0, 0, 0)
+    float4 gAbsorption, gScatter, gFinish;
 };
 
 Texture2D<float4> gGeo : register(t0);
@@ -257,6 +258,7 @@ struct Surf
 {
     float3 p, n, ng, base, emission;
     float rough, metal, transmission, ior;
+    float3 f0;
     float coat, coatRough;  // clear varnish layer over the base (glaze, lacquer)
 };
 
@@ -280,7 +282,7 @@ float3 BsdfEval(Surf s, float3 wo, float3 wi, float pSpec, out float pdf)
     float a = max(s.rough * s.rough, 0.002);
     float3 h = normalize(wi + wo);
     float nh = max(dot(s.n, h), 0.0), vh = max(dot(wo, h), 0.0);
-    float3 f0 = lerp(float3(0.04, 0.04, 0.04), s.base, s.metal);
+    float3 f0 = s.f0;
     float3 F = FSchlick(f0, vh);
     float D = D_GGX(nh, a), G = G1(nl, a) * G1(nv, a);
     // Multiple scattering compensation (rough surfaces keep their energy), and the diffuse
@@ -329,7 +331,7 @@ float3 Clamped(float3 c, uint bounce)
 // ---------------------------------------------------------------- integrator
 float3 Radiance(float3 o, float3 d, inout uint rng)
 {
-    float3 L = 0, beta = 1;
+    float3 L = 0, beta = 1, medium = 0;
     float lastPdf = 0;
     bool specularBounce = true;
     const uint nLights = gNumLights + ((gFlags & 1) ? 1 : 0);
@@ -347,6 +349,8 @@ float3 Radiance(float3 o, float3 d, inout uint rng)
                 h.tri = -1;
             }
         }
+        // Apply extinction on the actual segment, including internal reflections.
+        if (h.t<kFar && any(medium>0)) beta*=exp(-medium*h.t);
         if (h.light >= 0)
         {
             uint li = (uint)h.light;
@@ -414,6 +418,14 @@ float3 Radiance(float3 o, float3 d, inout uint rng)
                 su.n = normalize(T * tn.x + B * tn.y + su.n * tn.z);
             }
         }
+        bool projectFinish=m2.w>0;
+        if (projectFinish) {
+            su.rough=lerp(su.rough,.84,gFinish.z);
+            su.base=lerp(su.base,float3(.82,.89,.98),.65*gFinish.z);
+            su.metal*=1-gFinish.z;
+            // Fold unresolved micro-detail into the lobe width to avoid sparkle.
+            su.rough=sqrt(su.rough*su.rough+.045*gFinish.w*gFinish.w);
+        }
         su.rough = clamp(su.rough, 0.02, 1.0);
         float3 wo = -d;
         if (dot(su.ng, T3.xyz + T4.xyz + T5.xyz) < 0) su.ng = -su.ng;  // outward like the vertex normals (any winding)
@@ -452,13 +464,38 @@ float3 Radiance(float3 o, float3 d, inout uint rng)
             {
                 float k = 1 - (1 - cosi * cosi) / (eta * eta);
                 d = normalize(-wo / eta + hm * (cosi / eta - sqrt(max(k, 0.0))));
-                beta *= su.base;
+                if (projectFinish && gAbsorption.w>0) medium=entering?gAbsorption.xyz:float3(0);
+                else beta *= su.base;
             }
             o = su.p + d * 1e-3;
             specularBounce = true;
             continue;
         }
+        if (projectFinish && entering && any(gScatter.xyz>0) && su.metal<1) {
+            // Single scattering approximation using the actual chord through the mesh.
+            float3 inside=su.p-su.ng*2e-4;
+            Hit exitHit=Trace(inside,-su.ng,kFar,false);
+            if (exitHit.tri>=0 && uint(Geo(max(0,exitHit.tri)*8).w)==mi) {
+                float3 tr=gScatter.rgb*exp(-exitHit.t/max(gScatter.w,.00001))*(1-su.metal);
+                float3 back=EnvLookup(-su.ng)*.35;
+                for (uint j=0;j<gNumLights;j++) if (LightType(j)==3) {
+                    float3 wi=-LightDir(j);
+                    float cosBack=saturate(dot(-su.ng,wi));
+                    if (cosBack>0 && Trace(inside-su.ng*(exitHit.t+.001),wi,kFar,true).tri<0)
+                        back+=LightRadiance(j)*(cosBack/PI);
+                }
+                L+=Clamped(beta*tr*back,bounce);
+                su.base*=1-.35*tr;
+            }
+        }
         float3 f0 = lerp(float3(0.04, 0.04, 0.04), su.base, su.metal);
+        if (projectFinish && gFinish.y>0) {
+            float cosine=saturate(dot(su.n,wo));
+            float path=2*gFinish.x*sqrt(1.46*1.46-1+cosine*cosine);
+            float3 film=.5+.5*cos(2*PI*path/float3(650,510,475));
+            f0=lerp(f0,saturate(f0*(.6+film)+.16*film),gFinish.y);
+        }
+        su.f0=f0;
         float pSpec = clamp(Lum(FSchlick(f0, max(dot(su.n, wo), 0.0))) * 1.5 + su.metal * 0.5, 0.1, 0.9);
 
         // Next-event estimation.

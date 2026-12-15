@@ -1,5 +1,38 @@
 # Shaderixel assistant guide
 
+For Paint 3D work, call `api.status` before editing. A successful `list` only
+checks the operation registry. Check `busy`, `phase` and `progress` even if
+`ready` is true. Read `paint3d.info` for the available embedded maps, source
+material, mask IDs, smart maps and ice profile. Import explicit PNGs or the
+single GLB slot with `paint3d.import_maps`. A standalone normal requires
+`normalConvention`. Use `paint3d.mask` for reversible roughness corrections,
+`paint3d.generator` for geometry-driven fill masks and `paint3d.mask_preview`
+for a private PNG. Do not infer thickness from missing vertex colors. For
+`paint3d.ice`, identify the RGBA data source and the uniform scale explicitly.
+For a new UV layout, inspect the target with `paint3d.analyze`, then use
+`paint3d.reproject` in a new directory. Check covered pixels, missRate and
+overlaps before passing the returned maps to `paint3d.import_maps`. Use
+`paint3d.projection` for linked triplanar textures or `paint3d.project_reference`
+for a visible-surface paint layer. Configure `paint3d.finish` and compare
+`paint3d.preview` camera settings across views. Use `studio` for repeatable lighting. Raster previews accept
+`supersample` from 1 to 4 per axis. Path tracing supports coat, thin film, frost,
+single scattering, refraction and Beer-Lambert attenuation in closed geometry.
+Set `unitToCm` for the source units. POM, decals and anisotropy are raster only.
+
+Use `paint3d.smart_material` with `action=list` for presets and zero-based
+part, slot and vertex channel indices. Use `action=apply` with a preset name.
+Bake smart maps before rust, corrosion or curvature. For rain and deposition
+use `direction` towards the source. Preserve separate UV islands for distinct masks.
+Call `paint3d.procedural` with no arguments to create a sample six-channel
+material. Read the graph back with its `material` ID. Send ordered `nodes`
+with unique IDs, library effects or reviewed inline Slang and upstream `inputs`.
+The optional `height` names the output node. Change `pbr` separately to keep the graph.
+The library includes sx_industrial, sx_ridged, sx_distance, sx_flood,
+sx_slope_blur, sx_warp and sx_height_pbr. Inspect the Unreal delivery report for baked and unsupported
+features. Use `paint3d.export_gltf` for a complete mesh package and
+`paint3d.export` for Unity texture sets. Reproducible recipes, contact sheets
+and Unreal verification are documented in `SDK/examples/Paint3DBatch.md`.
+
 Inspect the active document with `document.info` before editing. Search the API
 with `cy_tools_search`, load only the needed schemas with `cy_tools_describe`,
 then use `cy_tools_call`. `view: "categories"` returns domain names and function

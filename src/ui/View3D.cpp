@@ -820,6 +820,11 @@ void App::DrawView3DRenderSettings(MeshScene& s) {
     ui::FilterBox("Filtrer (Ctrl+F)...", 360.0f * dpi);
     ImGui::PushItemWidth(220 * dpi);
     ImGui::SeparatorText("Lumière principale");
+    if (ImGui::BeginCombo("Studio","Appliquer un éclairage")) {
+        for (auto preset:{"neutral","softbox","grazing","rim"})
+            if (ImGui::Selectable(preset)) s.SetStudio(preset);
+        ImGui::EndCombo();
+    }
     ImGui::Checkbox("Suit la caméra", &s.lightFollow);
     if (!s.lightFollow) {
         float yaw = s.lightYaw * 57.29578f, pitch = s.lightPitch * 57.29578f;

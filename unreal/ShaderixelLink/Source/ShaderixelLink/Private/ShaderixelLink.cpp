@@ -2,6 +2,8 @@
 #include "ShaderixelLink.h"
 #include "ShaderixelLinkSettings.h"
 #include "ShaderixelPom.h"
+#include "Misc/SecureHash.h"
+#include "Materials/MaterialExpressionPixelNormalWS.h"
 
 #include "AssetToolsModule.h"
 #if ENGINE_MAJOR_VERSION >= 5
@@ -45,6 +47,8 @@
 #include "StaticMeshAttributes.h"
 #include "MeshDescription.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
+#include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "EditorFramework/AssetImportData.h"
 #include "Widgets/Notifications/SNotificationList.h"
@@ -212,6 +216,8 @@ UStaticMesh* BuildStaticMeshFromObj(const FString& ObjFile, const FString& Packa
 
 TextureCompressionSettings CompressionFromName(const FString& Name, TextureCompressionSettings Def)
 {
+	if (Name == TEXT("BC7"))
+		return TC_BC7;
 	if (Name == TEXT("Normalmap"))
 		return TC_Normalmap;
 	if (Name == TEXT("Masks"))
@@ -757,13 +763,24 @@ UTexture* FShaderixelLink::ImportOrReimport(const FShaderixelOutput& Out, bool& 
 	return Tex;
 }
 
-UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>& Textures, bool bTiledPom)
+UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>& Textures, bool bTiledPom, bool bSurface, bool bSubsurface)
 {
 	UTexture* Height = Textures.FindRef(TEXT("Height"));
 	// A separate parent preserves existing bounded projects and the decal atlas guard.
-	const TCHAR* ParentPath = !Height ? MasterMaterialPath : bTiledPom ?
+	const bool bIce = Textures.Contains(TEXT("IceMask"));
+	if (bIce && Height) return nullptr;
+	const TCHAR* ParentPath = bIce ? TEXT("/Game/Shaderixel/M_ShaderixelIce.M_ShaderixelIce") : !Height ? MasterMaterialPath : bTiledPom ?
 		TEXT("/Game/Shaderixel/M_ShaderixelPBR_POM_Tiled.M_ShaderixelPBR_POM_Tiled") :
 		TEXT("/Game/Shaderixel/M_ShaderixelPBR_POM_HQ.M_ShaderixelPBR_POM_HQ");
+	FString ExtendedPath;
+	if (bSurface)
+	{
+		FString Variant = bIce ? TEXT("Mask") : bSubsurface ? TEXT("SSS") : TEXT("Coat");
+		if (Height) Variant += bTiledPom ? TEXT("_Tiled") : TEXT("_POM");
+		const FString Label = TEXT("M_ShaderixelSurface1_") + Variant;
+		ExtendedPath = TEXT("/Game/Shaderixel/") + Label + TEXT(".") + Label;
+		ParentPath = *ExtendedPath;
+	}
 	if (UMaterial* Master = LoadObject<UMaterial>(nullptr, ParentPath, nullptr, LOAD_NoWarn | LOAD_Quiet))
 		return Master;
 	// BaseColor, Normal, ORM (R occlusion, G roughness, B metallic), Emissive x EmissiveStrength.
@@ -773,7 +790,7 @@ UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>&
 	if (!Master)
 		return nullptr;
 	FShaderixelPom Pom;
-	if (!Pom.Build(Master, Height, bTiledPom)) return nullptr;
+	if (!Pom.Build(Master, Height, bTiledPom, bSurface)) return nullptr;
 	auto Param = [&](const TCHAR* ParamName, int32 Y, EMaterialSamplerType Sampler, const TCHAR* Fallback) -> UMaterialExpressionTextureSampleParameter2D*
 	{
 		// Default texture: the first imported one, otherwise an engine texture of the same kind.
@@ -794,13 +811,116 @@ UMaterial* FShaderixelLink::EnsureMasterMaterial(const TMap<FString, UTexture*>&
 		Pom.Connect(E);
 		return E;
 	};
+	if (bIce || bSubsurface)
+	{
+		Master->BlendMode = BLEND_Opaque;
+		Master->SetShadingModel(MSM_Subsurface);
+		auto Node = [&](UClass* Class, int32 X, int32 Y) {
+			return UMaterialEditingLibrary::CreateMaterialExpression(Master, Class, X, Y);
+		};
+		auto* Mask = Param(TEXT("IceMask"), 1160, SAMPLERTYPE_Masks, nullptr);
+		auto* Weight = Cast<UMaterialExpressionCustom>(Node(UMaterialExpressionCustom::StaticClass(), -300, 1270));
+		auto* Tint = Cast<UMaterialExpressionVectorParameter>(Node(UMaterialExpressionVectorParameter::StaticClass(), -300, 1580));
+		auto* Color = Cast<UMaterialExpressionMultiply>(Node(UMaterialExpressionMultiply::StaticClass(), -65, 1510));
+		auto* Opacity = Cast<UMaterialExpressionOneMinus>(Node(UMaterialExpressionOneMinus::StaticClass(), -65, 1270));
+		if ((!Mask && bIce) || !Weight || !Tint || !Color || !Opacity) return nullptr;
+		Weight->Description = TEXT("Shaderixel | Ice transmission");
+		Weight->OutputType = CMOT_Float1;
+		Weight->Inputs.Reset();
+		auto Add = [&](const TCHAR* Name, UMaterialExpression* Expression, int32 Index) {
+			FCustomInput Input;
+			Input.InputName = FName(Name);
+			Input.Input.Connect(Index, Expression);
+			Weight->Inputs.Add(Input);
+		};
+		if (bIce) Add(TEXT("ThicknessAlpha"), Mask, 4);
+		auto Scalar = [&](const TCHAR* Name, float Value, int32 Y) {
+			auto* S = Cast<UMaterialExpressionScalarParameter>(Node(UMaterialExpressionScalarParameter::StaticClass(), -740, Y));
+			if (!S) return false;
+			S->ParameterName = FName(Name);
+			S->DefaultValue = Value;
+			S->Group = TEXT("Shaderixel Ice");
+			Add(Name, S, 0);
+			return true;
+		};
+		if (!Scalar(TEXT("ScatterStrength"),.65f,1240) || !Scalar(TEXT("DepthCm"),40.f,1420)) return nullptr;
+		if (bIce)
+		{
+			if (!Scalar(TEXT("SpanCm"),100.f,1600) || !Scalar(TEXT("Scale"),1.f,1780)) return nullptr;
+			Weight->Code = TEXT("return saturate(ScatterStrength) * exp(-ThicknessAlpha * ThicknessAlpha * max(SpanCm * Scale, 0.0) / max(DepthCm, 0.01));");
+		}
+		else
+		{
+			if (!Scalar(TEXT("ThicknessCm"),1.f,1600)) return nullptr;
+			Weight->Code = TEXT("return saturate(ScatterStrength) * exp(-max(ThicknessCm,0.0) / max(DepthCm,0.001));");
+		}
+		Tint->ParameterName = TEXT("TransmissionTint");
+		Tint->DefaultValue = FLinearColor(.28f,.72f,1.f);
+		Tint->Group = TEXT("Shaderixel Ice");
+		Color->A.Connect(0,Tint);
+		Color->B.Connect(0,Weight);
+		Opacity->Input.Connect(0,Weight);
+		if (!UMaterialEditingLibrary::ConnectMaterialProperty(Color,TEXT(""),MP_SubsurfaceColor) ||
+			!UMaterialEditingLibrary::ConnectMaterialProperty(Opacity,TEXT(""),MP_Opacity)) return nullptr;
+	}
 	if (auto* E = Param(TEXT("BaseColor"), -300, SAMPLERTYPE_Color, TEXT("/Engine/EngineResources/WhiteSquareTexture.WhiteSquareTexture")))
-		UMaterialEditingLibrary::ConnectMaterialProperty(E, TEXT("RGB"), MP_BaseColor);
+	{
+		if (!bSurface) UMaterialEditingLibrary::ConnectMaterialProperty(E, TEXT("RGB"), MP_BaseColor);
+		else
+		{
+			auto Node = [&](UClass* Class, int32 X, int32 Y) {
+				return UMaterialEditingLibrary::CreateMaterialExpression(Master, Class, X, Y);
+			};
+			auto Scalar = [&](const TCHAR* Name, float Default, int32 Y) {
+				auto* S = Cast<UMaterialExpressionScalarParameter>(Node(UMaterialExpressionScalarParameter::StaticClass(),-520,Y));
+				if (S) { S->ParameterName=Name; S->DefaultValue=Default; S->Group=TEXT("Shaderixel Surface"); }
+				return S;
+			};
+			if (!bIce && !bSubsurface)
+			{
+				Master->SetShadingModel(MSM_ClearCoat);
+				if (!UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("Coat"),0,-980),TEXT(""),MP_CustomData0) ||
+					!UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("CoatRoughness"),.14f,-1170),TEXT(""),MP_CustomData1)) return nullptr;
+#if SX_UE_AT_LEAST(4, 25)
+				if (!UMaterialEditingLibrary::ConnectMaterialProperty(Scalar(TEXT("Anisotropy"),0,-1360),TEXT(""),MP_Anisotropy)) return nullptr;
+#endif
+			}
+			auto* Film=Cast<UMaterialExpressionCustom>(Node(UMaterialExpressionCustom::StaticClass(),-160,-570));
+			if (!Film) return nullptr;
+			Film->Description=TEXT("Shaderixel | Thin film approximation");
+			Film->OutputType=CMOT_Float3;
+			Film->Inputs.Reset();
+			auto Input=[&](const TCHAR* Name,UMaterialExpression* Expr) {
+				if (!Expr) return false;
+				FCustomInput Pin;
+				Pin.InputName=Name;
+				Pin.Input.Connect(0,Expr);
+				Film->Inputs.Add(Pin);
+				return true;
+			};
+			if (!Input(TEXT("Albedo"),E) || !Input(TEXT("SurfaceN"),Node(UMaterialExpressionPixelNormalWS::StaticClass(),-780,-860)) ||
+				!Input(TEXT("EyeWS"),Node(UMaterialExpressionCameraVectorWS::StaticClass(),-780,-690)) ||
+				!Input(TEXT("FilmNm"),Scalar(TEXT("FilmNm"),420,-800)) || !Input(TEXT("Iridescence"),Scalar(TEXT("Iridescence"),0,-630)) ||
+				!Input(TEXT("Frost"),Scalar(TEXT("Frost"),0,-470))) return nullptr;
+			Film->Code=TEXT("float c=saturate(dot(SurfaceN,EyeWS)); float path=2*FilmNm*sqrt(1.46*1.46-1+c*c); ")
+				TEXT("float3 film=0.5+0.5*cos(6.283185*path/float3(650,510,475)); ")
+				TEXT("return lerp(lerp(Albedo.rgb,saturate(Albedo.rgb*(0.6+film)+0.16*film),saturate(Iridescence)),float3(.75,.85,.96),saturate(Frost));");
+			if (!UMaterialEditingLibrary::ConnectMaterialProperty(Film,TEXT(""),MP_BaseColor)) return nullptr;
+		}
+	}
 	if (auto* E = Param(TEXT("Normal"), 0, SAMPLERTYPE_Normal, TEXT("/Engine/EngineMaterials/FlatNormal.FlatNormal")))
 		UMaterialEditingLibrary::ConnectMaterialProperty(E, TEXT("RGB"), MP_Normal);
 	if (auto* E = Param(TEXT("ORM"), 300, SAMPLERTYPE_Masks, nullptr))
 	{
-		UMaterialEditingLibrary::ConnectMaterialProperty(E, TEXT("R"), MP_AmbientOcclusion);
+		if (Pom.Visibility)
+		{
+			auto* AO=Cast<UMaterialExpressionMultiply>(UMaterialEditingLibrary::CreateMaterialExpression(Master,UMaterialExpressionMultiply::StaticClass(),-220,320));
+			if (!AO) return nullptr;
+			AO->A.Connect(1,E);
+			AO->B.Connect(0,Pom.Visibility);
+			if (!UMaterialEditingLibrary::ConnectMaterialProperty(AO,TEXT(""),MP_AmbientOcclusion)) return nullptr;
+		}
+		else UMaterialEditingLibrary::ConnectMaterialProperty(E, TEXT("R"), MP_AmbientOcclusion);
 		UMaterialEditingLibrary::ConnectMaterialProperty(E, TEXT("G"), MP_Roughness);
 		UMaterialEditingLibrary::ConnectMaterialProperty(E, TEXT("B"), MP_Metallic);
 	}
@@ -838,7 +958,7 @@ UMaterialInterface* FShaderixelLink::EnsureMaterialInstance(const FString& Packa
 			Notify(TEXT("Matériau parent introuvable : ") + Settings->Parent + TEXT(" (celui du plugin est utilisé)"), true);
 	}
 	if (!Parent)
-		Parent = EnsureMasterMaterial(Textures, Settings && Settings->bTiledPom);
+		Parent = EnsureMasterMaterial(Textures, Settings && Settings->bTiledPom, Settings && Settings->bSurface, Settings && Settings->bSubsurface);
 	if (!Parent)
 		return nullptr;
 	const FString Path = PackagePath / Name + TEXT(".") + Name;
@@ -860,6 +980,8 @@ UMaterialInterface* FShaderixelLink::EnsureMaterialInstance(const FString& Packa
 	{
 		for (const auto& Pair : Settings->Scalars)
 			UMaterialEditingLibrary::SetMaterialInstanceScalarParameterValue(Instance, FName(*Pair.Key), Pair.Value);
+		for (const auto& Pair : Settings->Vectors)
+			UMaterialEditingLibrary::SetMaterialInstanceVectorParameterValue(Instance, FName(*Pair.Key), Pair.Value);
 		Instance->BasePropertyOverrides.bOverride_TwoSided = Settings->bTwoSided;
 		Instance->BasePropertyOverrides.TwoSided = Settings->bTwoSided;
 	}
@@ -1017,15 +1139,54 @@ UMaterialInterface* FShaderixelLink::ImportMaterialDescription(const TSharedPtr<
 			bool bSrgb = false;
 			if (O->TryGetBoolField(TEXT("srgb"), bSrgb))
 				Out.SRGB = bSrgb ? 1 : 0;
-			if (!FPaths::FileExists(Out.File))
-				continue;
-			bool bCreated = false;
-			if (UTexture* T = ImportOrReimport(Out, bCreated))
+			if (!FPaths::FileExists(Out.File)) return nullptr;
+			double Bias=0, MaxSize=0;
+			const bool bBias=O->TryGetNumberField(TEXT("mipBias"),Bias);
+			const bool bSize=O->TryGetNumberField(TEXT("maxSize"),MaxSize);
+			if (Bias<0 || Bias>6 || Bias!=static_cast<int32>(Bias) ||
+				(bSize && (MaxSize<64 || MaxSize>8192 || MaxSize!=static_cast<int32>(MaxSize) || !FMath::IsPowerOfTwo(static_cast<int32>(MaxSize))))) return nullptr;
+			bool bShared=false;
+			O->TryGetBoolField(TEXT("shared"),bShared);
+			UTexture* Cached=nullptr;
+			if (bShared)
 			{
+				// Bytes plus interpretation. Profiles with different sampling or streaming
+				// settings must never rewrite an asset already used by another instance.
+				TArray<uint8> Bytes;
+				if (!FFileHelper::LoadFileToArray(Bytes,*Out.File) || !Bytes.Num()) return nullptr;
+				const FString Key=FString::Printf(TEXT("sx1|%s|%s|%d|%d|%d"),*Out.Role,*Out.Compression,Out.SRGB,static_cast<int32>(Bias),static_cast<int32>(MaxSize));
+				FTCHARToUTF8 Metadata(*Key);
+				FSHA1 Hash;
+				Hash.Update(reinterpret_cast<const uint8*>(Metadata.Get()),Metadata.Length());
+				Hash.Update(Bytes.GetData(),Bytes.Num());
+				Hash.Final();
+				uint8 Digest[20];
+				Hash.GetHash(Digest);
+				Asset=TEXT("T_SX_")+BytesToHex(Digest,20);
+				Out.AssetPath=TEXT("/Game/Shaderixel/Shared/")+Asset+TEXT(".")+Asset;
+				Cached=LoadObject<UTexture>(nullptr,*Out.AssetPath,nullptr,LOAD_NoWarn|LOAD_Quiet);
+				if (Cached && (Cached->LODBias!=static_cast<int32>(Bias) || Cached->MaxTextureSize!=static_cast<int32>(MaxSize) ||
+					Cached->CompressionSettings!=CompressionFromName(Out.Compression,Cached->CompressionSettings) ||
+					(Out.SRGB>=0 && Cached->SRGB!=(Out.SRGB!=0)))) return nullptr;
+			}
+			bool bCreated=false;
+			if (UTexture* T=Cached ? Cached : ImportOrReimport(Out,bCreated))
+			{
+				if (!Cached && (bBias || bSize || bShared))
+				{
+					T->Modify();
+					T->LODBias=static_cast<int32>(Bias);
+					T->MaxTextureSize=static_cast<int32>(MaxSize);
+					T->CompressionSettings = CompressionFromName(Out.Compression,T->CompressionSettings);
+					if (Out.SRGB >= 0) T->SRGB = Out.SRGB != 0;
+					T->PostEditChange();
+					T->MarkPackageDirty();
+				}
 				FString Param = O->GetStringField(TEXT("parameter"));
 				ByParam.Add(Param.IsEmpty() ? Out.Role : Param, T);
 				++NumTextures;
 			}
+			else return nullptr;
 		}
 	if (ByParam.Num() == 0)
 		return nullptr;
@@ -1043,6 +1204,17 @@ UMaterialInterface* FShaderixelLink::ImportMaterialDescription(const TSharedPtr<
 		if (!A.IsEmpty())
 			MaterialAsset = A;
 		Settings.Parent = (*Mat)->GetStringField(TEXT("parent"));
+		FString Shading;
+		double SurfaceVersion=0;
+		Settings.bSurface=(*Mat)->TryGetNumberField(TEXT("surfaceVersion"),SurfaceVersion) && SurfaceVersion==1;
+		Settings.bSubsurface=(*Mat)->TryGetStringField(TEXT("shadingModel"), Shading) && Shading==TEXT("Subsurface");
+		if (Settings.bSubsurface && !ByParam.Contains(TEXT("IceMask")) && !Settings.bSurface) return nullptr;
+		const TSharedPtr<FJsonObject>* Vectors = nullptr;
+		const TArray<TSharedPtr<FJsonValue>>* Tint = nullptr;
+		if ((*Mat)->TryGetObjectField(TEXT("vectors"), Vectors) && Vectors && (*Vectors).IsValid() &&
+			(*Vectors)->TryGetArrayField(TEXT("TransmissionTint"), Tint) && Tint && Tint->Num() == 3)
+			Settings.Vectors.Add(TEXT("TransmissionTint"), FLinearColor((float)(*Tint)[0]->AsNumber(),
+				(float)(*Tint)[1]->AsNumber(),(float)(*Tint)[2]->AsNumber()));
 		(*Mat)->TryGetBoolField(TEXT("twoSided"), Settings.bTwoSided);
 		const TSharedPtr<FJsonObject>* Sc = nullptr;
 		if ((*Mat)->TryGetObjectField(TEXT("scalars"), Sc) && Sc && (*Sc).IsValid())

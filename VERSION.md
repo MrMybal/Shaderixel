@@ -2,6 +2,15 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.1.0-alpha.20261215 · Procedural materials and studio rendering
+
+- Paint 3D adds two smart materials, Acier de radoub and Cuivre de toiture. Set wear width in centimeters, select parts, material slots or vertex colors, and account for shelter when placing deposits.
+- Seven new procedural nodes cover industrial patterns, noise, distance fields, island fills and distortion. A height field can drive six editable PBR maps.
+- Material and decal POM now support adaptive self-shadowing and depth buffer writes. Raster previews support up to 4 × 4 samples per pixel.
+- Path tracing uses painted project layers and supports surface finishes, refraction, absorption in closed volumes and approximate single scattering. POM, decals and anisotropy remain raster only.
+- Agents can import embedded GLB maps, inspect UVs, reproject textures, edit graphs and masks, and compare renders under four lighting presets. The SDK includes a Windows batch runner and Unreal verification examples.
+- glTF export and Unity texture sets complement Unreal delivery. Rebuild ShaderixelLink from the bundled sources and re-export affected materials to use the new parent materials.
+
 ## 0.1.0-alpha.20261214 · Unreal export and POM previews
 
 - Unreal export accepts empty folders and can create a new revision without overwriting an earlier export. Material-only packages avoid duplicate geometry.

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.0-alpha.20261215] - 2026-12-15
+<!-- cyinstaller: severity=recommended -->
+### Added
+- Smart material stacks, physical edge wear, shelter-aware deposits, vertex colors, part and slot masks.
+- Seven procedural effects and editable six-channel PBR graphs through Paint 3D, MCP and the SDKs.
+- Studio lighting, raster supersampling, glass, amber, volume attenuation and single scattering.
+- Embedded GLB maps, UV diagnostics, reprojection, ice profiles, batch review and glTF and Unity delivery.
+### Fixed
+- Painted project layers take precedence over imported material slots in path tracing.
+- Material and decal POM use adaptive shadow sampling and can write relief depth.
+### Compatibility
+- Rebuild ShaderixelLink from the bundled sources for new Unreal material parents.
+- POM, decals and anisotropy remain raster only. Use closed meshes for volume attenuation.
+
 ## [0.1.0-alpha.20261214] - 2026-12-14
 <!-- cyinstaller: severity=recommended -->
 ### Added

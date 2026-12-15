@@ -263,6 +263,145 @@ void App::DrawLayers3DPanel() {
         return;
     }
     Document& d = *v->doc;
+    if (ImGui::CollapsingHeader("Cartes PBR et masques")) {
+        ImGui::PushID("PbrInputs");
+        const auto& inputs = d.S().inputs;
+        auto invoke = [&](const char* op, const Json& args) {
+            auto result = bridge.Invoke(op,args,{},true);
+            if (!result.errorCode.empty()) Status(result.errorMessage);
+        };
+        if (ImGui::Button("Charger les cartes du GLB")) {
+            Json args = Json::Object();
+            args["embedded"] = true;
+            invoke("paint3d.import_maps",args);
+        }
+        if (ImGui::BeginCombo("##source","Ajouter une carte PNG...")) {
+            auto pick = [&](const char* title,const char* key,const char* convention = nullptr) {
+                if (!ImGui::Selectable(title)) return;
+                auto path = platform::OpenFileDialog(hwnd,L"PNG\0*.png\0");
+                if (path.empty()) return;
+                Json args = Json::Object();
+                args[key] = path;
+                if (convention) args["normalConvention"] = convention;
+                invoke("paint3d.import_maps",args);
+            };
+            pick("Couleur de base (sRGB)","baseColor");
+            pick("Normale DirectX","normal","DirectX");
+            pick("Normale OpenGL","normal","OpenGL");
+            pick("Occlusion, rugosité, métal (ORM)","orm");
+            pick("Rugosité","roughness");
+            pick("Occlusion","ao");
+            pick("Métal","metallic");
+            pick("Masques linéaires","masks");
+            pick("Hauteur pour le POM","height");
+            ImGui::EndCombo();
+        }
+        if (ImGui::TreeNode("Finition de surface")) {
+            const Json& f=inputs.sources["finish"];
+            Json args=Json::Object();
+            if (ImGui::BeginCombo("Profil",f["preset"].S("standard").c_str())) {
+                for (auto name : {"standard","ice","frost","wax","resin","skin","organic","nacre","glass","amber"})
+                    if (ImGui::Selectable(name)) args["preset"]=name;
+                ImGui::EndCombo();
+            }
+            auto slider=[&](const char* label,const char* key,float lo,float hi,float def=0.f) {
+                float value=f[key].F(def);
+                if (ImGui::SliderFloat(label,&value,lo,hi,"%.3f")) args[key]=value;
+            };
+            slider("Vernis","coat",0,1);
+            slider("Rugosité du vernis","coatRoughness",.03f,1,.14f);
+            slider("Iridescence","iridescence",0,1);
+            slider("Film (nm)","filmNm",50,2000,420);
+            slider("Anisotropie","anisotropy",-.95f,.95f);
+            slider("Microrelief","microRelief",0,1);
+            slider("Givre","frost",0,1);
+            slider("Ombres POM","selfShadow",0,1);
+            bool depth=f["depthOffset"].B(true);
+            if (ImGui::Checkbox("Profondeur POM",&depth)) args["depthOffset"]=depth;
+            slider("Transmission","transmission",0,1);
+            slider("Indice de réfraction","ior",1,2.8f,1.5f);
+            slider("Absorption (cm)","absorptionCm",.001f,100,10);
+            slider("cm par unité source","unitToCm",.001f,1000,100);
+            for (auto key:{"absorption","tint"}) {
+                float rgb[3];
+                for (int i=0;i<3;i++) rgb[i]=f[key].At(i).F(1);
+                if (ImGui::ColorEdit3(key[0]=='a'?"Lumière transmise":"Teinte de diffusion",rgb)) {
+                    args[key]=Json::Array(); for (float c:rgb) args[key].Push(c);
+                }
+            }
+            slider("Diffusion","scatter",0,1);
+            slider("Pénétration (cm)","depthCm",.001f,100,1);
+            slider("Épaisseur (cm)","thicknessCm",0,100,1);
+            if (args.Size()) invoke("paint3d.finish",args);
+            ImGui::TreePop();
+        }
+        for (const auto& [key,source] : inputs.sources.Items()) {
+            if (key=="finish") continue;
+            ImGui::BulletText("%s  %s",key.c_str(),source["colorSpace"].S().c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",source["source"].S().c_str());
+        }
+        if (inputs.roughness && inputs.masks) {
+            ImGui::SeparatorText("Corrections de rugosité");
+            Json command;
+            for (const auto& mask : inputs.corrections) {
+                ImGui::PushID(int(mask["id"].U()));
+                bool enabled = mask["enabled"].B(true);
+                float delta = mask["delta"].F();
+                if (ImGui::Checkbox("##enabled",&enabled)) command["enabled"] = enabled;
+                ImGui::SameLine();
+                ImGui::Text("%s (%s)",mask["name"].S().c_str(),mask["channel"].S().c_str());
+                ImGui::SetNextItemWidth(105*dpi);
+                if (ImGui::InputFloat("##delta",&delta,0,0,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue))
+                    command["delta"] = std::clamp(delta,-1.f,1.f);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Retirer")) command["action"] = "delete";
+                ImGui::PopID();
+                if (command.IsObject()) {
+                    if (!command.Has("action")) command["action"] = "update";
+                    command["id"] = mask["id"];
+                    break;
+                }
+            }
+            if (ImGui::BeginCombo("##mask","Ajouter une correction...")) {
+                for (auto channel : {"r","g","b","a"}) if (ImGui::Selectable(channel)) {
+                    command["action"] = "add";
+                    command["channel"] = channel;
+                    command["name"] = std::string("Masque ") + channel;
+                }
+                ImGui::EndCombo();
+            }
+            if (command.IsObject()) invoke("paint3d.mask",command);
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::CollapsingHeader("Glace opaque")) {
+        const auto& inputs = d.S().inputs;
+        const auto& ice = inputs.ice;
+        Json args;
+        if (!inputs.profile.IsObject()) {
+            if (ImGui::Button("Associer un compagnon .cvmesh...")) {
+                const auto f = platform::OpenFileDialog(hwnd,L"CV Mesh\0*.cvmesh\0");
+                if (!f.empty()) { args["maskSource"] = "cvmesh"; args["companion"] = f; }
+            }
+            ImGui::TextWrapped("Pour COLOR_0 ou un PNG RGBA, indiquez la portée en cm dans paint3d.ice (Explorateur API).");
+        } else {
+            ImGui::Text("%s  /  %.2f cm",inputs.profile["maskSource"].S().c_str(),inputs.profile["spanCm"].F());
+            ImGui::TextWrapped("Alpha de données. Aperçu raster approximatif à échelle uniforme.");
+            if (inputs.profile.Has("warning")) ImGui::TextWrapped("%s",inputs.profile["warning"].S().c_str());
+            bool enabled = ice["enabled"].B();
+            if (ImGui::Checkbox("Glace active",&enabled)) args["enabled"] = enabled;
+            for (auto key : {"ScatterStrength","DepthCm","Scale"}) {
+                float value = ice[key].F();
+                if (ImGui::InputFloat(key,&value,0,0,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue)) args[key] = value;
+            }
+            bool bias = ice["mipBias"].I() != 0;
+            if (ImGui::Checkbox("Unreal : biais de mip +1",&bias)) args["mipBias"] = bias ? 1 : 0;
+        }
+        if (args.IsObject()) {
+            auto result = bridge.Invoke("paint3d.ice",args,{},true);
+            if (!result.errorCode.empty()) Status(result.errorMessage);
+        }
+    }
     if (ImGui::CollapsingHeader("Parallax occlusion mapping (POM)")) {
         auto pom = d.S().pom;
         bool edit = DrawPomSettings(pom);
@@ -319,6 +458,10 @@ void App::DrawLayers3DPanel() {
     if (ImGui::Button("+ Matériau \xE2\x96\xBE")) ImGui::OpenPopup("##addmat3d");
     ui::HelpTooltip("Calque de remplissage : un matériau (valeur par canal) et un masque partagé à peindre.");
     if (ImGui::BeginPopup("##addmat3d")) {
+        if (ImGui::MenuItem("Surface procédurale PBR")) {
+            auto result=bridge.Invoke("paint3d.procedural",Json::Object(),{},true);
+            if (!result.errorCode.empty()) Status(result.errorMessage);
+        }
         if (ImGui::MenuItem("Matériau projeté (image)...")) {
             std::string f = platform::OpenFileDialog(hwnd, L"Images (texture qui se répète)\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
             if (!f.empty()) AddProjectedMaterial(*v, f, PathUtf8(Utf8Path(f).stem()));

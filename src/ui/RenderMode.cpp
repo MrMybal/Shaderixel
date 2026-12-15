@@ -658,6 +658,7 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
     std::string gk;
     for (auto& o : r.objects) {
         gk += std::to_string((int)o.type) + o.path + (o.visible ? "v" : "h") + std::to_string((uintptr_t)o.mesh.get());
+        gk+=o.UsesParts()?"parts":"single";
         Key(gk, o.position);
         Key(gk, o.rotation);
         Key(gk, o.scale);
@@ -691,7 +692,28 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
     }
     // Everything else that changes the image (not exposure / tone curve / sample count).
     std::string sk;
-    for (const PtMaterial& m : SceneMaterials(r.objects)) {
+    auto mats=SceneMaterials(r.objects);
+    const auto& inputs=v.doc->S().inputs;
+    const auto& finish=inputs.sources["finish"];
+    if (finish.IsObject() && v.mesh) {
+        sk+=finish.Dump(0);
+        const float cm=finish["unitToCm"].F(100)/std::max(1e-8f,v.mesh->data.srcScale);
+        Key(sk,cm);
+        auto sigma=[&](int i) {
+            return -std::log(std::clamp(finish["absorption"].At(i).F(1),1e-5f,1.f))*cm/std::max(.001f,finish["absorptionCm"].F(10));
+        };
+        auto tint=[&](int i) { return finish["tint"].At(i).F(1)*finish["scatter"].F(); };
+        for (auto& m:mats) if (m.useProject && m.texSet==0) {
+            if (finish.Has("transmission")) { m.transmission=finish["transmission"].F(); m.ior=finish["ior"].F(1.5f); }
+            m.coat=finish["coat"].F(m.coat);
+            m.coatRoughness=finish["coatRoughness"].F(m.coatRoughness);
+            m.absorption={sigma(0),sigma(1),sigma(2),finish.Has("transmission")?1.f:0.f};
+            m.scatter={tint(0),tint(1),tint(2),finish["depthCm"].F(1)/cm};
+            m.finish={finish["filmNm"].F(420),finish["iridescence"].F(),finish["frost"].F(),finish["microRelief"].F()};
+            m.projectFinish=true;
+        }
+    }
+    for (const PtMaterial& m : mats) {
         Key(sk, m.baseColor);
         Key(sk, m.emission);
         for (float f : {m.roughness, m.metallic, m.emissionStrength, m.transmission, m.ior, m.useProject ? 1.0f : 0.0f, m.coat, m.coatRoughness}) Key(sk, f);
@@ -722,7 +744,6 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
     r.width = w;
     r.height = h;
     const PtCamera cam = r.Camera();
-    const std::vector<PtMaterial> mats = SceneMaterials(r.objects);
     if (s.device == 0) {
         if (!r.paused && r.gpu.Samples() < s.maxSamples) {
             // A band of rows per dispatch; the band grows while frames stay fast.

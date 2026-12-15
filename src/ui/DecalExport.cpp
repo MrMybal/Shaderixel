@@ -20,7 +20,7 @@ using decalio::WriteJson;
 
 // glTF uses metres, Y up, a right-handed frame and a top-left UV origin.
 bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, const SurfaceDecal& decal,
-               const Json& maps, float cm) {
+               const Json& maps, float cm, const Json* finish = nullptr, bool cutout = false) {
     float3 lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
     for (auto& vertex : mesh.vertices) {
         auto& p = vertex.pos;
@@ -70,7 +70,7 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
         g["accessors"].Push(acc);
     }
     Json sampler = Json::Object(), mat = Json::Object();
-    sampler["wrapS"] = sampler["wrapT"] = 33071;
+    sampler["wrapS"] = sampler["wrapT"] = finish ? 10497 : 33071;
     g["samplers"].Push(sampler);
     auto texture = [&](const char* key) {
         const auto i = u32(g["images"].Size());
@@ -82,7 +82,32 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
         g["textures"].Push(tex);
         return i;
     };
-    mat["alphaMode"] = "BLEND";
+    mat["alphaMode"] = finish ? (cutout ? "MASK" : "OPAQUE") : "BLEND";
+    if (finish && finish->IsObject()) {
+        const auto& f=*finish;
+        auto& extensions=mat["extensions"];
+        if (f["coat"].F()>0) {
+            g["extensionsUsed"].Push("KHR_materials_clearcoat");
+            auto& coat=extensions["KHR_materials_clearcoat"];
+            coat["clearcoatFactor"]=f["coat"];
+            coat["clearcoatRoughnessFactor"]=f["coatRoughness"];
+        }
+        if (f["iridescence"].F()>0) {
+            g["extensionsUsed"].Push("KHR_materials_iridescence");
+            auto& film=extensions["KHR_materials_iridescence"];
+            film["iridescenceFactor"]=f["iridescence"];
+            film["iridescenceThicknessMinimum"]=f["filmNm"];
+            film["iridescenceThicknessMaximum"]=f["filmNm"];
+        }
+        if (f["anisotropy"].F()!=0) {
+            g["extensionsUsed"].Push("KHR_materials_anisotropy");
+            auto& fiber=extensions["KHR_materials_anisotropy"];
+            fiber["anisotropyStrength"]=std::abs(f["anisotropy"].F());
+            fiber["anisotropyRotation"]=f["anisotropy"].F()<0?1.57079633f:0.f;
+        }
+        if (!extensions.Size()) mat.Erase("extensions");
+        mat["extras"]["shaderixelFinish"]=f;
+    }
     mat["name"] = base;
     auto& pbr = mat["pbrMetallicRoughness"];
     pbr["baseColorTexture"]["index"] = texture("base_color");
@@ -122,6 +147,10 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
     return WriteJson(folder / (base + ".gltf"), g);
 }
 }  // namespace
+
+bool decalio::WriteModel(const fs::path& folder, MeshData& mesh, const Json& maps, float cm, const Json& finish, bool cutout) {
+    return WriteGltf(folder,"Model",mesh,SurfaceDecal{},maps,cm,&finish,cutout);
+}
 
 AiResult App::ExportDecals(DocView& view, const std::string& folder) {
     const auto& decals = view.doc->S().decals;

@@ -22,7 +22,8 @@ namespace {
 
 using cymcp::LocalAccessProfile;
 bool IsPngOperation(const std::string& id) {
-    return id == "shaderixel.render" || id == "shaderixel.ui_capture" || id == "shaderixel.paint3d_preview";
+    return id == "shaderixel.render" || id == "shaderixel.ui_capture" || id == "shaderixel.paint3d_preview" ||
+           id == "shaderixel.paint3d_mask_preview";
 }
 constexpr McpAccessOption accessOptions[] = {
     {LocalAccessProfile::free, "free", "Free"},
@@ -164,8 +165,11 @@ struct AiBridge::Sdk {
         const auto probeDeadline = cymcp::Clock::now() + 5s;
         while (future.wait_for(20ms) != std::future_status::ready) {
             cancellation.check();
-            if (name == "shaderixel.api_status" && cymcp::Clock::now() >= probeDeadline)
-                throw cymcp::Error("NotReady", "Le thread de l’éditeur n’a pas répondu en 5 s. Vérifiez le PID et réessayez.");
+            if (name == "shaderixel.api_status" && cymcp::Clock::now() >= probeDeadline) {
+                std::lock_guard lock(host.mutex);
+                throw cymcp::Error("NotReady", "Éditeur sans réponse depuis 5 s. Dernière activité connue : " +
+                    host.activity + ". Réessayez api.status dans 2 s avant tout nouvel envoi.");
+            }
         }
         const auto reply = future.get();
         if (!reply.errorCode.empty()) throw cymcp::Error(reply.errorCode, reply.errorMessage);
@@ -349,7 +353,7 @@ void AiBridge::Register(AiOperation op) {
             op.remoteOutput = FromSdk(output);
             op.outputSchema = FromSdk({{"type", "object"}, {"properties", {{"file", {{"type", "string"}}},
                 {"width", {{"type", "integer"}}}, {"height", {{"type", "integer"}}}}}});
-            if (id == "shaderixel.paint3d_preview") op.outputSchema["properties"]["settings"] = op.remoteOutput["properties"]["settings"];
+            if (op.remoteOutput["properties"].Has("settings")) op.outputSchema["properties"]["settings"] = op.remoteOutput["properties"]["settings"];
         } else if (!op.outputSchema.IsObject()) op.outputSchema = FromSdk(output);
         cymcp::Operation operation{id, op.description, ToSdk(op.inputSchema), output,
             !op.write, [this, id](const cymcp::Json& args, const cymcp::CallContext& c) { return sdk->Invoke(id, args, c); }};
@@ -671,16 +675,30 @@ bool AiBridge::Submit(std::string id, Json args, std::string workspace, std::fun
     return Queue(std::move(call));
 }
 
+bool AiBridge::NeedsFrame() {
+    std::lock_guard lock(mutex);
+    return !queue.empty() || !pending.empty();
+}
+
+void AiBridge::SetActivity(std::string operation) {
+    std::lock_guard lock(mutex);
+    activity = std::move(operation);
+}
+
 void AiBridge::Pump() {
     std::deque<Call> work;
+    std::string phase;
     {
         std::lock_guard lock(mutex);
         work.swap(queue);
+        phase = activity;
     }
     const auto cancelled = AiResult::Fail("Cancelled", "Opération annulée");
     for (auto& call : work) {
         if (call.cancelled && call.cancelled()) { Finish(call, cancelled); continue; }
+        SetActivity(call.op);
         AiResult result = Invoke(call.op, call.params, call.workspace, call.trusted);
+        SetActivity(phase);
         if (result.done || !result.poll) Finish(call, result);
         else pending.push_back({std::move(call), std::move(result)});
     }
@@ -689,7 +707,14 @@ void AiBridge::Pump() {
             Finish(it->call, cancelled);
         } else {
             try {
-                if (!it->result.poll(it->result)) { ++it; continue; }
+                // A poller may replace its output with AiResult::Ok/Fail. Keep the
+                // executing closure and its captures alive until the call returns.
+                auto poll = std::move(it->result.poll);
+                if (!poll(it->result)) {
+                    if (!it->result.poll) it->result.poll = std::move(poll);
+                    ++it;
+                    continue;
+                }
                 Finish(it->call, it->result);
             } catch (const std::exception& e) {
                 Finish(it->call, AiResult::Fail("InternalError", e.what()));

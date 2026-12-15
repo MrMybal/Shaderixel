@@ -712,6 +712,11 @@ private:
     // AI (AiOps.cpp / AiPanel.cpp)
     void RegisterAiOps();
     void RegisterAiPaint3D();
+    void RegisterMaterialInputs();
+    void RegisterStudioMaterials();
+    bool GenerateProcedural(DocView& v, const Json& graph, Id material);
+    void RegisterProjections();
+    const char* AutomationPhase() const;
     void RegisterAiParticleOps();
     void RegisterAiTextureExport();
     void RegisterAiInterface();
@@ -2120,6 +2125,7 @@ private:
     Id AddProjectedMaterial(DocView& v, const std::string& source, const std::string& name);
     void UpdateProjections(DocView& v);
     void DrawProjectionEditor(DocView& v, Id material);
+    void ApplyProjection(DocView& v, Id material, const Json& settings, const std::vector<PbrChannel>& addedChannels);
     void DrawMaterialFilters(DocView& v, Id material);
     void SoloMaterial(DocView& v, Id material);  // Alt + click on a 3D layer's visibility
     // 3D folders: a group per channel group (same material id, shared mask).

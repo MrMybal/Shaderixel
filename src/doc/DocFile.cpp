@@ -240,6 +240,17 @@ Json SerializeDocument(const Document& doc) {
         };
         j["pom"] = PomProperties(s.pom);
         store(j["pom"], "image", s.pom.heightMap);
+        const auto& in = s.inputs;
+        if (in.sources.Size() || in.material || in.masks || in.profile.IsObject()) {
+            auto& m = j["materialInputs"];
+            m["material"] = in.material;
+            m["sources"] = in.sources;
+            m["profile"] = in.profile;
+            m["ice"] = in.ice;
+            store(m, "roughness", in.roughness);
+            store(m, "masks", in.masks);
+            for (const auto& mask : in.corrections) m["corrections"].Push(mask);
+        }
         for (const auto& decal : s.decals) {
             if (!decal.image) continue;
             Json item = DecalProperties(decal);
@@ -667,7 +678,7 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
     doc->pbrChannels = j["pbrChannels"].U(0x7F);
     doc->exportTemplate = j["exportTemplate"].I(0);
     DocState& s = doc->S();
-    if (doc->kind == 1 && (j.Has("decals") || j.Has("pom"))) {
+    if (doc->kind == 1 && (j.Has("decals") || j.Has("pom") || j.Has("materialInputs"))) {
         std::map<u32, PngMap> images;
         auto restore = [&](const Json& item, const char* key, PngMap& target) {
             if (!item.Has(key)) return true;
@@ -689,6 +700,34 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
             return nullptr;
         }
         std::set<Id> ids;
+        if (j.Has("materialInputs")) {
+            const auto& m = j["materialInputs"];
+            auto& in = s.inputs;
+            if (!m["sources"].IsObject() || !restore(m, "roughness", in.roughness) || !restore(m, "masks", in.masks) ||
+                m["corrections"].Size() > 32) {
+                if (error) *error = "Cartes de matière invalides";
+                return nullptr;
+            }
+            in.material = m["material"].U();
+            in.sources = m["sources"];
+            in.profile = m["profile"];
+            in.ice = m["ice"];
+            if (m["ice"].IsObject() && (!in.masks || in.profile["maskProfile"].S() != "qanga.ice.v1" ||
+                in.profile["spanCm"].Num() <= 0 || m["ice"]["DepthCm"].Num() <= 0 || m["ice"]["Scale"].Num() <= 0 ||
+                m["ice"]["mipBias"].Num(-1) < 0 || m["ice"]["mipBias"].Num() > 1)) {
+                if (error) *error = "Profil de glace invalide";
+                return nullptr;
+            }
+            for (const auto& mask : m["corrections"].Elements()) {
+                if (!mask.IsObject() || !mask["id"].U() || !ids.insert(mask["id"].U()).second ||
+                    mask["channel"].S().size() != 1 || std::string("rgba").find(mask["channel"].S()) == std::string::npos ||
+                    !in.masks || !in.roughness) {
+                    if (error) *error = "Masque de matière invalide";
+                    return nullptr;
+                }
+                in.corrections.push_back(mask);
+            }
+        }
         for (const auto& item : j["decals"].Elements()) {
             SurfaceDecal decal;
             double id = item["id"].Num();
@@ -936,6 +975,7 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
     Id maxId = j["nextId"].U(100);
     for (auto& l : s.layers) maxId = std::max(maxId, l.id + 1);
     for (const auto& decal : s.decals) maxId = std::max(maxId, decal.id + 1);
+    for (const auto& mask : s.inputs.corrections) maxId = std::max(maxId, mask["id"].U() + 1);
     for (auto& p : s.paths) maxId = std::max(maxId, p.id + 1);
     for (auto& [id, sf] : s.surfaces) maxId = std::max(maxId, id + 1);
     for (auto& n : s.graph.nodes) if (n.id < 0x40000000u) maxId = std::max(maxId, n.id + 1);

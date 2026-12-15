@@ -352,6 +352,7 @@ public:
         bool invert = false;
         float amount = 0.5f, contrast = 4, noise = 0.3f, noiseScale = 6, seed = 0;
         float4 dir = {0, 1, 0, 0};
+        float detailScale = 0, detailMix = 0, streakLength = 6;
         // Type 8 (follows a layer): its coverage (alpha of a paint layer, red of a mask), mode, blur radius (texels).
         gpu::Texture* source = nullptr;
         bool sourceAlpha = false, sourceValue = false;
@@ -363,6 +364,7 @@ public:
     bool MeshGenerate(Document& doc, gpu::CommandContext& ctx, MeshScene& s, Id surface, const MeshGenParams& p);
     // Projected material: `image` projected triplanar on the model into `surface` (shaders/mesh_triplanar.slang).
     struct MeshProjectParams {
+        float4 frame[3] = {{1,0,0,0},{0,1,0,0},{0,0,1,0}};
         int mode = 0;  // 0 color, 1 gray from the luminance in [lo, hi]
         float scale = 1.5f, rotation = 0, sharpness = 6, lo = 0, hi = 1, offsetX = 0, offsetY = 0, contrast = 1;
         bool invert = false;

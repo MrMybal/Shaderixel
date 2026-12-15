@@ -22,6 +22,7 @@ struct SceneCB {
     float4 background, envInfo;
     float4 mat[kMaxMaterials * 4];
     float4 light[kMaxLights * 4];
+    float4 absorption, scatter, finish;
 };
 static_assert(sizeof(SceneCB) <= 16384, "Scene constant buffer over the Vulkan minimum uniform range");
 
@@ -143,7 +144,12 @@ bool PtGpuRenderer::Render(gpu::CommandContext& ctx, const std::vector<PtMateria
         float3 e = m.emission * m.emissionStrength;
         cb.mat[i * 4] = {m.baseColor.x, m.baseColor.y, m.baseColor.z, m.roughness};
         cb.mat[i * 4 + 1] = {e.x, e.y, e.z, m.metallic};
-        cb.mat[i * 4 + 2] = {m.transmission, m.ior, m.useProject ? 1.0f : 0.0f, 0};
+        cb.mat[i * 4 + 2] = {m.transmission, m.ior, m.useProject ? 1.0f : 0.0f, m.projectFinish ? 1.f : 0.f};
+        if (m.projectFinish) {
+            cb.absorption=m.absorption;
+            cb.scatter=m.scatter;
+            cb.finish=m.finish;
+        }
         cb.mat[i * 4 + 3] = {m.coat, m.coatRoughness, m.backdrop ? 1.0f : 0.0f, 0};
     }
     u32 nl = 0;

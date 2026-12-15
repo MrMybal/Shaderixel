@@ -416,6 +416,15 @@ struct TrimPreset { const char* name; std::vector<float> fractions; };
 const std::vector<TrimPreset>& TrimPresets();
 int TrimAt(const TrimSheet& t, float2 docPx);  // -1 = none
 
+// The editable correction stack references immutable PNG sources. Painting
+// lives on separate layers, so rebuilding a mask never accumulates an edit.
+struct MaterialInputs {
+    Id material = 0;
+    Json sources = Json::Object(), profile, ice;
+    PngMap roughness, masks;
+    std::vector<Json> corrections;
+};
+
 // Everything except pixels; copied whole for structural undo.
 struct DocState {
     u32 width = 1, height = 1;  // in the state so canvas size/crop can be undone
@@ -423,6 +432,7 @@ struct DocState {
     std::vector<Layer> layers;  // [0] = bottom
     std::vector<SurfaceDecal> decals;  // non-destructive projector stack (Paint 3D)
     PomSettings pom;
+    MaterialInputs inputs;
     std::map<std::string, u32> textureSetChannels;
     Graph graph;
     Id activeLayer = 0;

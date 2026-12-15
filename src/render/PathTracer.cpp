@@ -557,7 +557,7 @@ void Basis(float3 n, float3& t, float3& b) {
 }
 
 struct Surf {
-    float3 p, n, ng, base, emission;
+    float3 p, n, ng, base, emission, f0;
     float rough, metal, transmission, ior;
     float coat = 0, coatRough = 0.05f;
 };
@@ -579,7 +579,7 @@ float3 BsdfEval(const Surf& s, float3 wo, float3 wi, float pSpec, float& pdf) {
     float a = std::max(s.rough * s.rough, 0.002f);
     float3 h = Normalize(wi + wo);
     float nh = std::max(Dot(s.n, h), 0.0f), vh = std::max(Dot(wo, h), 0.0f);
-    float3 f0 = Lerp3({0.04f, 0.04f, 0.04f}, s.base, s.metal);
+    float3 f0 = s.f0;
     float3 F = FSchlick(f0, vh);
     float D = D_GGX(nh, a), G = G1(nl, a) * G1(nv, a);
     // Multiple scattering compensation, diffuse = what the specular layer does not reflect.
@@ -618,7 +618,7 @@ float Power(float a, float b) { return a * a / (a * a + b * b + 1e-12f); }
 }  // namespace
 
 float3 PtTrace(const PtScene& sc, const PtProjectTextures* tex, const PtSettings& s, float3 o, float3 d, u32& rng) {
-    float3 L{0, 0, 0}, beta{1, 1, 1};
+    float3 L{0, 0, 0}, beta{1, 1, 1}, medium{};
     float lastPdf = 0;
     bool specularBounce = true;
     const int nLights = (int)sc.lights.size() + (sc.env ? 1 : 0);
@@ -630,6 +630,8 @@ float3 PtTrace(const PtScene& sc, const PtProjectTextures* tex, const PtSettings
             float t;
             if (bounce > 0 && sc.lights[i].type == PtLightType::Area && AreaLightHit(sc.lights[i], o, d, t) && t < h.t) { h.t = t; h.light = i; h.tri = -1; }
         }
+        if (h.t<1e30f && (medium.x>0 || medium.y>0 || medium.z>0))
+            beta=Mul(beta,{std::exp(-medium.x*h.t),std::exp(-medium.y*h.t),std::exp(-medium.z*h.t)});
         auto add = [&](float3 c) {
             if (bounce > 0 && s.clampIndirect > 0) {
                 float l = Lum(c);
@@ -700,6 +702,12 @@ float3 PtTrace(const PtScene& sc, const PtProjectTextures* tex, const PtSettings
         }
         su.rough = std::clamp(su.rough, 0.02f, 1.0f);
         float3 wo = d * -1.0f;
+        if (m.projectFinish) {
+            su.rough+=(.84f-su.rough)*m.finish.z;
+            su.base=Lerp3(su.base,{.82f,.89f,.98f},.65f*m.finish.z);
+            su.metal*=1-m.finish.z;
+            su.rough=std::clamp(std::sqrt(su.rough*su.rough+.045f*m.finish.w*m.finish.w),.02f,1.f);
+        }
         if (Dot(su.ng, tr.n[0] + tr.n[1] + tr.n[2]) < 0) su.ng = su.ng * -1.0f;  // outward like the vertex normals (any winding)
         bool entering = Dot(su.ng, wo) > 0;
         if (!entering && su.transmission <= 0) { su.n = su.n * -1.0f; su.ng = su.ng * -1.0f; }
@@ -723,13 +731,43 @@ float3 PtTrace(const PtScene& sc, const PtProjectTextures* tex, const PtSettings
             else {
                 float k = 1 - (1 - cosi * cosi) / (eta * eta);
                 d = Normalize(wo * (-1.0f / eta) + hm * (cosi / eta - std::sqrt(std::max(k, 0.0f))));
-                beta = Mul(beta, su.base);
+                if (m.absorption.w>0) medium=entering?float3{m.absorption.x,m.absorption.y,m.absorption.z}:float3{};
+                else beta = Mul(beta, su.base);
             }
             o = su.p + d * 1e-3f;
             specularBounce = true;
             continue;
         }
+        if (entering && su.metal<1 && (m.scatter.x>0 || m.scatter.y>0 || m.scatter.z>0)) {
+            const float3 inside=su.p-su.ng*2e-4f;
+            Hit exitHit;
+            Intersect(sc,inside,su.ng*-1.f,exitHit,false,1e30f,tex);
+            if (exitHit.tri>=0 && sc.triangles[exitHit.tri].material==tr.material) {
+                float3 weight=float3{m.scatter.x,m.scatter.y,m.scatter.z}*
+                    ((1-su.metal)*std::exp(-exitHit.t/std::max(m.scatter.w,.00001f)));
+                auto back=EnvLookup(sc,s,su.ng*-1.f)*.35f;
+                for (auto& sun:sc.lights) if (sun.type==PtLightType::Sun) {
+                    const float cosine=Dot(su.ng,sun.Direction());
+                    if (cosine<=0) continue;
+                    Hit sh;
+                    Intersect(sc,inside-su.ng*(exitHit.t+.001f),sun.Direction()*-1.f,sh,true,1e30f,tex);
+                    if (sh.tri<0) back=back+sun.color*(sun.intensity*cosine/kPi);
+                }
+                add(Mul(beta,Mul(weight,back)));
+                su.base=Mul(su.base,float3{1,1,1}-weight*.35f);
+            }
+        }
         float3 f0 = Lerp3({0.04f, 0.04f, 0.04f}, su.base, su.metal);
+        if (m.finish.y>0) {
+            const float cosine=std::clamp(Dot(su.n,wo),0.f,1.f);
+            const float path=2*m.finish.x*std::sqrt(1.46f*1.46f-1+cosine*cosine);
+            auto film=[&](float base,float wavelength) {
+                float wave=.5f+.5f*std::cos(2*kPi*path/wavelength);
+                return std::clamp(base*(.6f+wave)+.16f*wave,0.f,1.f);
+            };
+            f0=Lerp3(f0,{film(f0.x,650),film(f0.y,510),film(f0.z,475)},m.finish.y);
+        }
+        su.f0=f0;
         float pSpec = std::clamp(Lum(FSchlick(f0, std::max(Dot(su.n, wo), 0.0f))) * 1.5f + su.metal * 0.5f, 0.1f, 0.9f);
         // Next-event estimation: one light (or the environment).
         if (nLights > 0) {

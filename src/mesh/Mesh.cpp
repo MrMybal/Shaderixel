@@ -349,6 +349,7 @@ bool TileMaterialUvs(MeshData& m, u32 resolution, int mode, std::vector<u32>* so
             if (it == copies.end()) {
                 const u32 n = (u32)verts.size();
                 verts.push_back(m.vertices[idx]);
+                if (!m.color0.empty()) m.color0.push_back(m.color0[idx]);
                 source.push_back(idx);
                 vmat.push_back(mi);
                 it = copies.emplace(std::make_pair(idx, mi), n).first;
@@ -445,6 +446,7 @@ bool PackUdims(MeshData& m, std::vector<u32>* sourceVertex) {
             if (it == copies.end()) {
                 const u32 n = (u32)verts.size();
                 verts.push_back(m.vertices[idx]);
+                if (!m.color0.empty()) m.color0.push_back(m.color0[idx]);
                 source.push_back(idx);
                 vtile.push_back(cell);
                 it = copies.emplace(std::make_pair(idx, cell), n).first;

@@ -190,12 +190,16 @@ void App::RegisterDecalApi() {
             auto& doc = *view->doc;
             auto next = doc.S().pom;
             if (!ReadPom(next, p)) return AiResult::Fail("InvalidParameters", "POM invalide, 2 ≤ minSteps ≤ maxSteps ≤ 64");
+            const Json& ice = doc.S().inputs.ice;
+            if (next.enabled && ice["enabled"].B())
+                return AiResult::Fail("InvalidParameters", "Désactivez d’abord la glace opaque");
             if (p.Has("heightMap") && !SetHeight(next, p["heightMap"].S(), doc.S().decals))
                 return AiResult::Fail("FileError", "Carte de hauteur illisible");
             if (next.enabled && !next.heightMap && !ChannelTexture(*view, PbrChannel::Height))
                 return AiResult::Fail("InvalidParameters", "Activez le canal Hauteur ou choisissez une carte");
             Edit edit(doc, view->history, "Relief POM");
             doc.S().pom = next;
+            if (p.Has("heightMap")) doc.S().inputs.sources.Erase("height");
             edit.Commit();
             auto result = PomProperties(next);
             result["source"] = next.heightMap ? "image" : "channel";
@@ -344,13 +348,23 @@ void App::RegisterDecalApi() {
         "onConflict=newRevision choisit un dossier voisin libre (_2, _3...). Retourne les chemins réellement publiés.",
         Schema({{"folder", T("string", "Dossier absolu absent ou vide, hors racine")},
                 {"onConflict", Enum({"fail", "newRevision"})},
-                {"materialOnly", T("boolean", "Textures et instance seules, sans OBJ ni décalques")}}, {"folder"}), true, {"folder"},
+                {"shareTextures",T("boolean")},{"mipBias",Range("integer",0,6)},{"maxSize",Range("integer",64,8192)},
+                {"colorCompression",Enum({"Default","BC7"})},{"materialOnly", T("boolean", "Textures et instance seules, sans OBJ ni décalques")}}, {"folder"}), true, {"folder"},
         [this, active](const Json& p, const std::string&) {
             auto* v = active();
             if (!v) return AiResult::Fail("WrongMode", "Projet Paint 3D requis");
             auto pack = std::make_shared<decalio::Package>(Utf8Path(p["folder"].S()));
             if (!pack->Begin(true, p["onConflict"].S() == "newRevision")) return AiResult::Fail(pack->code, pack->message);
-            auto file = ExportForUnreal(*v, PathUtf8(pack->scratch), p["materialOnly"].B());
+            auto settings=UnrealSettings(*v->doc);
+            if (p.Has("maxSize") && (p["maxSize"].U() & (p["maxSize"].U()-1)))
+                return AiResult::Fail("InvalidParameters","maxSize doit être une puissance de deux");
+            for (auto key:{"mipBias","maxSize","colorCompression","shareTextures"}) if (p.Has(key)) settings[key]=p[key];
+            std::string file;
+            {
+                struct Restore { Document& d; std::string text; ~Restore(){ d.unrealSettings=std::move(text); } } restore{*v->doc,v->doc->unrealSettings};
+                v->doc->unrealSettings=settings.Dump(0);
+                file = ExportForUnreal(*v, PathUtf8(pack->scratch), p["materialOnly"].B());
+            }
             if (file.empty()) return AiResult::Fail("WriteFailed", statusMsg);
             AiResult result;
             result.done = false;
@@ -384,6 +398,7 @@ void App::RegisterDecalApi() {
                 out.result["normalConvention"] = manifest["material"]["normalConvention"];
                 out.result["uv"] = manifest["uv"];
                 out.result["warnings"] = manifest["warnings"];
+                out.result["delivery"] = manifest["delivery"];
                 out.result["manifest"] = PathUtf8(pack->dest / Utf8Path(file).filename());
                 if (manifest.Has("decalManifest"))
                     out.result["decals"] = PathUtf8(pack->dest / Utf8Path(manifest["decalManifest"].S()));
@@ -392,7 +407,7 @@ void App::RegisterDecalApi() {
             return result;
         }, Schema({{"manifest", T("string")}, {"decals", T("string")}, {"folder", T("string")},
                    {"materialOnly", T("boolean")}, {"expectedParent", T("string")}, {"normalConvention", T("string")},
-                   {"uv", T("object")}, {"warnings", T("array")}}, {"manifest", "folder", "materialOnly", "uv"}), true});
+                   {"uv", T("object")}, {"delivery",T("object")}, {"warnings", T("array")}}, {"manifest", "folder", "materialOnly", "uv"}), true});
     bridge.Register({"shaderixel.decal_export", "Exporte les décalques visibles dans un nouveau dossier. Préréglages MeshShade, PNG, volumes JSON et géométrie OBJ et glTF.",
         Schema({{"folder", T("string", "Nouveau dossier absolu")}}, {"folder"}), true, {"folder"},
         [this, active](const Json& p, const std::string&) {
@@ -460,6 +475,21 @@ void App::PrepareDecals(DocView& view) {
     MeshScene& s = *view.mesh;
     const auto& list = view.doc->S().decals;
     const auto& pom = view.doc->S().pom;
+    const auto& inputs = view.doc->S().inputs;
+    const auto masks = inputs.ice["enabled"].B() ? inputs.masks : nullptr;
+    if (s.iceSource != masks) {
+        s.iceSource.reset();
+        s.iceMask.reset();
+        Bytes pixels;
+        int w = 0, h = 0;
+        if (masks && Decode(*masks, pixels, w, h)) {
+            s.iceMask = gpu::Dev().CreateTexture(w, h, gpu::Format::RGBA8, "IceData");
+            if (s.iceMask) {
+                ctx->Upload(s.iceMask.get(),pixels.data(),w*4);
+                s.iceSource = masks;
+            }
+        }
+    }
     s.pomParams = pom.Params();
     if (s.pomSource != pom.heightMap) {
         s.pomHeight.reset();

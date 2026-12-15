@@ -5,6 +5,7 @@
 // are read back from the GPU, then assembled and written on a worker thread.
 #include "ui/App.h"
 #include "ui/AiSchema.h"
+#include "ui/DecalPackage.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
 #include "render/MeshPaint.h"
@@ -389,6 +390,48 @@ void App::PollTextureExports() {
 
 void App::RegisterAiTextureExport() {
     using namespace ai;
+    bridge.Register({"shaderixel.paint3d_export_gltf",
+        "Exporte le modèle et son atlas PBR glTF 2.0 dans un nouveau dossier. Indiquez la taille en centimètres d’une unité du fichier source.",
+        Schema({{"folder",T("string")},{"unitToCm",Range("number",.00001,100000)},{"padding",Range("integer",0,64)},
+                {"size",Enum({"native","half","quarter","512","1024","2048","4096"})}},{"folder","unitToCm"}),
+        true,{"folder"},[this](const Json& p,const std::string&) {
+            auto* v=Active();
+            if (!v || !v->mesh) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
+            auto pack=std::make_shared<decalio::Package>(Utf8Path(p["folder"].S()));
+            if (!pack->Begin()) return AiResult::Fail(pack->code,pack->message);
+            auto mesh=std::make_shared<MeshData>(v->mesh->data);
+            const auto& inputs=v->doc->S().inputs;
+            Json finish=inputs.sources["finish"];
+            bool cutout=(v->doc->pbrChannels & (1u<<int(PbrChannel::Opacity)))!=0;
+            Json args=Json::Object();
+            args["preset"]=3; args["atlas"]=true; args["folder"]=PathUtf8(pack->scratch);
+            args["name"]="Model"; args["size"]=p["size"].S("native"); args["padding"]=p["padding"].I(8);
+            auto job=bridge.Invoke("paint3d.export",args,{},true);
+            if (job.done || !job.poll) return job;
+            auto wait=std::move(job.poll);
+            job.poll=[pack,mesh,finish,cutout,wait,cm=p["unitToCm"].F()](AiResult& out) {
+                AiResult textures;
+                if (!wait(textures)) return false;
+                if (!textures.errorCode.empty()) { out=std::move(textures); return true; }
+                Json maps=Json::Object();
+                for (auto& f:textures.result["files"].Elements()) {
+                    auto name=PathUtf8(Utf8Path(f.S()).filename());
+                    if (name=="Model_BaseColor.png") maps["base_color"]=name;
+                    if (name=="Model_Normal.png") maps["normal"]=name;
+                    if (name=="Model_OcclusionRoughnessMetallic.png") maps["orm"]=name;
+                    if (name=="Model_Emissive.png") maps["emissive"]=name;
+                }
+                if (!maps.Has("base_color") || !maps.Has("normal") || !maps.Has("orm") ||
+                    !decalio::WriteModel(pack->scratch,*mesh,maps,cm,finish,cutout) || !pack->Publish()) {
+                    out=AiResult::Fail("WriteFailed","Publication du modèle glTF impossible"); return true;
+                }
+                out.result["model"]=PathUtf8(pack->dest/"Model.gltf");
+                out.result["maps"]=maps;
+                out.result["limitations"]="Atlas PBR. Décalques, diffusion et POM hors du modèle glTF.";
+                return true;
+            };
+            return job;
+        }});
     bridge.Register({"shaderixel.paint3d_export_presets", "Liste les modèles d’export des textures et la composition de leurs cartes.",
         Schema({}), false, {}, [this](const Json&, const std::string&) {
             Json r = Json::Object();

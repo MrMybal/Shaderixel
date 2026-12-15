@@ -122,7 +122,14 @@ int App::Run() {
             }
         }
         if (quit) break;
-        if (IsIconic(hwnd) && !quitting && saves.empty()) { Sleep(16); continue; }
+        if ((IsIconic(hwnd) || (AppPaths().batch && startupFrames >= 8)) && !quitting) {
+            // MCP discovery runs on a worker, but editor calls, GPU readbacks and
+            // completion of background jobs require the main-thread frame pump.
+            Sleep(16);
+            if (!bridge.NeedsFrame() && !projectLoad && !baker.running && !mapsBake.running &&
+                saves.empty() && exports.empty() && packJobs.empty() && texExportJobs.empty() &&
+                !psdExport && !dumpRb && !LinkBusy() && exportUnrealDir.empty() && !autoQuit) continue;
+        }
         const auto f0 = std::chrono::steady_clock::now();
         Frame();
         if (startupFrames < 8 || splash::Active()) {
@@ -230,7 +237,7 @@ bool App::Init() {
     // runs skip it (SX_SPLASH_PNG writes it as an image).
     if (const char* png = getenv("SX_SPLASH_PNG"))
         splash::SavePng(png, 0.42f, Tr("Bibliothèque d'effets"), updates::Version);
-    if (!Automated()) splash::Show(updates::Version);
+    if (!Automated() && !paths.batch) splash::Show(updates::Version);
     const auto startT = std::chrono::steady_clock::now();
     auto step = [&](float p, const char* what) {
         Log("[startup] %5.0f ms  %s", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - startT).count(), what);
@@ -514,12 +521,16 @@ bool App::Init() {
     step(0.72f, "Recherche");
     InitSearch();
     step(0.76f, "Liaisons et pont IA");
-    InitLink();
+    if (!paths.batch) InitLink();
     if (aiSettings.autoStart || launchMcp || aiTest) {
         std::string err;
         if (!bridge.StartMcp(err)) Log("MCP: %s", err.c_str());
     }
-    if (Automated()) {
+    if (paths.batch) {
+        platform::SetIgnoreUserInput(true);
+        // Keep the worker hidden. It owns no user documents.
+        ShowWindow(hwnd, SW_HIDE);
+    } else if (Automated()) {
         platform::SetIgnoreUserInput(true);
         // Scripted run (demo / capture / dump): full size but behind the user's
         // windows and without taking the focus, so the PC stays usable.
@@ -828,6 +839,7 @@ void App::Frame() {
         autoQuit = false;
     }
 
+    bridge.SetActivity(AutomationPhase());
     bridge.Pump();
     PumpAiParticles();
     UpdatePlugins();

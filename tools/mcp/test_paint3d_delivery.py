@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import struct
 import tempfile
+import sys
+import time
 
 from test_api_decals import marker
 from test_graph_access import run_instance
@@ -13,6 +15,37 @@ from test_shaderixel_mcp import provider
 
 def fingerprint(folder):
     return {f.name: hashlib.sha256(f.read_bytes()).digest() for f in folder.iterdir() if f.is_file()}
+
+
+def minimize_fixture(pid):
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    user = ct.windll.user32
+    windows = []
+
+    @ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def collect(hwnd, _):
+        owner = wt.DWORD()
+        user.GetWindowThreadProcessId(hwnd, ct.byref(owner))
+        name = ct.create_unicode_buffer(256)
+        user.GetClassNameW(hwnd, name, len(name))
+        if owner.value == pid and user.IsWindowVisible(hwnd) and name.value == 'ShaderixelWindow':
+            windows.append(hwnd)
+        return True
+
+    for _ in range(500):
+        user.EnumWindows(collect, 0)
+        if windows:
+            break
+        time.sleep(.025)
+    assert windows, pid
+    for window in windows:
+        user.ShowWindowAsync(window, 6)
+    for _ in range(100):
+        if all(user.IsIconic(window) for window in windows):
+            return
+        time.sleep(.02)
+    raise AssertionError('Fixture did not minimize')
 
 
 def exercise(client, cli, work, dest, study):
@@ -25,7 +58,12 @@ def exercise(client, cli, work, dest, study):
         reply = client.tool(op, **params)
         assert reply.get('isError') and code in json.dumps(reply), (op, str(reply)[:500])
 
+    if sys.platform == 'win32':
+        minimize_fixture(cli.pid)
     status = cli('api.status', {})
+    assert status['phase'] == 'idle' and not status['busy'], status
+    if sys.platform == 'win32':
+        assert status['minimized'], status
     assert status['ready'] and status['documentOpen'] and not status['paint3d'], status
     ops = call('api.catalog', kind='operation', limit=1)
     schema = call('api.describe', operation='paint3d.preview')

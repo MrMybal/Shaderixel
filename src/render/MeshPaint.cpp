@@ -23,6 +23,19 @@ void MeshScene::UpdateCamera(float aspect) {
     viewProj = proj * view;
 }
 
+void MeshScene::SetStudio(const std::string& studio) {
+    // Fix the key in world space at the current camera angle. Following the
+    // camera would replace the specified yaw and pitch with the headlight.
+    lightFollow=false;
+    lights.clear();
+    lightYaw=std::remainder(yaw+(studio=="grazing"?1.43f:studio=="rim"?2.45f:.68f),6.2831853f);
+    lightPitch=studio=="grazing"?.14f:.68f;
+    sunIntensity=lightIntensity=studio=="rim"?3.6f:2.4f;
+    lights.push_back({true,false,yaw-.85f,.25f,{.88f,.94f,1},studio=="softbox"?1.32f:.64f});
+    if (studio!="neutral") lights.push_back({true,false,yaw-2.36f,.5f,{1,.84f,.72f},1.6f});
+    if (studio=="softbox") lights.push_back({true,false,yaw+.05f,1.12f,{1,.98f,.95f},.92f});
+}
+
 float3 MeshScene::KeyLightDir() const {
     return lightFollow ? Normalize(camPos - target + float3{0.6f, 1.2f, 0.0f})
                        : Normalize(float3{std::cos(lightPitch) * std::sin(lightYaw), std::sin(lightPitch), -std::cos(lightPitch) * std::cos(lightYaw)});
@@ -64,6 +77,7 @@ struct ViewCB {
     float4 xDir[kMaxMeshLights], xCol[kMaxMeshLights];  // extra lights
     float4 pom;
     float4 decals[kMaxDecals * 7];  // origin, normal, U, V, material, optional map tiles, POM
+    float4 iceParams, iceTint, finish, relief, scatter, optics, absorption;
 };
 // Reject a UV tile only when its entire world-space box is outside a brush frustum plane.
 Rect BrushUvBounds(const MeshScene& s, const float4* dabs, size_t count, u32 flags, float extent, u32 viewWidth, u32 viewHeight) {
@@ -445,7 +459,18 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
         cb.opts[3] = std::min(u32(s.decalParams.size() / 7), kMaxDecals);
         std::copy_n(s.decalParams.begin(), cb.opts[3] * 7, cb.decals);
     }
-    if (d.srv[10]) cb.flags |= 256u;
+    cb.finish=material.finish;
+    cb.relief=material.relief;
+    cb.scatter=material.scatter;
+    cb.optics=material.optics;
+    cb.absorption=material.absorption;
+    cb.iceParams=material.iceParams;
+    cb.iceTint=material.iceTint;
+    if (material.iceMask && s.viewChannel == 0) {
+        // Opaque profile: the data alpha must never reach the cutout test.
+        d.srv[10] = material.iceMask;
+        cb.flags |= 4096u;
+    } else if (d.srv[10]) cb.flags |= 256u;
     d.srv[7] = s.envAtlas.get();
     d.srv[8] = s.maps.get();
     d.srv[9] = (cb.opts[0] & 1) ? s.shadowMap.get() : nullptr;
@@ -1018,7 +1043,7 @@ bool Renderer::MeshGenerate(Document& doc, gpu::CommandContext& ctx, MeshScene& 
     struct Root {
         u32 w, h, type, flags;
         float amount, contrast, noise, noiseScale, seed, blur, pad[2];
-    } root = {W, H, (u32)p.type, (p.invert ? 1u : 0u) | (s.maps ? 2u : 0u) | (p.sourceAlpha ? 4u : 0u) | (p.edits ? 8u : 0u) | (p.raw ? 16u : 0u) | (p.sourceValue ? 32u : 0u), p.amount, p.contrast, p.noise, p.noiseScale, p.seed, 0, {0, 0}};
+    } root = {W, H, (u32)p.type, (p.invert ? 1u : 0u) | (s.maps ? 2u : 0u) | (p.sourceAlpha ? 4u : 0u) | (p.edits ? 8u : 0u) | (p.raw ? 16u : 0u) | (p.sourceValue ? 32u : 0u), p.amount, p.contrast, p.noise, p.noiseScale, p.seed, p.streakLength, {p.detailScale, p.detailMix}};
     struct Gen {
         float4 dir, bmin, bmax, anchor;
     } gen = {{p.dir.x, p.dir.y, p.dir.z, 0}, {s.data.boundsMin.x, s.data.boundsMin.y, s.data.boundsMin.z, 0}, {s.data.boundsMax.x, s.data.boundsMax.y, s.data.boundsMax.z, 0},
@@ -1057,6 +1082,8 @@ bool Renderer::MeshProject(Document& doc, gpu::CommandContext& ctx, MeshScene& s
     d.srv[0] = s.posMap.get();
     d.srv[1] = s.nrmMap.get();
     d.srv[2] = image;
+    d.cbData = p.frame;
+    d.cbSize = sizeof(p.frame);
     d.uav[0] = sf->tex.get();
     SetConstants(d, root);
     Dispatch2D(ctx, d, W, H);

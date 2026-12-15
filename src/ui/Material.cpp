@@ -70,6 +70,26 @@ gpu::Texture* App::ChannelTexture(DocView& v, PbrChannel c) {
 MeshMaterial App::GatherMaterial(DocView& v) {
     if (v.mesh) PrepareDecals(v);
     MeshMaterial m;
+    const auto& materialInputs = v.doc->S().inputs;
+    const auto& finish = materialInputs.sources["finish"];
+    m.finish={finish["coat"].F(),finish["coatRoughness"].F(.14f),finish["anisotropy"].F(),finish["iridescence"].F()};
+    m.relief={finish["filmNm"].F(420),finish["microRelief"].F(),finish["frost"].F(),finish["selfShadow"].F()};
+    m.scatter={finish["thicknessCm"].F(1),0,0,0};
+    m.optics={finish["transmission"].F(),finish["ior"].F(1.5f),finish["depthOffset"].B(true)?1.f:0.f,0};
+    m.absorption=Float4FromJson(finish["absorption"],{1,1,1,1});
+    m.absorption.w=finish["absorptionCm"].F(10);
+    if (v.mesh && v.mesh->iceMask) {
+        const auto& inputs = v.doc->S().inputs;
+        const Json& ice = inputs.ice;
+        m.iceMask = v.mesh->iceMask.get();
+        m.iceParams = {ice["ScatterStrength"].F(),ice["DepthCm"].F(),inputs.profile["spanCm"].F(),ice["Scale"].F(1)};
+        m.iceTint = Float4FromJson(ice["TransmissionTint"],{.28f,.72f,1.f,1.f});
+    }
+    if (finish.Has("scatter")) {
+        m.iceParams.x=finish["scatter"].F();
+        m.iceParams.y=finish["depthCm"].F(1);
+        m.iceTint=Float4FromJson(finish["tint"],{1,1,1,1});
+    }
     for (int c = 0; c <= (int)PbrChannel::Opacity; ++c) m.tex[c] = ChannelTexture(v, (PbrChannel)c);
     if (v.mesh && v.mesh->viewChannel >= 13 && v.mesh->viewChannel <= 16) {
         const int c = (int)PbrChannel::User0 + v.mesh->viewChannel - 13;

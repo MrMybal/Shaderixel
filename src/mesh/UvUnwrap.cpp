@@ -40,7 +40,10 @@ bool RepairPartialUvs(MeshData& mesh, const std::vector<u8>& missing) {
         if (missing[t]) {
             for (u32 index : {face[0], face[1], face[2]}) {
                 auto [it, inserted] = remap.emplace(index, (u32)holes.vertices.size());
-                if (inserted) holes.vertices.push_back(mesh.vertices[index]);
+                if (inserted) {
+                    holes.vertices.push_back(mesh.vertices[index]);
+                    if (!mesh.color0.empty()) holes.color0.push_back(mesh.color0[index]);
+                }
                 holes.indices.push_back(it->second);
             }
         } else {
@@ -63,6 +66,7 @@ bool RepairPartialUvs(MeshData& mesh, const std::vector<u8>& missing) {
     const size_t cell = (size_t)(free - used.begin());
     const float2 offset = {(float)(cell % 10), -(float)(cell / 10)};
     const u32 base = (u32)mesh.vertices.size();
+    mesh.color0.insert(mesh.color0.end(),result.mesh.color0.begin(),result.mesh.color0.end());
     for (auto& vertex : result.mesh.vertices) {
         vertex.uv = vertex.uv + offset;
         mesh.vertices.push_back(vertex);
@@ -126,11 +130,13 @@ bool UnwrapMesh(const MeshData& in, const UnwrapOptions& o, UnwrapResult& out, s
     out.mesh.srcCenter = in.srcCenter;
     out.mesh.srcScale = in.srcScale;
     out.mesh.vertices.resize(m.vertexCount);
+    out.mesh.colorComponents = in.colorComponents;
     out.sourceVertex.resize(m.vertexCount);
     out.chartOfVertex.resize(m.vertexCount);
     for (u32 i = 0; i < m.vertexCount; ++i) {
         const xatlas::Vertex& xv = m.vertexArray[i];
         MeshVertex v = in.vertices[xv.xref];
+        if (in.color0.size() == in.vertices.size()) out.mesh.color0.push_back(in.color0[xv.xref]);
         v.uv = {xv.uv[0] / side, xv.uv[1] / side};
         out.mesh.vertices[i] = v;
         out.sourceVertex[i] = xv.xref;

@@ -2,6 +2,15 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.1.0-alpha.20261215 · Matériaux procéduraux et rendu de studio
+
+- Paint 3D propose deux matériaux intelligents, Acier de radoub et Cuivre de toiture. Réglez la largeur de l’usure en centimètres, sélectionnez des pièces, des matériaux ou des couleurs de sommet et tenez compte des obstacles pour les dépôts.
+- Les sept nouveaux nœuds procéduraux produisent des motifs industriels, du bruit, des champs de distance, des îlots et des déformations. Une hauteur peut alimenter six cartes PBR modifiables dans le projet.
+- Le POM des matériaux et décalques gagne un auto-ombrage adaptatif et une écriture dans le tampon de profondeur. Les aperçus raster acceptent jusqu’à 4 × 4 échantillons par pixel.
+- Le path tracing utilise les calques peints et prend en charge les finitions, la réfraction, l’absorption dans les volumes fermés et une approximation de la diffusion. Le POM, les décalques et l’anisotropie restent propres au raster.
+- Les agents peuvent importer les cartes d’un GLB, contrôler les UV, reprojeter des textures, gérer les graphes et les masques ou comparer des rendus sous quatre éclairages. Le SDK inclut des recettes par lot pour Windows et des exemples de vérification Unreal.
+- Les exports glTF et les jeux de textures pour Unity complètent le transfert Unreal. Pour les nouveaux parents de matériaux, recompilez ShaderixelLink à partir des sources livrées et réexportez les matériaux concernés.
+
 ## 0.1.0-alpha.20261214 · Export Unreal et contrôle du relief
 
 - L’export Unreal accepte les dossiers vides et peut créer une révision voisine sans écraser un export existant. Le mode matériau seul évite de dupliquer la géométrie.

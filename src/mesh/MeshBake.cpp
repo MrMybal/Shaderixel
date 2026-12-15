@@ -1,5 +1,6 @@
 // CPU bakers (see MeshBake.h): smart mask maps and the high-to-low baker.
 #include "mesh/MeshBake.h"
+#include "mesh/MaterialTransfer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -170,7 +171,7 @@ struct Analyzed {
     } gConvex, gConcave;
     float R = 0.1f;
 
-    void Build(const MeshData& mesh, float sharpAngle, float edgeWidth) {
+    void Build(const MeshData& mesh, float sharpAngle, float edgeWidth, bool surfaceOnly = false) {
         m = &mesh;
         const auto& V = mesh.vertices;
         const auto& I = mesh.indices;
@@ -190,6 +191,7 @@ struct Analyzed {
             if (Dot(faceN[t], vnSum) < 0) faceN[t] = faceN[t] * -1.0f;
         }
         bvh.Build(P, W);
+        if (surfaceOnly) return; // UV analysis and reprojection need no curvature grids.
         std::unordered_map<u64, std::vector<u32>> edgeTris;
         for (size_t t = 0; t < nt; ++t)
             for (int k = 0; k < 3; ++k) {
@@ -308,7 +310,7 @@ struct Texel {
     float3 p, n;
 };
 
-std::vector<Texel> RasterUv(const Analyzed& A, int S, std::vector<u8>& filled) {
+std::vector<Texel> RasterUv(const Analyzed& A, int S, std::vector<u8>& filled, std::vector<u8>* overlaps = nullptr) {
     const auto& V = A.m->vertices;
     const auto& I = A.m->indices;
     std::vector<Texel> texels;
@@ -326,10 +328,13 @@ std::vector<Texel> RasterUv(const Analyzed& A, int S, std::vector<u8>& filled) {
                 float w0 = ((uv[1].x - px) * (uv[2].y - py) - (uv[1].y - py) * (uv[2].x - px)) / area;
                 float w1 = ((uv[2].x - px) * (uv[0].y - py) - (uv[2].y - py) * (uv[0].x - px)) / area;
                 float w2 = 1 - w0 - w1;
-                const float eps = -0.02f;  // a little past the edges
+                const float eps = overlaps ? -1e-6f : -0.02f;  // a little past the edges
                 if (w0 < eps || w1 < eps || w2 < eps) continue;
                 const size_t idx = (size_t)y * S + x;
-                if (filled[idx]) continue;
+                if (filled[idx]) {
+                    if (overlaps && std::min({w0,w1,w2}) > 1e-5f) (*overlaps)[idx] = 1;
+                    continue;
+                }
                 w0 = std::max(w0, 0.0f), w1 = std::max(w1, 0.0f), w2 = std::max(w2, 0.0f);
                 const float sum = w0 + w1 + w2;
                 w0 /= sum, w1 /= sum, w2 /= sum;
@@ -493,15 +498,13 @@ void TransformToMeshSpace(MeshData& m, const MeshData& ref) {
     }
 }
 
-BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptions& o, std::atomic<float>* progress, std::atomic<bool>* cancel, const MeshData* cage) {
-    BakeResult out;
-    const int S = std::clamp(o.size, 64, 8192);
-    if (low.indices.empty()) { out.error = "maillage vide"; return out; }
+static std::string MatchMeshes(const MeshData& low, const MeshData* high, const MeshData* cage, bool match,
+                               std::vector<int>& lowParts, std::vector<int>& highParts) {
+    if (low.indices.empty()) { return "maillage vide"; }
     if (high && high->indices.empty()) high = nullptr;
     if (cage && (cage->indices.size() != low.indices.size() || cage->indices.empty() ||
                  std::any_of(cage->indices.begin(), cage->indices.end(), [&](u32 i) { return i >= cage->vertices.size(); }))) {
-        out.error = "La cage doit avoir les mêmes triangles dans le même ordre que le modèle basse définition";
-        return out;
+        return "La cage doit avoir les mêmes triangles dans le même ordre que le modèle basse définition";
     }
     if (cage) {
         // UV seams and hard normals may split a vertex differently in each file.
@@ -511,14 +514,12 @@ BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptio
             u32& previous = first[low.indices[i]];
             const u32 vertex = cage->indices[i];
             if (previous != ~0u && Length(cage->vertices[previous].pos-cage->vertices[vertex].pos)>1e-5f) {
-                out.error = "L’ordre ou la topologie des triangles de la cage diffère du modèle";
-                return out;
+                return "L’ordre ou la topologie des triangles de la cage diffère du modèle";
             }
             previous = vertex;
         }
     }
-    std::vector<int> lowParts, highParts;
-    if (high && o.matchByName) {
+    if (high && match) {
         std::unordered_map<std::string, int> ids;
         auto assign = [&](const MeshData& m, std::vector<int>& parts) {
             std::vector<int> names;
@@ -537,6 +538,16 @@ BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptio
         assign(low, lowParts);
         assign(*high, highParts);
     }
+    return {};
+}
+
+BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptions& o, std::atomic<float>* progress, std::atomic<bool>* cancel, const MeshData* cage) {
+    BakeResult out;
+    const int S = std::clamp(o.size, 64, 8192);
+    if (high && high->indices.empty()) high = nullptr;
+    std::vector<int> lowParts, highParts;
+    out.error = MatchMeshes(low, high, cage, o.matchByName, lowParts, highParts);
+    if (!out.error.empty()) return out;
     Analyzed L;
     L.Build(low, o.sharpAngle, o.edgeWidth);
     Analyzed H;
@@ -723,6 +734,208 @@ MeshMaps BakeMeshMaps(const MeshData& mesh, const MeshMapsOptions& o, std::atomi
     m.size = r.size;
     m.rgba = std::move(r.maps);
     return m;
+}
+
+namespace {
+struct Basis {
+    float3 t, b, n;
+    float3 Decode(float3 v) const { return t*v.x + b*v.y + n*v.z; }
+    float3 Encode(float3 v) const { return Normalize({Dot(v,t),Dot(v,b),Dot(v,n)}); }
+};
+Basis Frame(const MeshData& m, const std::vector<float3>& ts, const std::vector<float3>& bs,
+            u32 tri, float u, float v, float3 n) {
+    auto interpolate = [&](const std::vector<float3>& vals) {
+        auto i = &m.indices[3*tri];
+        return vals[i[0]]*(1-u-v)+vals[i[1]]*u+vals[i[2]]*v;
+    };
+    float3 t = interpolate(ts);
+    t = Normalize(t - n*Dot(n,t));
+    if (Length(t)<.5f) t = Normalize(Cross(std::abs(n.y)<.9f ? float3{0,1,0} : float3{1,0,0},n));
+    float3 b = Cross(n,t);
+    return {t, b*(Dot(b,interpolate(bs))<0 ? -1.f : 1.f),n};
+}
+void SampleTransfer(const TransferMap& image, float2 uv, u8* output, const Basis& from, const Basis& to) {
+    const bool color = image.role=="baseColor";
+    float x=uv.x*image.w-.5f, y=uv.y*image.h-.5f, val[4]={};
+    int ix=int(std::floor(x)), iy=int(std::floor(y));
+    x-=ix; y-=iy;
+    for (int j=0;j<2;++j) for (int i=0;i<2;++i) {
+        float weight=(i?x:1-x)*(j?y:1-y);
+        auto p=&image.rgba[4*(std::clamp(iy+j,0,image.h-1)*image.w+std::clamp(ix+i,0,image.w-1))];
+        for (int k=0;k<4;++k) {
+            float a=p[k]/255.f;
+            val[k]+=weight*(color && k<3 ? SrgbToLinear(a) : a);
+        }
+    }
+    if (image.role=="normal") {
+        float3 v=to.Encode(from.Decode({val[0]*2-1,val[1]*2-1,val[2]*2-1}));
+        val[0]=v.x*.5f+.5f; val[1]=v.y*.5f+.5f; val[2]=v.z*.5f+.5f;
+    }
+    for (int k=0;k<4;++k) output[k]=u8(.5f+255*std::clamp(color && k<3 ? LinearToSrgb(val[k]) : val[k],0.f,1.f));
+}
+}
+
+std::vector<u8> BakeSelection(const MeshData& mesh, int size, int type, int index, float3 direction, float edgeRadius) {
+    if (mesh.indices.empty() || size < 1 || size > 4096) return {};
+    Analyzed model;
+    // A coarse acceleration grid keeps thin wear bands on long edges queryable.
+    model.Build(mesh,25,std::max(.03f,edgeRadius),type!=22);
+    std::vector<u8> filled;
+    auto texels=RasterUv(model,size,filled);
+    std::vector<u8> pixels(size_t(size)*size*4,0);
+    ParallelFor(texels.size(),nullptr,nullptr,0,1,[&](size_t i) {
+        const auto& x=texels[i];
+        float v=0;
+        if (type==22) {
+            const float distance=(1-model.Convex(x.p,0))*model.R;
+            v=1-distance/std::max(edgeRadius,1e-8f);
+        } else if (type==14) {
+            auto sample=[&](int corner) {
+                u32 k=mesh.indices[3*x.tri+corner];
+                if (k>=mesh.color0.size() || index<0 || index>=mesh.colorComponents) return 0.f;
+                const auto c=mesh.color0[k];
+                return index==0 ? c.x : index==1 ? c.y : index==2 ? c.z : c.w;
+            };
+            v=x.w0*sample(0)+x.w1*sample(1)+x.w2*sample(2);
+        } else if (type==15) v=(x.tri<mesh.triPart.size()?mesh.triPart[x.tri]:0)==u32(index);
+        else if (type==16) v=(x.tri<mesh.triMaterial.size()?mesh.triMaterial[x.tri]:0)==index;
+        else {
+            // Trace towards the source, with a small cone for soft shelter boundaries.
+            const float3 a=std::abs(direction.y)<.9f ? float3{0,1,0}:float3{1,0,0};
+            const float3 t=Cross(direction,a)*.075f, b=Cross(direction,t);
+            for (float3 ray : {direction,direction+t,direction-t,direction+b,direction-b})
+                if (!model.bvh.Trace(x.p+ray*2e-5f,ray,1e5f)) v+=.2f;
+        }
+        auto* pixel=pixels.data()+4*x.idx;
+        pixel[0]=pixel[1]=pixel[2]=u8(.5f+255*std::clamp(v,0.f,1.f));
+        pixel[3]=255;
+    });
+    return pixels;
+}
+
+TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const MeshData* cage,
+                                const std::vector<TransferMap>& maps, const TransferSettings& o, std::atomic<bool>* cancel) {
+    TransferResult out;
+    std::vector<int> lowParts,highParts;
+    out.error=MatchMeshes(low,high,cage,o.matchByName,lowParts,highParts);
+    if (!out.error.empty()) return out;
+    int S=o.size;
+    if (S<16 || S>4096 || !low.hasUvs || (high && (!high->hasUvs || high->indices.empty()))) {
+        out.error="Maillage avec UV requis, résolution de 16 à 4096"; return out;
+    }
+    bool normal=false;
+    for (auto& map:maps) {
+        if ((!high && !o.reference) || map.w<1 || map.h<1 || map.rgba.size()!=size_t(map.w)*map.h*4) {
+            out.error="Carte source invalide"; return out;
+        }
+        normal |= map.role=="normal";
+        out.maps.push_back({map.role,S,S,std::vector<u8>(size_t(S)*S*4)});
+    }
+    for (size_t t=0;t<low.indices.size();t+=3) {
+        auto uv=[&](int i){return low.vertices[low.indices[t+i]].uv;};
+        auto a=uv(0),b=uv(1),c=uv(2);
+        auto outside=[](float2 v){return v.x<0||v.y<0||v.x>1||v.y>1;};
+        if (outside(a)||outside(b)||outside(c)) ++out.outside;
+        if (std::abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))<1e-12f) ++out.degenerate;
+    }
+    if (o.reference && (maps.size()!=1 || maps.front().role!="baseColor" || high || o.fov<=0)) {
+        out.error="Une image de référence couleur est requise"; return out;
+    }
+    const float3 forward=Normalize(o.target-o.eye);
+    const float3 right=Normalize(Cross({0,1,0},forward)), up=Cross(forward,right);
+    const float lens=.5f/std::tan(o.fov*.5f);
+    Analyzed L,H;
+    L.Build(low,25,.06f,true);
+    if (high) H.Build(*high,25,.06f,true);
+    std::vector<u8> filled,overlap(size_t(S)*S);
+    auto texels=RasterUv(L,S,filled,&overlap);
+    out.covered=int(texels.size());
+    out.overlaps=int(std::count(overlap.begin(),overlap.end(),u8(1)));
+    out.diagnostic.resize(size_t(S)*S*4);
+    for (size_t i=3;i<out.diagnostic.size();i+=4) out.diagnostic[i]=255;
+    std::vector<float3> lt,lb,ht,hb;
+    if (normal) { Tangents(low,lt,lb); Tangents(*high,ht,hb); }
+    ParallelFor(texels.size(),nullptr,cancel,0,1,[&](size_t i){
+        const auto& x=texels[i];
+        u8* color=&out.diagnostic[4*x.idx];
+        color[2]=overlap[x.idx]*255;
+        if (o.reference) {
+            const float3 ray=x.p-o.eye;
+            const float distance=Length(ray), z=Dot(ray,forward);
+            if (z<=1e-5f || Dot(ray,x.n)>=-o.minDot*distance) { color[0]=255; return; }
+            const auto& image=maps.front();
+            float2 uv{.5f+lens*Dot(ray,right)*image.h/(z*image.w),.5f-lens*Dot(ray,up)/z};
+            if (uv.x<0 || uv.x>1 || uv.y<0 || uv.y>1 ||
+                L.bvh.Trace(o.eye,ray*(1.f/distance),distance-std::max(2e-5f,distance*2e-6f))) {
+                color[0]=255; return;
+            }
+            SampleTransfer(image,uv,&out.maps.front().rgba[4*x.idx],{},{});
+            color[1]=255;
+            return;
+        }
+        if (!high) { color[1]=255; return; }
+        float3 axis=x.n;
+        float front=o.front;
+        if (cage) {
+            auto pos=[&](int k){return cage->vertices[cage->indices[3*x.tri+k]].pos;};
+            float3 offset=pos(0)*x.w0+pos(1)*x.w1+pos(2)*x.w2-x.p;
+            front=Length(offset);
+            if (front>1e-5f) axis=offset*(1.f/front);
+            if (Dot(axis,x.n)<=0) { color[0]=255; return; }
+        }
+        Hit best;
+        float distance=1e30f;
+        float3 n{};
+        float2 uv{};
+        for (float sign:{1.f,-1.f}) {
+            float3 dir=axis*sign;
+            Hit hit;
+            constexpr float eps=3e-5f;
+            float limit=sign>0 ? front : o.back;
+            if (!H.bvh.Trace(x.p-dir*eps,dir,limit+eps*1.01f,&hit,
+                             highParts.empty()?nullptr:&highParts,lowParts.empty()?-1:lowParts[x.tri])) continue;
+            float dist=std::abs(hit.t-eps);
+            if (dist>=distance || dist>limit+1e-6f) continue;
+            float3 hn=H.Normal(hit.tri,1-hit.u-hit.v,hit.u,hit.v);
+            if (Dot(x.n,hn)<o.minDot) continue;
+            auto at=[&](int k){return high->vertices[high->indices[3*hit.tri+k]].uv;};
+            auto a=at(0), b=at(1), c=at(2);
+            float2 tc{a.x+(b.x-a.x)*hit.u+(c.x-a.x)*hit.v,a.y+(b.y-a.y)*hit.u+(c.y-a.y)*hit.v};
+            if (!(tc.x>=-1e-5f&&tc.y>=-1e-5f&&tc.x<=1.00001f&&tc.y<=1.00001f)) continue;
+            distance=dist; best=hit; n=hn; uv=tc;
+        }
+        if (distance==1e30f) { color[0]=255; return; }
+        color[1]=255;
+        Basis from{},to{};
+        if (normal) {
+            from=Frame(*high,ht,hb,best.tri,best.u,best.v,n);
+            to=Frame(low,lt,lb,x.tri,x.w1,x.w2,x.n);
+        }
+        for (size_t k=0;k<maps.size();++k) SampleTransfer(maps[k],uv,&out.maps[k].rgba[4*x.idx],from,to);
+    });
+    // Propagate valid edge texels only into padding, leaving misses measurable and untouched.
+    std::vector<u32> frontier;
+    for (auto& x:texels) {
+        if (out.diagnostic[4*x.idx]) ++out.missed;
+        else if (o.padding && !maps.empty()) frontier.push_back(x.idx);
+    }
+    for (int step=0;step<o.padding && !frontier.empty();++step) {
+        std::vector<u32> next;
+        for (u32 idx:frontier) {
+            int x=idx%S,y=idx/S;
+            for (int j=std::max(0,y-1);j<=std::min(S-1,y+1);++j)
+                for (int i=std::max(0,x-1);i<=std::min(S-1,x+1);++i) {
+                    int dst=j*S+i;
+                    if (filled[dst]) continue;
+                    filled[dst]=1;
+                    for (auto& map:out.maps) std::memcpy(&map.rgba[4*dst],&map.rgba[4*idx],4);
+                    next.push_back(dst);
+                }
+        }
+        frontier.swap(next);
+    }
+    if (cancel && cancel->load()) out.error="Annulé";
+    return out;
 }
 
 }  // namespace sx

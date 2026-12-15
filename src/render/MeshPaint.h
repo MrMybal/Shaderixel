@@ -2,6 +2,7 @@
 // 3D painting scene attached to a document: mesh buffers, UV-space position
 // and normal maps, orbit camera and the viewport render targets.
 
+#include <unordered_map>
 #include "mesh/MeshBake.h"
 #include "mesh/Decal.h"
 #include "render/PostProcess.h"
@@ -18,6 +19,9 @@ const char* PbrChannelName(PbrChannel c);    // group name in the document
 const char* PbrChannelSuffix(PbrChannel c);  // file / Unreal suffix
 struct MeshMaterial {
     gpu::Texture* tex[(int)PbrChannel::Count] = {};
+    gpu::Texture* iceMask = nullptr;
+    float4 iceParams{}, iceTint{};
+    float4 finish{}, relief{}, scatter{}, optics{}, absorption{};
 };
 
 // Extra directional light of the 3D view (fill, rim...): no shadow map; the ray-traced view casts its shadows.
@@ -38,6 +42,9 @@ struct CameraBookmark {
 };
 
 struct MeshScene {
+    std::unordered_map<std::string, gpu::TexturePtr> maskSources;
+    PngMap iceSource;
+    gpu::TexturePtr iceMask;
     gpu::TexturePtr pomHeight;
     PngMap pomSource;
     float4 pomParams;
@@ -104,6 +111,7 @@ struct MeshScene {
     u32 mapsRev = 0;              // bumped at each bake (smart masks regenerate)
     u32 mapsForRevision = ~0u;    // geometry revision the maps belong to
     void UpdateCamera(float aspect);
+    void SetStudio(const std::string& studio);
     float3 KeyLightDir() const;                    // toward the light
     float3 LightDir(const MeshLight& l) const;
 };

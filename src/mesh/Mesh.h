@@ -3,6 +3,7 @@
 
 #include "core/Common.h"
 #include "gpu/Device.h"
+#include <memory>
 
 namespace sx {
 
@@ -45,11 +46,16 @@ struct MeshMaterialInfo {
     float3 emissive;
     std::string baseColorPath;      // texture file (absolute, or relative to the model)
     std::vector<u8> baseColorData;  // embedded texture (encoded image)
+    std::shared_ptr<const std::vector<u8>> normalData, metalRoughData;
+    bool packedOcclusion = false;
 };
 
 struct MeshData {
     std::string name;
     std::vector<MeshVertex> vertices;
+    // Optional raw glTF data. Missing or partial COLOR_0 must never become opaque white.
+    std::vector<float4> color0;
+    int colorComponents = 0;
     std::vector<u32> indices;
     std::vector<MeshMaterialInfo> materials;  // imported models: one per part (optional)
     std::vector<u16> triMaterial;             // per triangle, index into materials (empty: one material)

@@ -250,6 +250,10 @@ int Run(int argc, char** argv) {
     Json reply;
     if (command == "version" && count == 0) {
         reply = {{"version", SX_APP_VERSION}, {"sdkVersion", cymcp::version}, {"sdkRevision", SX_CYMCP_REVISION}};
+#ifdef _WIN32
+        reply["paint3dBatch"] = 1;
+        reply["paint3dRecipes"] = 1;
+#endif
     } else if (command == "instances" && count == 0) {
         reply = Json::array();
         for (const auto& instance : Instances()) reply.push_back({{"pid", instance.pid}, {"mcpUrl", instance.url + "/mcp"}});

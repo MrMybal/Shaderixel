@@ -164,26 +164,36 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
         info.roughness = pbr["roughnessFactor"].F(1.0f);
         info.metallic = pbr["metallicFactor"].F(1.0f);
         if (m["emissiveFactor"].Size() == 3) info.emissive = {m["emissiveFactor"].At(0).F(), m["emissiveFactor"].At(1).F(), m["emissiveFactor"].At(2).F()};
-        if (pbr.Has("baseColorTexture")) {
-            int ti = pbr["baseColorTexture"]["index"].I(-1);
+        auto embedded = [&](const Json& texture, std::vector<u8>& bytes, std::string* path) {
+            int ti = texture["index"].I(-1);
             int si = ti >= 0 && (size_t)ti < g.doc["textures"].Size() ? g.doc["textures"].At(ti)["source"].I(-1) : -1;
             if (si >= 0 && (size_t)si < g.doc["images"].Size()) {
                 const Json& img = g.doc["images"].At(si);
                 std::string uri = img["uri"].S("");
                 if (uri.rfind("data:", 0) == 0) {
                     size_t comma = uri.find(',');
-                    info.baseColorData = net::Base64Decode(comma == std::string::npos ? "" : uri.substr(comma + 1));
+                    bytes = net::Base64Decode(comma == std::string::npos ? "" : uri.substr(comma + 1));
                 } else if (!uri.empty()) {
-                    info.baseColorPath = PathUtf8((dir / Utf8Path(uri)));
+                    if (path) *path = PathUtf8(dir / Utf8Path(uri));
                 } else if (img.Has("bufferView")) {
                     const Json& bv = g.doc["bufferViews"].At(img["bufferView"].I());
                     size_t b = (size_t)bv["buffer"].I(), off = (size_t)bv["byteOffset"].I(0), len = (size_t)bv["byteLength"].I(0);
-                    if (b < g.buffers.size() && off + len <= g.buffers[b].size())
-                        info.baseColorData.assign(g.buffers[b].begin() + off, g.buffers[b].begin() + off + len);
+                    if (b < g.buffers.size() && off <= g.buffers[b].size() && len <= g.buffers[b].size() - off)
+                        bytes.assign(g.buffers[b].begin() + off, g.buffers[b].begin() + off + len);
                 }
             }
-        }
-        out.materials.push_back(info);
+        };
+        embedded(pbr["baseColorTexture"], info.baseColorData, &info.baseColorPath);
+        auto read = [&](const Json& texture) {
+            auto data = std::make_shared<std::vector<u8>>();
+            embedded(texture, *data, nullptr);
+            return data->empty() ? nullptr : data;
+        };
+        info.normalData = read(m["normalTexture"]);
+        info.metalRoughData = read(pbr["metallicRoughnessTexture"]);
+        info.packedOcclusion = m["occlusionTexture"]["index"].I(-1) >= 0 &&
+            m["occlusionTexture"]["index"].I() == pbr["metallicRoughnessTexture"]["index"].I(-1);
+        out.materials.push_back(std::move(info));
     }
     std::vector<u8> missingUvs;
     std::function<void(int, const M4&, int)> visit = [&](int ni, const M4& parent, int depth) {
@@ -205,6 +215,22 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
                 if (at.Has("NORMAL") && !g.Read(at["NORMAL"].I(), 3, &N, nullptr)) return;
                 if (at.Has("TEXCOORD_0") && !g.Read(at["TEXCOORD_0"].I(), 2, &T, nullptr)) return;
                 size_t nv = P.size() / 3;
+                if (at.Has("COLOR_0")) {
+                    int ci = at["COLOR_0"].I(-1);
+                    const auto& acc = g.doc["accessors"].At(ci);
+                    int nc = acc["type"].S() == "VEC4" ? 4 : 3;
+                    std::vector<float> colors;
+                    if (acc.Has("sparse") || !acc.Has("bufferView") || acc["count"].Num() != double(nv) ||
+                        (acc["type"].S() != "VEC3" && acc["type"].S() != "VEC4")) {
+                        // Unsupported optional data must not prevent normal PBR use.
+                        out.colorComponents = -1;
+                    } else {
+                        if (!g.Read(ci,nc,&colors,nullptr)) return;
+                        out.colorComponents = out.colorComponents ? std::min(nc,out.colorComponents) : nc;
+                        for (size_t i = 0; i < nv; ++i)
+                            out.color0.push_back({colors[i*nc], colors[i*nc+1], colors[i*nc+2], nc == 4 ? colors[i*nc+3] : 0.f});
+                    }
+                }
                 if (N.size() / 3 < nv) N.clear();  // attributes shorter than POSITION: ignored
                 if (T.size() / 2 < nv) T.clear();
                 if (prim.Has("indices")) { if (!g.Read(prim["indices"].I(), 1, nullptr, &I)) return; }
@@ -254,6 +280,10 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     }
     if (!g.error.empty()) return fail(g.error);
     if (out.indices.empty()) return fail("aucun triangle");
+    if (out.color0.size() != out.vertices.size()) {
+        out.color0.clear();
+        if (out.colorComponents) out.colorComponents = -1;
+    }
     out.hasUvs = RepairPartialUvs(out, missingUvs);
     if (out.materials.empty()) out.triMaterial.clear();
     NormalizeMesh(out);

@@ -25,6 +25,7 @@ cbuffer View : register(b1)
     float4 gXCol[4];              // color x intensity
     float4 gPom;
     float4 gDecals[32 * 7];
+    float4 gIceParams, gIceTint, gFinish, gRelief, gScatter, gOptics, gAbsorption;
 };
 
 float3 Aces(float3 x)
@@ -103,7 +104,7 @@ float3 Data(Texture2D<float4> t, float2 uv, float3 def)
 
 static const float PI = 3.14159265;
 
-float3 Shade(float3 n, float3 v, float3 l, float3 lightCol, float3 diffColor, float3 f0, float rough)
+float3 Shade(float3 n, float3 v, float3 l, float3 lightCol, float3 diffColor, float3 f0, float rough, float3 fiber)
 {
     float NdotL = saturate(dot(n, l));
     if (NdotL <= 0) return 0;
@@ -113,6 +114,14 @@ float3 Shade(float3 n, float3 v, float3 l, float3 lightCol, float3 diffColor, fl
     float a2 = a * a;
     float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
     float D = a2 / (PI * d * d);
+    if (abs(gFinish.z)>0 && dot(fiber,fiber)>0.5) {
+        float aspect = sqrt(1.0 - 0.9*abs(gFinish.z));
+        float2 axes = max(float2(a/aspect,a*aspect),0.002);
+        if (gFinish.z<0) axes=axes.yx;
+        float2 q = float2(dot(h,fiber),dot(h,cross(n,fiber)))/axes;
+        float denom = max(dot(q,q)+NdotH*NdotH,1e-5);
+        D = rcp(PI*axes.x*axes.y*denom*denom);
+    }
     float k = (rough + 1.0) * (rough + 1.0) / 8.0;
     float G = (NdotV / (NdotV * (1 - k) + k)) * (NdotL / (NdotL * (1 - k) + k));
     float3 F = f0 + (1.0 - f0) * pow(1.0 - VdotH, 5.0);
@@ -159,8 +168,10 @@ float MaterialHeight(float2 uv)
 }
 
 float2 PomUV(float2 uv, float3 eye, float2 dx, float2 dy, float3 px, float3 py,
-             float4 settings, float cols, float2 span, float extent)
+             float4 settings, float cols, float2 span, float extent, out float visibility, out float travel)
 {
+    travel = 0;
+    visibility = 1;
     float scale = settings.x, minSteps = settings.y, maxSteps = settings.z;
     float2 textureSize = float2(extent, extent);
     float lastMip = log2(extent);
@@ -185,7 +196,13 @@ float2 PomUV(float2 uv, float3 eye, float2 dx, float2 dy, float3 px, float3 py,
     ray *= min(1.0, 0.125 / max(excursion, 1e-6));
     float footprint = max(length(dx), length(dy));
     float pixels = length(ray) / max(footprint, 1e-6);
-    if (pixels <= 0.25) return uv;
+    float metric = sqrt(length(plane)/max(abs(det),1e-14));
+    float pathScale = metric * scale * smoothstep(.01,.095,cosine)/max(cosine,.095);
+    if (pixels <= 0.25) {
+        float h = settings.w < 0 ? MaterialHeight(uv) : DecalMap(settings.w,cols,uv,span,extent,0).r;
+        travel = (.5-h)*pathScale;
+        if (gRelief.w<=0) return uv;
+    }
     ray *= smoothstep(0.25, 1.25, pixels);
     // Centre the relief on middle grey. Bound the ray before traversal so a
     // projected decal cannot sample a neighbouring atlas cell or wrap its UVs.
@@ -227,11 +244,34 @@ float2 PomUV(float2 uv, float3 eye, float2 dx, float2 dy, float3 px, float3 py,
         else { hi = mid; above = delta; }
     }
     float hit = lerp(lo, hi, saturate(-below / max(above - below, 1e-7)));
-    return start - ray * hit;
+    float2 contact = start-ray*hit;
+    travel = (hit-.5)*pathScale;
+    if (gRelief.w>0 && hit>0.001) {
+        float3 l = normalize(gLightDir.xyz);
+        float3 light = float3(dot(tangent,l),dot(bitangent,l),dot(plane,l)*sign(dot(plane,eye))) * rsqrt(lengths);
+        if (light.z>0.05) {
+            float2 slope = light.xy*scale/light.z;
+            float obstruction = 0;
+            int taps=int(clamp(ceil(length(slope*textureSize)*hit/filterWidth),6.0,min(maxSteps,48.0)));
+            [loop] for (int j=1;j<=taps;++j) {
+                float u=float(j)/taps;
+                float rise=hit*u*(.42+.58*u);
+                float2 at = contact + slope*rise;
+                if ((settings.w>=0 || !(gFlags&1024)) && (any(at<0) || any(at>1))) break;
+                float h = settings.w<0 ? MaterialHeight(at) : DecalMap(settings.w,cols,at,span,extent,traceMip).r;
+                float bias=.002+.003*min(filterWidth,3.0);
+                obstruction=max(obstruction,(h-(1-hit+rise)-bias)/(.008+.22*rise));
+                if (obstruction>=1) break;
+            }
+            visibility = 1-gRelief.w*saturate(obstruction)*smoothstep(0.05,0.18,light.z);
+        }
+    }
+    return contact;
 }
 
-float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
+float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Depth) : SV_Target0
 {
+    outDepth=i.clip.z;
     float3 n = normalize(i.nrm);
     float3 v = normalize(gCamPos.xyz - i.world);
     if (dot(n, v) < 0) n = -n;
@@ -250,8 +290,9 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
     float3 px = dp1 - n * dot(n, dp1);
     float3 py = dp2 - n * dot(n, dp2);
     float2 uv = i.uv;
+    float reliefVisibility = 1, travel = 0;
     if (inspection == 0 && !(gFlags & 2048) && (gFlags & 64) && gPom.x > 0.0)
-        uv = PomUV(uv, v, duv1, duv2, px, py, gPom, 1.0, 0.0, 1.0);
+        uv = PomUV(uv, v, duv1, duv2, px, py, gPom, 1.0, 0.0, 1.0, reliefVisibility, travel);
     if (inspection == 0 && (gFlags & 256) && MeshOpacity(gExtra, uv) < 0.5) discard;
     if (gFlags & 1)
     {
@@ -306,11 +347,14 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
         float2 dx = float2(dot(dp1, u.xyz), dot(dp1, vAxis.xyz));
         float2 dy = float2(dot(dp2, u.xyz), dot(dp2, vAxis.xyz));
         float lod = log2(max(1.0, max(length(dx), length(dy)) * extent));
+        float decalVisibility = 1, decalTravel = 0;
         if (inspection == 0 && !(gFlags & 2048) && relief.x > 0.0 && relief.w >= 0.0)
-            local = PomUV(local, v, dx, dy, px, py, relief, tiles.w, span, extent);
+            local = PomUV(local, v, dx, dy, px, py, relief, tiles.w, span, extent, decalVisibility, decalTravel);
         float4 pixel = DecalMap(u.w, tiles.w, local, span, extent, lod);
         float coverage = pixel.a * axis.w;
         if (coverage <= 0.0) continue;
+        reliefVisibility *= lerp(1.0,decalVisibility,coverage);
+        travel += decalTravel*coverage;
         base = lerp(base, SrgbToLinear(pixel.rgb), coverage);
         float3 orm = float3(ao, gDecals[j + 4].xy);
         if (tiles.y >= 0) orm = DecalMap(tiles.y, tiles.w, local, span, extent, lod).rgb;
@@ -327,10 +371,33 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
             n = normalize(lerp(n, mapped, coverage));
         }
     }
+    float3 fiber = px*duv2.y-py*duv1.y;
+    fiber -= n*dot(fiber,n);
+    fiber *= rsqrt(max(dot(fiber,fiber),1e-24));
+    if (gOptics.z>0 && abs(travel)>1e-8) {
+        float4 clip=mul(gViewProj,float4(i.world-v*travel,1));
+        if (clip.w>1e-6) outDepth=saturate(clip.z/clip.w);
+    }
+    if (inspection==0 && (gRelief.y>0 || gRelief.z>0)) {
+        float3 p = i.world*192;
+        float amp = exp2(-max(length(dp1),length(dp2))*192);
+        float3 grain = sin(p.zxy+sin(p.yzx*1.72))*amp;
+        n=normalize(n + (grain-n*dot(n,grain))*gRelief.y*.35);
+        float frost = saturate(gRelief.z*(.8+.2*grain.x));
+        base=lerp(base,float3(.75,.85,.96),frost);
+        rough=lerp(rough,.84,frost);
+        metal*=1-frost;
+    }
     rough = clamp(rough, 0.03, 1.0);
     float3 diffColor = base * (1.0 - metal);
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, metal);
 
+    if (gFinish.w>0) {
+        float cosine = saturate(dot(n,v));
+        float path = 2*gRelief.x*sqrt(1.46*1.46-1+cosine*cosine);
+        float3 film = 0.5+0.5*cos(2*PI*path/float3(650,510,475));
+        f0 = lerp(f0, saturate(f0*(0.6+film)+0.16*film),gFinish.w);
+    }
     float3 col = 0;
     if (gOpts.x & 2)
     {
@@ -338,7 +405,7 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
         float bao = gMaps.SampleLevel(sLinearWrap, i.uv, 0).r;
         ao *= lerp(1.0, bao, gOpts.y / 1000.0);
     }
-    const float shadow = (gOpts.x & 1) ? ShadowAt(i.world, normalize(i.nrm)) : 1.0;
+    float shadow = reliefVisibility * ((gOpts.x & 1) ? ShadowAt(i.world, normalize(i.nrm)) : 1.0);
     float NdotV = saturate(dot(n, v));
     float3 Fenv = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - NdotV, 5.0);
     float3 r = reflect(-v, n);
@@ -348,20 +415,56 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace) : SV_Target0
         col += diffColor * Env(n, 5.0) * ao;
         col += Fenv * Env(r, sqrt(rough) * 5.0) * ao;
         // Sun (optional with an HDRI): the key light, with its shadow.
-        if (any(gLightCol.rgb > 0.0)) col += Shade(n, v, normalize(gLightDir.xyz), gLightCol.rgb, diffColor, f0, rough) * shadow;
+        if (any(gLightCol.rgb > 0.0)) col += Shade(n, v, normalize(gLightDir.xyz), gLightCol.rgb, diffColor, f0, rough, fiber) * shadow;
     }
     else
     {
-        col += Shade(n, v, normalize(gLightDir.xyz), gLightCol.rgb, diffColor, f0, rough) * shadow;
-        col += Shade(n, v, normalize(float3(-0.6, 0.3, -0.4)), float3(0.45, 0.5, 0.6) * 0.5, diffColor, f0, rough);
+        col += Shade(n, v, normalize(gLightDir.xyz), gLightCol.rgb, diffColor, f0, rough, fiber) * shadow;
+        col += Shade(n, v, normalize(float3(-0.6, 0.3, -0.4)), float3(0.45, 0.5, 0.6) * 0.5, diffColor, f0, rough, fiber);
         // Ambient: hemisphere diffuse + rough-aware reflection.
         col += diffColor * Sky(n) * 0.6 * ao;
         col += Fenv * lerp(Sky(r), Sky(n) * 0.6, rough) * ao;
     }
     for (uint xi = 0; xi < min(gOpts.z, 4u); ++xi)
-        col += Shade(n, v, normalize(gXDir[xi].xyz), gXCol[xi].rgb, diffColor, f0, rough);
+        col += Shade(n, v, normalize(gXDir[xi].xyz), gXCol[xi].rgb, diffColor, f0, rough, fiber);
+    if (gFinish.x>0) {
+        float cr = clamp(gFinish.y,0.03,1);
+        float fresnel = .04+.96*pow(1-NdotV,5);
+        float3 reflection = (gFlags&128) ? Env(r,sqrt(cr)*5) : Sky(r);
+        float3 coat = Shade(n,v,normalize(gLightDir.xyz),gLightCol.rgb,0.0,0.04,cr,0.0)*shadow;
+        col = col*(1-gFinish.x*fresnel)+gFinish.x*(coat+reflection*fresnel*ao);
+    }
     col += emissive;
     int vmode = (int)(gViewMode + 0.5);
+    // Opaque transmission approximation for the raster preview only. Alpha
+    // encodes sqrt(thickness / span), not coverage or direct transmittance.
+    if (gOptics.x>0 && vmode==0) {
+        float eta=clamp(gOptics.y,1.0,2.8);
+        float3 ray=refract(-v,n,rcp(eta));
+        float distanceCm=gScatter.x/max(abs(dot(ray,n)),.1);
+        float3 attenuation=pow(clamp(gAbsorption.rgb,1e-5,1.0),distanceCm/max(.001,gAbsorption.w));
+        float edge=(eta-1)/(eta+1);
+        float F=lerp(edge*edge,1.0,pow(1-saturate(dot(n,v)),5));
+        float3 transmitted=(gFlags&128)?Env(ray,rough*5):lerp(Sky(ray),Sky(-n),rough);
+        float3 reflected=(gFlags&128)?Env(r,rough*5):Sky(r);
+        col=lerp(col,lerp(transmitted*attenuation,reflected,F),saturate(gOptics.x));
+    }
+    if (gIceParams.x > 0.0 && vmode == 0)
+    {
+        float thickness = gScatter.x;
+        if (gFlags&4096) {
+            float mask = gExtra.SampleLevel(sLinearClamp,i.uv,0).a;
+            thickness = mask*mask*gIceParams.z*gIceParams.w;
+        }
+        float3 scatterTint=clamp(gIceTint.rgb,0.0,1.0);
+        float3 penetration=max(.001,gIceParams.y*(.35+.65*scatterTint));
+        float3 weight=saturate(gIceParams.x)*exp(-thickness/penetration)*scatterTint;
+        float nl=dot(n,normalize(gLightDir.xyz));
+        float wrap=saturate((nl+.42)/1.42)-saturate(nl);
+        float back=pow(saturate(-nl),1.5);
+        float3 incident=gLightCol.rgb*(.18+back*.67+wrap)*reliefVisibility;
+        col=col*(1-.18*weight)+weight*(incident+.12);
+    }
     if ((gOpts.x & 4) && vmode == 0) return float4(col, 1.0);  // linear HDR: exposure, tone curve... in the post-process
     col *= exp2(gExposure);
     col = gTonemap == 1 ? Aces(col * 0.8) : col / (1.0 + col * 0.15);  // filmic, or gentle highlight compression

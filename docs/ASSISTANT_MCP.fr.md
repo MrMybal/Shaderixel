@@ -2,6 +2,110 @@
 
 Le panneau **Assistant IA**, `ShaderixelCli.exe` et le serveur MCP utilisent les mêmes opérations. Les appels portant sur le document, ses calques ou le rendu s’exécutent sur le thread principal de l’instance ouverte.
 
+## Préparer un matériau Paint 3D
+
+Commencez par `api.status` sur le PID choisi. `ready` indique que le thread de l’éditeur répond, y compris fenêtre réduite. Attendez la fin d’un chargement, d’une cuisson ou d’une sauvegarde si `busy` vaut vrai. Lisez `phase`, `progress` quand il est disponible et `retryAfterMs`. Une phase `dialog` demande de consulter la fenêtre. Un délai dépassé ne confirme jamais l’annulation d’une écriture. Vérifiez le résultat avant de la rejouer.
+
+Les panneaux **Calques 3D → Cartes PBR et masques** et **Glace opaque** appellent le même registre que le CLI. L’Explorateur API permet de modifier les arguments JSON. Pour le traitement isolé sous Windows, consultez le [guide des lots](../sdk/examples/Paint3DBatch.md). Le script vérifie les reçus de l’installation et la capacité du CLI avant d’ouvrir son processus dédié.
+
+### Cartes PBR et corrections
+
+1. Créez un projet avec `paint3d.new` et les UV d’origine. Pour cet import, utilisez un seul slot sans UDIM et une résolution identique à celle des PNG 8 bits, jusqu’à 4096 px et 32 Mio par carte. Les canaux correspondants doivent être actifs.
+2. Lisez `paint3d.info` pour identifier les cartes `embedded`. `paint3d.import_maps` importe la couleur en sRGB et les données en linéaire. Les chemins absolus explicites priment sur les images embarquées. Les normales glTF sont OpenGL. Un fichier externe impose `normalConvention` parmi `DirectX` et `OpenGL`. La conversion vers DirectX inverse le vert une seule fois. La carte `height` est réservée au POM sans l’activer. Un fichier illisible annule la demande entière, sans écraser un import validé.
+3. Le calque de sources est verrouillé. Peignez au-dessus. Consultez les corrections dans `paint3d.info.masks`. Leur ordre est significatif. Chaque étape applique `saturate(rugosité + delta × masque)` en repartant de la source initiale. Un masque neutre ne change pas les données. Les réglages `low`, `high`, `invert`, `opacity` et `blur` modulent son poids. `paint3d.mask` accepte `add`, `update`, `move` avec un index à partir de zéro, et `delete`.
+4. Enregistrez avec `document.save` dans un nouveau fichier `.sx3d`. Les PNG utilisés pour les corrections sont embarqués. La matière exportée par `paint3d.export_unreal` contient les corrections déjà appliquées dans l’ORM. Le manifeste les liste dans `bakedCorrections`. Pour une autre topologie, commencez par `paint3d.reproject`.
+
+Exemple avec une fonction `call(nom, arguments)` reliée au CLI ou au MCP du processus sélectionné.
+
+```python
+call("paint3d.new", {"mesh":"file","path":"D:/Pilot/AL03.glb","preserveUvs":True,"resolution":4096})
+call("paint3d.import_maps", {"embedded":True,"slot":"Surface","masks":"D:/Pilot/Masques.png"})
+cuivre = call("paint3d.mask", {"action":"add","name":"Cuivre","channel":"r"})["masks"][-1]["id"]
+call("paint3d.mask", {"action":"update","id":cuivre,"delta":0.15})
+img = call("paint3d.mask_preview", {"id":cuivre})
+call("paint3d.export_unreal", {"folder":"D:/Pilot/UE","materialOnly":True,"onConflict":"newRevision"})
+```
+
+### Reprojection et couverture UV
+
+Ouvrez la **cible** avec ses nouvelles UV. `paint3d.analyze` demande un dossier absolu neuf et accepte une résolution `size`. `paint3d.reproject` prend le modèle source texturé en `sourceMesh` et crée les cartes à la résolution de la cible. Les deux commandes laissent le projet intact.
+
+```python
+qa = call("paint3d.analyze", {"folder":"D:/Pilot/Controle"})
+result = call("paint3d.reproject", {
+    "sourceMesh":"D:/Pilot/Original.glb", "folder":"D:/Pilot/Transfert",
+    "embedded":True, "front":0.04, "back":0.02, "padding":8, "minDot":0.25
+})
+if result["covered"] and not result["missed"] and not result["overlaps"]:
+    call("paint3d.import_maps", result["maps"])
+```
+
+- Avec `alignment=file` les géométries partagent l’origine et les unités du fichier cible. Pour une source décalée, essayez `sourceYaw` en degrés autour de Y puis `alignment=center`. Le mode explicite `fitBounds` ajuste séparément les trois dimensions de la copie source au volume cible et transforme les normales en conséquence. `shiftX`, `shiftY` et `shiftZ` ajoutent une translation dans l’espace normalisé cible. Vérifiez le rapport `alignment`, la liste `missing` et les erreurs avant d’accepter le résultat. Les distances avant et arrière sont exprimées dans son espace normalisé. La cage automatique suit les normales de la cible. Un fichier `cage` doit avoir les mêmes triangles dans le même ordre. Sa position interpolée fixe la direction et la limite avant pour chaque texel. `matchByName` rapproche les noms de pièces sans tenir compte de la casse et des suffixes `_low` et `_high`.
+- La reprojection travaille sur un seul atlas carré et un seul jeu de textures par modèle. Les PNG explicites priment sur les cartes GLB embarquées. Utilisez `embedded=false` pour transférer seulement les cartes indiquées. Pour un fichier de normales, indiquez sa convention. Le traitement passe de la base tangente de la source à celle de la cible. La sortie est en DirectX.
+- `report.json` contient les réglages, `covered`, `missed`, `missRate`, `overlaps`, `outsideTriangles` et `degenerateTriangles`. Le taux d’échec est calculé sur les texels couverts. La carte `diagnostic.png` code les échecs en rouge, les correspondances en vert et les chevauchements dans le canal bleu. Les marges de dilatation restent hors des statistiques. Deux faces superposées ne peuvent pas recevoir deux valeurs distinctes dans un seul atlas.
+
+### Projections et finitions
+
+`paint3d.project_reference` prend une `image` PNG et un `mask` facultatif de même résolution. La visibilité est calculée par rayon dans une caméra perspective. Les paramètres `yaw`, `pitch` et `fov` sont en radians. La première surface visible reçoit les couleurs pondérées par l’alpha et le canal rouge du masque. Le résultat est un calque modifiable. Rejouez l’étape de recette pour changer la caméra.
+
+`paint3d.projection` crée un matériau triplanaire depuis `baseColor`. Passez ensuite son identifiant `material` pour le modifier. Les cartes optionnelles sont `normal` DirectX, `height`, `ao`, `roughness` et `metallic`. Elles restent liées à leurs fichiers. Utilisez `scale` pour la fréquence en espace normalisé ou `periodCm` et `unitToCm` pour les dimensions physiques. `space=world` conserve l’origine du fichier. Une transformation d’instance externe se décrit avec `rotateX/Y/Z` en degrés et `xCm/yCm/zCm` en centimètres. Les masques UV restent liés au modèle.
+
+### Matériaux intelligents et procéduraux
+
+Les opérations suivantes partagent les mêmes paramètres dans le MCP, les SDK et l’explorateur API. Dans Calques 3D, ouvrez **+ Matériau** puis **Surface procédurale PBR**. Le graphe d’exemple, les couleurs et les valeurs physiques se règlent directement dans le panneau. Le graphe complet reste modifiable par appel et dans le fichier `.sx3d`.
+
+1. Appelez `paint3d.smart_material` avec `action=list` pour voir la bibliothèque, les pièces, les slots et le nombre de composantes de couleur. `action=apply` ajoute la pile `name` en une seule opération annulable. `action=save` exige un nouveau nom et enregistre remplissages, graphes de surface et masques générés. Les coups de pinceau, les pixels projetés et les corrections manuelles restent dans le projet.
+2. Pour `abrasion`, renseignez `widthCm` et `unitToCm`. La distance à l’arête convexe détermine le masque avant réglage de la couverture et du contraste. La bande est limitée au quart d’une unité du maillage normalisé. Pour `rust`, `corrosion` et `curvature`, lancez `paint3d.bake` avec `kind=smart_masks`, puis attendez la fin de la cuisson. Pour `vertex`, `part` ou `slot`, indiquez `index` à partir de zéro. Une valeur de sommet est interpolée entre les trois sommets. Le réglage initial du masque vertex conserve la valeur du canal. Pour `deposit` et `rain`, `direction` désigne la provenance des dépôts. Cinq rayons testent les obstacles. Les UV superposées partagent leurs masques. Utilisez des îlots séparés pour distinguer les pièces.
+3. Appelez `paint3d.procedural` avec les nœuds dans l’ordre de calcul. Chaque `id` est unique. Une entrée peut viser tout nœud précédent. La dernière sortie alimente les six canaux si `height` est omis. Les effets de la bibliothèque utilisent `effect`. Pour une fonction Slang ou HLSL compatible avec `EffectContext`, utilisez `code` et les annotations de la bibliothèque. Vérifiez le code avant compilation.
+
+```json
+{
+  "nodes": [
+    {"id":"panneau","effect":"sx_industrial","params":{"pattern":0,"columns":8,"rows":4}},
+    {"id":"bruit","effect":"sx_ridged","params":{"tiles":12,"seed":392}},
+    {"id":"relief","effect":"sx_slope_blur","inputs":["panneau","bruit"],"params":{"radius":2.5}}
+  ],
+  "height":"relief",
+  "pbr":{"low":[0.03,0.04,0.05],"high":[0.38,0.47,0.52],"roughness":0.4,"metallic":0.65,"intensity":3}
+}
+```
+
+Le résultat donne `material` et `graph`. Renvoyez uniquement `material` pour le relire, ajoutez `pbr` pour modifier une finition ou renvoyez `nodes` pour remplacer le graphe. Jusqu’à 16 nœuds, 4096 px par axe et 134 217 728 pixels cumulés sur les nœuds. Les sorties sont la couleur de base, la rugosité, le métal, la normale DirectX, l’occlusion et la hauteur. Ces effets sont également disponibles dans l’éditeur de graphes 2D. `sx_distance` calcule un champ signé approximatif, centré sur 0,5. `sx_flood` propage les étiquettes par voisinage à quatre connexions en 16 passes. Vérifiez les îlots longs et sinueux. `sx_warp` et `sx_slope_blur` prennent la source puis la carte de déformation. `sx_height_pbr` convertit une hauteur en un canal.
+
+### Finitions et éclairage
+
+`paint3d.finish` initialise les profils `standard`, `ice`, `frost`, `wax`, `resin`, `skin`, `organic`, `nacre`, `glass` ou `amber`. Un appel sans `preset` modifie seulement les paramètres fournis. La réfraction dépend de `transmission` et de `ior`. `absorption` donne les trois fractions de lumière transmise à la distance `absorptionCm`. Le raster réfracte l’environnement selon `thicknessCm`. Le path tracing mesure le trajet dans un volume fermé et applique la loi de Beer-Lambert. `unitToCm` vaut 100 par défaut pour une source en mètres. Utilisez 1 pour des centimètres. En raster, la diffusion utilise `thicknessCm` ou le masque d’épaisseur de `paint3d.ice` actif. Le profil de glace paramétrique QANGA reste indépendant du préréglage visuel. `selfShadow` règle l’auto-ombrage POM de la lumière principale en raster. `depthOffset` écrit la profondeur du relief dans le tampon de profondeur. Les silhouettes du maillage restent inchangées.
+
+`paint3d.preview` accepte `renderer=raster` et `renderer=pathtrace`. Le second utilise les canaux PBR du projet et accepte `samples`, `bounces`, `denoise` et `floor`. Le path tracing prend en charge le vernis, le film, le givre, une approximation du microrelief et la diffusion simple sur volumes fermés. L’anisotropie, le POM et les décalques restent propres au raster. `studio` accepte `scene`, `neutral`, `softbox`, `grazing` ou `rim`. En raster, `supersample` de 1 à 4 règle le nombre d’échantillons par axe. Le rendu interne est limité à 4096 px par axe. Pour comparer à cadrage constant, fixez la caméra, l’exposition, `lightYaw`, `lightPitch` et `lightIntensity`. Le résultat contient les réglages effectifs. En raster, `viewChannel` vaut 0 pour le rendu, 1 pour la couleur, 2 pour la rugosité, 3 pour le métal, 4 pour la normale et 8 à 11 pour les cartes de cuisson.
+
+`paint3d.export_unreal` accepte `shareTextures`, `colorCompression`, `maxSize` et `mipBias`. Le champ `delivery` distingue les cartes précalculées, les paramètres dynamiques, les effets ignorés et les éléments à vérifier. Les parents Surface1 utilisent le modèle Clear Coat ou Subsurface selon le profil. Le film coloré est une approximation sur la couleur de base. Le POM des parents Surface1 applique une occlusion directionnelle à l’AO selon `POMLightDirectionWS`, réglable dans l’instance. Les parents existants restent inchangés. Le détail triplanaire est précalculé dans les textures.
+
+`paint3d.export_gltf` publie un atlas, un fichier binaire et `Model.gltf` dans un dossier neuf. Fournissez `unitToCm`. Les décalques, le POM et la diffusion nécessitent un traitement distinct dans le moteur cible.
+
+### Usure et masques de géométrie
+
+Lancez `paint3d.bake` avec `action=start` et `kind=smart_masks`, puis suivez `action=status` pour le même type. Vérifiez `mapsReady` après la fin de la cuisson. Créez un remplissage avec `paint3d.material`, puis passez son identifiant à `paint3d.generator` dans `material`. Les types disponibles sont `edge`, `cavity`, `dust`, `gradient`, `occlusion`, `noise`, `thin`, `full`, `streaks` et `anchor`. Réglez la seconde fréquence avec `detailScale` et `detailMix`. Les coulures suivent `direction` et `streakLength`. Une ancre demande le matériau `source`, un `channel` (-1 pour le masque), un `radius` et le mode `anchor` (0 intérieur, 1 bord, 2 autour, 3 extérieur). Les boucles sont refusées. Les réglages suivent l’éditeur, notamment `seed`, `amount`, `scale`, `noise`, `contrast`, `direction` et `invert`. Deux faces ayant les mêmes texels partagent la même usure.
+
+Utilisez un seul sélecteur pour `paint3d.mask_preview`. Le résultat est un PNG privé à récupérer via `download`.
+
+| Sélecteur | Données |
+|---|---|
+| `id` | Correction isolée après réglage des niveaux |
+| `channel` | Canal brut r, g, b ou a de la carte importée |
+| `material` | Masque d’un remplissage |
+| `smartMap` | ao, convexity, concavity ou relativeThickness issus de la cuisson |
+
+Avec `channel`, ajoutez `x` et `y` en pixels depuis le coin supérieur gauche pour lire `settings.value`. Sur le canal alpha du profil de glace, `settings.thicknessCm` est calculé avec l’alpha réellement encodé et `settings.saturated` indique si la valeur a atteint 1.
+
+### Glace opaque
+
+Le profil `qanga.ice.v1` interprète R comme la courbure centrée sur 0,5, G comme l’orientation locale, B comme la hauteur et A comme une donnée d’épaisseur. La traversée en cm vaut `A × A × spanCm × Scale`, avec un facteur d’échelle uniforme. La cuisson standard Paint 3D conserve sa propre convention AO, convexité, concavité et épaisseur relative.
+
+- `paint3d.ice` accepte `maskSource=COLOR_0` pour un glTF RGBA complet ou `maskSource=masks` pour une carte RGBA associée explicitement. Dans ces deux cas, indiquez `spanCm`. Un attribut absent ou partiel est signalé, sans blanc de remplacement.
+- Pour `maskSource=cvmesh`, fournissez le chemin absolu `companion`. Les positions glTF en mètres, les doublons de couture et les triangles sont comparés aux données en centimètres du compagnon Z haut. La portée est mesurée. Les conflits UV sont refusés par défaut. Après examen du nombre de texels concernés, `overlapPolicy=first` conserve la première face et inscrit l’avertissement dans le manifeste.
+- Ajustez `ScatterStrength`, `DepthCm`, `TransmissionTint` (RVB linéaire), `Scale` et `mipBias` (0 ou 1). Comparez deux `paint3d.preview` à caméra fixe avec `scatter` faux puis vrai. Le rendu raster est une approximation. La taille cible et le nombre de mips autorisés sont des calculs, sans mesure de résidence GPU.
+- Le plugin ShaderixelLink correspondant crée le parent opaque partagé `M_ShaderixelIce` et une instance par sujet. Le profil de diffusion exclut le POM actif, la découpe et un parent personnalisé. Pour un matériau standard, conservez la glace désactivée.
+
 ## Chat intégré
 
 Ouvre **Assistant IA**, choisis un fournisseur et un modèle, puis clique sur **Connecter ou reprendre**. **Détecter les fournisseurs** recherche les exécutables, variables de connexion et serveurs de modèles locaux disponibles. Tu peux aussi saisir l’adresse du fournisseur et le nom de la variable d’environnement qui contient sa clé. Les réglages d’assistant et de génération d’images sont indépendants.

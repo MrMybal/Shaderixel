@@ -110,4 +110,5 @@ inline Json NativePreset(const Json& maps, float opacity, const PomSettings& pom
     result["pom"] = PomProperties(pom);
     return result;
 }
+bool WriteModel(const fs::path& folder, MeshData& mesh, const Json& maps, float cm, const Json& finish, bool cutout);
 }  // namespace sx::decalio

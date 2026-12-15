@@ -17,6 +17,10 @@ cbuffer Root : register(b0)
     uint gInvert;       // mode 1: 1 - luminance
 };
 
+cbuffer ProjectionFrame : register(b1) { float4 gFrame[3]; };
+float3 FrameVector(float3 v) {
+    return float3(dot(v,gFrame[0].xyz),dot(v,gFrame[1].xyz),dot(v,gFrame[2].xyz));
+}
 Texture2D<float4> gPos : register(t0);
 Texture2D<float4> gNrm : register(t1);
 Texture2D<float4> gImage : register(t2);
@@ -55,7 +59,9 @@ void main(uint3 id : SV_DispatchThreadID)
     int2 px = int2(id.xy);
     float4 pos = gPos.Load(int3(px, 0));
     if (pos.a <= 0.0) { gOut[px] = float4(0, 0, 0, 0); return; }
-    float3 n = normalize(gNrm.Load(int3(px, 0)).xyz);
+    float3 original = pos.xyz;
+    pos.xyz = FrameVector(original) + float3(gFrame[0].w,gFrame[1].w,gFrame[2].w);
+    float3 n = normalize(FrameVector(gNrm.Load(int3(px, 0)).xyz));
     float3 w = pow(abs(n), gSharpness);
     w /= max(w.x + w.y + w.z, 1e-5);
     // Each axis projection, mirrored on the back faces so the image reads the same way.
@@ -67,7 +73,8 @@ void main(uint3 id : SV_DispatchThreadID)
         float3 slope = w.x*AxisSlope(cx, float3(0,0,n.x<0?-1:1), float3(0,-1,0)) +
                        w.y*AxisSlope(cy, float3(1,0,0), float3(0,0,n.y<0?-1:1)) +
                        w.z*AxisSlope(cz, float3(n.z<0?1:-1,0,0), float3(0,-1,0));
-        float3 du = UvDerivative(px,int2(1,0),pos.xyz), dv = UvDerivative(px,int2(0,1),pos.xyz);
+        float3 du = FrameVector(UvDerivative(px,int2(1,0),original));
+        float3 dv = FrameVector(UvDerivative(px,int2(0,1),original));
         float3 t = du - n*dot(du,n);
         float3 encoded = float3(0.5,0.5,1);
         if (dot(t,t)>1e-14 && dot(dv,dv)>1e-14) {

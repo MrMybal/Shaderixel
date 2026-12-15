@@ -1,5 +1,7 @@
 #pragma once
 #include "MaterialEditingLibrary.h"
+#include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionVectorParameter.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpressionCameraVectorWS.h"
 #include "Materials/MaterialExpressionCustom.h"
@@ -16,19 +18,21 @@
 struct FShaderixelPom
 {
 	UMaterialExpressionCustom* UV = nullptr;
+	UMaterialExpressionComponentMask* Coordinates = nullptr;
+	UMaterialExpressionComponentMask* Visibility = nullptr;
 	UMaterialExpressionDDX* Dx = nullptr;
 	UMaterialExpressionDDY* Dy = nullptr;
 
 	void Connect(UMaterialExpressionTextureSampleParameter2D* Sample) const
 	{
 		if (!UV) return;
-		Sample->Coordinates.Connect(0, UV);
+		Sample->Coordinates.Connect(0, Coordinates ? static_cast<UMaterialExpression*>(Coordinates) : UV);
 		Sample->MipValueMode = TMVM_Derivative;
 		Sample->CoordinatesDX.Connect(0, Dx);
 		Sample->CoordinatesDY.Connect(0, Dy);
 	}
 
-	bool Build(UMaterial* Material, UTexture* Height, bool bTiled = false)
+	bool Build(UMaterial* Material, UTexture* Height, bool bTiled = false, bool bShadow = false)
 	{
 		if (!Height) return true;
 		auto Node = [Material](UClass* Class, int32 X, int32 Y) {
@@ -71,6 +75,24 @@ struct FShaderixelPom
 			return true;
 		};
 		if (!Scalar(TEXT("POMScale"), .025f, 380) || !Scalar(TEXT("POMMinSteps"), 8, 560) || !Scalar(TEXT("POMMaxSteps"), 48, 740)) return false;
+		if (bShadow)
+		{
+			if (!Scalar(TEXT("POMSelfShadow"),0,930)) return false;
+			auto* Direction = Cast<UMaterialExpressionVectorParameter>(Node(UMaterialExpressionVectorParameter::StaticClass(),-1740,1120));
+			Coordinates = Cast<UMaterialExpressionComponentMask>(Node(UMaterialExpressionComponentMask::StaticClass(),-910,-360));
+			Visibility = Cast<UMaterialExpressionComponentMask>(Node(UMaterialExpressionComponentMask::StaticClass(),-910,-120));
+			if (!Direction || !Coordinates || !Visibility) return false;
+			Direction->ParameterName=TEXT("POMLightDirectionWS");
+			Direction->DefaultValue=FLinearColor(.45f,.35f,.82f);
+			Add(TEXT("KeyWS"), Direction);
+			UV->OutputType=CMOT_Float3;
+			Coordinates->Input.Connect(0,UV);
+			Coordinates->R=Coordinates->G=true;
+			Coordinates->B=Coordinates->A=false;
+			Visibility->Input.Connect(0,UV);
+			Visibility->R=Visibility->G=Visibility->A=false;
+			Visibility->B=true;
+		}
 		UV->Code = bTiled ? TEXT("const bool boundRay = false;\n") : TEXT("const bool boundRay = true;\n");
 		UV->Code += TEXT(R"SXPOM(
 float2 uv = BaseUV;
@@ -143,6 +165,31 @@ float below = 0.0, above = 1.0;
 float hit = lerp(lo, hi, saturate(-below / max(above - below, 1e-7)));
 return start - ray * hit;
 )SXPOM");
+		if (bShadow)
+		{
+			// A surface material has no per-light vector. Use an instance-controlled
+			// world direction and modulate only ambient occlusion.
+			UV->Code.ReplaceInline(TEXT("return uv;"),TEXT("return float3(uv,1.0);"));
+			UV->Code.ReplaceInline(TEXT("return start - ray * hit;"),TEXT(R"SXPOM(
+float2 contact = start-ray*hit;
+float visibility = 1.0;
+float3 L = KeyWS.xyz*rsqrt(max(dot(KeyWS.xyz,KeyWS.xyz),1e-8));
+float3 lightTS = float3(dot(tangent,L),dot(bitangent,L),dot(plane,L)*sign(dot(plane,eye))) * rsqrt(lengths);
+if (POMSelfShadow > 0.0 && hit>0.001 && lightTS.z>0.05) {
+    float2 slope = lightTS.xy*scale/lightTS.z;
+    float obstruction = 0.0;
+    [loop] for (int j=1;j<=12;++j) {
+        float rise = hit*(float(j)/12.0);
+        float2 at = contact + slope*rise;
+        if (boundRay && (any(at<0.0)||any(at>1.0))) break;
+        float h = Texture2DSampleLevel(HeightTex,HeightTexSampler,at,traceMip).r;
+        obstruction = max(obstruction,(h-(1.0-hit+rise)-0.012)/(rise+0.02));
+    }
+    visibility -= saturate(POMSelfShadow)*saturate(obstruction)*smoothstep(0.05,0.18,lightTS.z);
+}
+return float3(contact,visibility);
+)SXPOM"));
+		}
 		return true;
 	}
 };

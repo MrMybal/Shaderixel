@@ -29,6 +29,8 @@ struct PtMaterial {
     float coat = 0.0f, coatRoughness = 0.05f;  // clear varnish over the base (glaze, lacquer, varnished wood)
     bool useProject = false;  // base color / roughness / metal / emissive / normal from its texture set
     int texSet = 0;           // runtime: atlas tile (0 = the open project, then imported .sx3d / model textures)
+    bool projectFinish = false;
+    float4 absorption{}, scatter{}, finish{};  // extinction per normalized unit, tint + mean free path, film and frost
     bool backdrop = false;    // runtime: floor / backdrop (left out of the coverage mask pass)
 };
 
@@ -44,7 +46,7 @@ struct PtObject {
     PtMaterial material;
     std::vector<PtMaterial> parts;   // imported models: one material per part (mesh triMaterial)
     std::shared_ptr<MeshData> mesh;  // geometry (object space)
-    bool UsesParts() const { return !parts.empty() && mesh && mesh->triMaterial.size() * 3 == mesh->indices.size(); }
+    bool UsesParts() const { return !(type==PtObjectType::Project && material.useProject) && !parts.empty() && mesh && mesh->triMaterial.size() * 3 == mesh->indices.size(); }
 };
 
 enum class PtLightType : int { Point, Spot, Area, Sun };

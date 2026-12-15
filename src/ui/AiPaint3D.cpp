@@ -1,7 +1,9 @@
 #include "ui/App.h"
 #include "ui/AiSchema.h"
+#include "core/AppPaths.h"
 #include "doc/Brushes.h"
 #include "render/MeshPaint.h"
+#include "render/Dispatch.h"
 
 #include <filesystem>
 
@@ -37,6 +39,11 @@ struct PreviewState {
     Mat4 vp = s.viewProj;
     bool ortho = s.ortho, wireframe = s.wireframe;
     int quality = s.quality, channel = s.viewChannel;
+    float lightYaw=s.lightYaw, lightPitch=s.lightPitch, lightIntensity=s.lightIntensity, sunIntensity=s.sunIntensity;
+    bool follow=s.lightFollow, floor=s.rtFloor;
+    int samples=s.rtSamples, bounces=s.rtBounces;
+    float denoise=s.rtDenoise;
+    std::vector<MeshLight> lights=s.lights;
     gpu::TexturePtr color = std::move(s.color), depth = std::move(s.depth), ao = std::move(s.aoTex);
     PostChain post = std::move(s.postChain);
 
@@ -53,6 +60,10 @@ struct PreviewState {
         s.wireframe = wireframe;
         s.quality = quality;
         s.viewChannel = channel;
+        s.lightYaw=lightYaw; s.lightPitch=lightPitch; s.lightIntensity=lightIntensity; s.lightFollow=follow;
+        s.rtFloor=floor;
+        s.lights=std::move(lights);
+        s.sunIntensity=sunIntensity; s.rtSamples=samples; s.rtBounces=bounces; s.rtDenoise=denoise;
         s.color = std::move(color);
         s.depth = std::move(depth);
         s.aoTex = std::move(ao);
@@ -104,6 +115,7 @@ AiResult NoMesh() { return AiResult::Fail("NoMesh", "Ouvrez un projet ou un docu
 
 void App::RegisterAiPaint3D() {
     using namespace ai;
+    RegisterMaterialInputs();
     bridge.Register({"shaderixel.paint3d_info", "Lit le maillage, les tuiles UDIM, la caméra, les canaux et les calques de matière. Utilisez avant de peindre ou de cibler un matériau.",
         Schema({}), false, {}, [this](const Json&, const std::string&) {
             auto* v = Active();
@@ -112,6 +124,27 @@ void App::RegisterAiPaint3D() {
             const auto& state = v->doc->S();
             Json r = Json::Object();
             r["mesh"] = mesh.name;
+            const auto& in = state.inputs;
+            r["sources"] = in.sources;
+            r["sourceMaterial"] = in.material;
+            r["embedded"] = Json::Array();
+            r["masks"] = Json::Array();
+            for (const auto& mask : in.corrections) r["masks"].Push(mask);
+            r["maskProfile"] = in.profile;
+            r["ice"] = in.ice;
+            r["smartMaps"]["available"] = v->mesh->maps && v->mesh->mapsForRevision == v->mesh->revision;
+            r["smartMaps"]["channels"] = "R=ambient_occlusion G=convexity B=concavity A=relative_thickness";
+            r["color0"] = mesh.colorComponents == 4 ? "rgba" : mesh.colorComponents == 3 ? "rgb" :
+                          mesh.colorComponents == -1 ? "partial" : "missing";
+            for (const auto& slot : mesh.materials) {
+                Json item = Json::Object();
+                item["slot"] = slot.name;
+                item["baseColor"] = !slot.baseColorData.empty();
+                item["normalGL"] = bool(slot.normalData);
+                item["metalRough"] = bool(slot.metalRoughData);
+                item["packedAO"] = slot.packedOcclusion;
+                r["embedded"].Push(item);
+            }
             r["uv"] = MaterialUVs(mesh).Describe();
             r["vertices"] = static_cast<u32>(mesh.vertices.size());
             r["triangles"] = static_cast<u32>(mesh.indices.size() / 3);
@@ -142,13 +175,17 @@ void App::RegisterAiPaint3D() {
                 row["id"] = id; row["name"] = layer->name;
                 row["kind"] = IsFolder3D(*v->doc, id) ? "folder" : IsPaintLayer3D(*v->doc, id) ? "paint" : "fill";
                 row["visible"] = layer->visible;
+                row["locked"] = layer->locked;
                 row["active"] = materialSel == id;
+                if (!layer->generator.empty()) Json::Parse(layer->generator, row["generator"]);
                 row["folder"] = Folder3DOf(*v->doc, id);
                 r["materials"].Push(std::move(row));
             }
             for (int i = 0; i < MaterialPresetCount(); ++i) r["presets"].Push(MaterialPresetName(i));
             return AiResult::Ok(std::move(r));
-        }, Schema({{"camera", T("object")}, {"uv", T("object")}, {"udims", T("array")}, {"materials", T("array")}, {"textureSets", T("array")}},
+        }, Schema({{"camera", T("object")}, {"uv", T("object")}, {"udims", T("array")}, {"materials", T("array")}, {"textureSets", T("array")},
+                   {"sources", T("object")}, {"sourceMaterial", T("integer")}, {"masks", T("array")}, {"color0", T("string")},
+                   {"smartMaps", T("object")}, {"embedded", T("array")}},
                   {"camera", "udims", "materials", "textureSets"})});
 
     bridge.Register({"shaderixel.paint3d_new", "Crée le même projet Paint 3D que le dialogue Nouveau. Accepte une primitive ou un fichier OBJ, FBX, GLTF/GLB, avec UV automatiques ou tuiles natives.",
@@ -189,6 +226,14 @@ void App::RegisterAiPaint3D() {
                 for (size_t i = 0; i < std::size(channels); ++i) options.channels[i] = (*mask & (1u << i)) != 0;
             }
             const auto previous = p3dNew;
+            // Only the dedicated worker may discard the previous job. The
+            // interactive app always opens an additional document as usual.
+            if (AppPaths().batch) {
+                if (std::string(AutomationPhase()) != "idle")
+                    return AiResult::Fail("Busy","Tâche précédente en cours");
+                while (!docs.empty()) CloseDocument(int(docs.size())-1, true);
+                frameBeforeValid = false;
+            }
             const size_t count = docs.size();
             p3dNew = std::move(options);
             try { NewPaint3DProject(); }
@@ -235,10 +280,14 @@ void App::RegisterAiPaint3D() {
         }});
 
     bridge.Register({"shaderixel.paint3d_preview",
-        "Rendu raster Paint 3D hors écran sans interface. La caméra et l’exposition sont temporaires. "
+        "Rendu raster ou pathtrace GPU des canaux PBR hors écran. Décalques et POM en raster. Les deux modes utilisent les finitions du projet. La caméra et l’exposition sont temporaires. "
         "Comparer parallax=false et true pour isoler le décalage UV en conservant les normales. PNG privé et réglages effectifs.",
         Schema({{"width", Range("integer", 64, 4096)}, {"height", Range("integer", 64, 4096)},
+                {"supersample",Range("integer",1,4)},{"studio",Enum({"scene","neutral","softbox","rim","grazing"})},{"renderer",Enum({"raster","pathtrace"})},{"floor",T("boolean")},{"samples",Range("integer",1,256)},{"bounces",Range("integer",1,12)},
+                {"denoise",Range("number",0,1)},{"lightYaw",Range("number",-20,20)},{"lightPitch",Range("number",-1.57,1.57)},
+                {"lightIntensity",Range("number",0,20)},{"wireframe",T("boolean")},{"viewChannel",Range("integer",0,16)},
                 {"parallax", T("boolean", "Autorise le POM configuré du matériau et des décalques, par défaut true")},
+                {"scatter", T("boolean", "Active ou coupe temporairement la diffusion de la glace opaque")},
                 {"exposure", Range("number", -12, 12)}, {"quality", Range("integer", 0, 1)},
                 {"preset", Enum({"front", "back", "left", "right", "top", "bottom"})},
                 {"yaw", Range("number", -20, 20)}, {"pitch", Range("number", -1.5695, 1.5695)},
@@ -254,21 +303,115 @@ void App::RegisterAiPaint3D() {
             if (!renderer.MeshPrepare(*v->doc, *ctx, s))
                 return AiResult::Fail("NotReady", "Préparation du maillage en cours");
             const auto w = p["width"].U(1024), h = p["height"].U(1024);
-            const bool parallax = p["parallax"].B(true);
+            const u32 ss=p["supersample"].U(1);
+            if (ss>1 && (p["renderer"].S()=="pathtrace" || ss*w>4096 || ss*h>4096))
+                return AiResult::Fail("InvalidParameters","Suréchantillonnage raster uniquement, maximum 4096 px par axe avant réduction");
+            auto light=[p](MeshScene& scene, Json& settings) {
+                const auto studio=p["studio"].S("scene");
+                settings["studio"]=studio;
+                if (studio!="scene") scene.SetStudio(studio);
+                if (p.Has("lightYaw") || p.Has("lightPitch")) {
+                    scene.lightFollow=false;
+                    scene.lightYaw=p["lightYaw"].F(studio=="scene"?.8f:scene.lightYaw);
+                    scene.lightPitch=p["lightPitch"].F(studio=="scene"?.9f:scene.lightPitch);
+                }
+                if (p.Has("lightIntensity")) scene.lightIntensity=scene.sunIntensity=p["lightIntensity"].F();
+                settings["environment"]=scene.envPath;
+                settings["envRotation"]=scene.envRotation;
+                settings["envIntensity"]=scene.envIntensity;
+                settings["lightYaw"]=scene.lightYaw;
+                settings["lightPitch"]=scene.lightPitch;
+                settings["lightFollow"]=scene.lightFollow;
+                settings["lightIntensity"]=scene.envAtlas?scene.sunIntensity:scene.lightIntensity;
+            };
+            if (p["renderer"].S()=="pathtrace") {
+                if (p["viewChannel"].I() || p["wireframe"].B() || p["parallax"].B() || p["scatter"].B())
+                    return AiResult::Fail("InvalidParameters","Inspection, POM et diffusion sont disponibles en raster");
+                auto trace=std::make_shared<std::unique_ptr<PtRenderState>>();
+                auto capture=std::make_shared<AiResult>();
+                auto version=v->doc->ContentVersion();
+                AiResult job;
+                job.done=false;
+                job.poll=[this,trace,capture,version,v,p,light,setCamera,workspace,w,h,attempt=0](AiResult& out) mutable {
+                    if (capture->poll) return capture->poll(out);
+                    if (Active()!=v || !v->mesh || v->doc->ContentVersion()!=version || ++attempt>2048) {
+                        out=AiResult::Fail("CaptureFailed","Projet modifié ou rendu interrompu"); return true;
+                    }
+                    auto& scene=*v->mesh;
+                    PreviewState saved{scene};
+                    setCamera(scene,p);
+                    scene.quality=2;
+                    scene.rtFloor=p["floor"].B(false);
+                    scene.viewChannel=0;
+                    scene.wireframe=false;
+                    scene.post.exposure=p["exposure"].F(saved.exposure);
+                    scene.rtSamples=p["samples"].I(16);
+                    scene.rtBounces=p["bounces"].I(4);
+                    scene.rtDenoise=p["denoise"].F(.6f);
+                    Json settings=Json::Object();
+                    light(scene,settings);
+                    struct Swap {
+                        std::unique_ptr<PtRenderState>& a;
+                        std::unique_ptr<PtRenderState>& b;
+                        ~Swap(){a.swap(b);}
+                    } restore{v->viewRT,*trace};
+                    v->viewRT.swap(*trace);
+                    // A minimized worker sleeps between frames. Don't let that idle time
+                    // collapse the adaptive GPU budget down to four scanlines.
+                    if (v->viewRT) v->viewRT->rowsPerFrame=std::max(v->viewRT->rowsPerFrame,std::min(h,262144u/w));
+                    scene.UpdateCamera(float(w)/h);
+                    auto* image=UpdateViewRayTrace(*v,w,h);
+                    if (!image || !v->viewRT || RenderSamples(*v->viewRT)<scene.rtSamples) return false;
+                    settings["camera"]=Camera(scene);
+                    settings["renderer"]="pathtrace";
+                    settings["floor"]=scene.rtFloor;
+                    settings["samples"]=RenderSamples(*v->viewRT);
+                    settings["bounces"]=scene.rtBounces;
+                    settings["denoise"]=scene.rtDenoise;
+                    settings["exposure"]=scene.post.exposure;
+                    settings["limitations"]="Raster POM, decals and anisotropy excluded. Single scattering on closed meshes.";
+                    settings["finish"]=static_cast<const Json&>(v->doc->S().inputs.sources)["finish"];
+                    *capture=CapturePng(ctx->ReadbackTexture(image),workspace,settings);
+                    if (capture->done) { out=*capture; return true; }
+                    return false;
+                };
+                return job;
+            }
+            const bool parallax = p["parallax"].B(true) && !p["viewChannel"].I();
             PreviewState saved{s};
             setCamera(s, p);
             s.quality = std::min(s.quality, 1);
-            s.viewChannel = 0;
-            s.wireframe = false;
+            s.viewChannel = p["viewChannel"].I();
+            s.wireframe = p["wireframe"].B();
+            Json settings=Json::Object();
+            light(s,settings);
             s.post.exposure = p["exposure"].F(saved.exposure);
             auto material = GatherMaterial(*v);
-            auto* image = renderer.MeshRender(*ctx, s, material, w, h, parallax, true);
+            if (!p["scatter"].B(true)) material.iceParams.x = 0;
+            auto* image = renderer.MeshRender(*ctx, s, material, w*ss, h*ss, parallax, true);
+            gpu::TexturePtr resolved;
+            if (ss>1 && image) {
+                resolved=gpu::Dev().CreateTexture(w,h,gpu::Format::RGBA8,"Studio resolve");
+                gpu::DispatchDesc pass;
+                pass.pipeline=Kernel("mesh_resolve.slang");
+                if (!resolved || !pass.pipeline) return AiResult::Fail("CaptureFailed","Réduction indisponible");
+                pass.srv[0]=image; pass.uav[0]=resolved.get();
+                SetConstants(pass,std::array<u32,3>{w,h,ss});
+                Dispatch2D(*ctx,pass,w,h);
+                image=resolved.get();
+            }
+            settings["supersample"]=ss;
             auto pixels = image && image->GetFormat() == gpu::Format::RGBA8 ? ctx->ReadbackTexture(image) : nullptr;
-            Json settings = Json::Object();
             settings["camera"] = Camera(s);
             settings["renderer"] = "raster";
             settings["exposure"] = s.post.exposure;
             settings["parallax"] = parallax;
+            const auto& inputs=v->doc->S().inputs;
+            if (inputs.sources.Has("finish")) settings["finish"]=inputs.sources["finish"];
+            if (material.iceMask || material.iceParams.x>0) {
+                settings["scatterStrength"] = material.iceParams.x;
+                settings["shading"] = "opaque_ice_raster_approximation";
+            }
             settings["pom"] = PomProperties(v->doc->S().pom);
             settings["pom"]["source"] = v->doc->S().pom.heightMap ? "image" : "channel";
             settings["pom"]["active"] = parallax && s.pomParams.x > 0 &&
@@ -530,6 +673,7 @@ void App::RegisterAiPaint3D() {
             const auto progress = smart ? mapsBake.progress : baker.progress;
             Json result = Json::Object();
             result["running"] = smart ? mapsBake.running : baker.running;
+            result["mapsReady"] = v->mesh->maps && v->mesh->mapsForRevision == v->mesh->revision;
             result["progress"] = progress ? progress->load() : 0.f;
             return AiResult::Ok(std::move(result));
         }});

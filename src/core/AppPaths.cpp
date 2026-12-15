@@ -145,7 +145,27 @@ std::filesystem::path PrepareShaderDirectory(const InstallationPaths& paths, con
     return destination;
 }
 const InstallationPaths& AppPaths() {
-    static const auto paths = ReadInstallationPaths(ApplicationDirectory());
+    static const auto paths = [] {
+        auto out = ReadInstallationPaths(ApplicationDirectory());
+#ifdef _WIN32
+        // A batch worker is launched directly from the installation. Keep
+        // preferences, recent files, update checks and IPC out of the user's session.
+        if (const auto* folder = _wgetenv(L"SHADERIXEL_BATCH_PROFILE"); folder && *folder) {
+            std::filesystem::path profile(folder);
+            const auto* state = _wgetenv(L"SHADERIXEL_MCP_STATE_DIR");
+            if (!profile.is_absolute() || !state || profile / "state" != std::filesystem::path(state) ||
+                !std::filesystem::is_regular_file(profile / "batch-worker.json"))
+                throw std::runtime_error("Invalid isolated Shaderixel batch directory");
+            out.config = profile / "config";
+            out.data = profile / "data";
+            out.logs = profile / "logs";
+            out.cache = profile / "cache";
+            out.managed = out.portable = false;
+            out.batch = true;
+        }
+#endif
+        return out;
+    }();
     return paths;
 }
 std::string AppConfigDirectory() { return PathUtf8(AppPaths().config); }

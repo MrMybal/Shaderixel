@@ -7,6 +7,7 @@
 #include "ui/Lang.h"
 #include "render/MeshPaint.h"
 #include "mesh/MeshBake.h"
+#include "mesh/MaterialTransfer.h"
 
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
@@ -21,9 +22,11 @@ namespace sx {
 
 namespace {
 
-const char* kGenTypes = "Aucun (masque peint)\0Usure des arêtes\0Saleté des creux\0Poussière (dessus)\0Dégradé\0Occlusion\0Bruit\0Parties fines\0Plein\0Suit un calque\0";
+const char* kGenTypes = "Aucun (masque peint)\0Usure des arêtes\0Saleté des creux\0Poussière (dessus)\0Dégradé\0Occlusion\0Bruit\0Parties fines\0Plein\0Suit un calque\0Coulures\0Couleur de sommet\0Pièce\0Slot de matériau\0Dépôt sous abri\0Rouille\0Corrosion\0Courbure signée\0Ruissellement exposé\0Abrasion en cm\0";
 // Types that read the baked mesh maps.
-bool NeedsMaps(int type) { return type == 0 || type == 1 || type == 4 || type == 6 || type == 11 || type == 12; }
+bool NeedsMaps(int type) { return type == 0 || type == 1 || type == 4 || type == 6 || type == 11 || type == 12 || (type >= 18 && type <= 20); }
+
+}  // namespace
 
 bool CyclicAnchor(Document& doc, Id target, Id source) {
     std::set<Id> visited{target};
@@ -39,6 +42,7 @@ bool CyclicAnchor(Document& doc, Id target, Id source) {
     return false;
 }
 
+namespace {
 float3 DirOf(int k) {
     static const float3 d[] = {{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
     return d[std::clamp(k, 0, 5)];
@@ -52,6 +56,9 @@ Renderer::MeshGenParams GenFromJson(const Json& g) {
     p.contrast = g["contrast"].F(4);
     p.noise = g["noise"].F(0.3f);
     p.noiseScale = g["scale"].F(6);
+    p.detailScale = g["detailScale"].F(35);
+    p.detailMix = g["detailMix"].F(0);
+    p.streakLength = g["streakLength"].F(6);
     p.seed = g["seed"].F(0);
     { float3 dd = DirOf(g["dir"].I(0)); p.dir = {dd.x, dd.y, dd.z, 0}; }
     p.anchorMode = g["anchor"].I(0);
@@ -228,6 +235,26 @@ void App::UpdateSmartMasks(DocView& v) {
         }
         auto it = smartMaskDone.find(l.mask);
         if (it != smartMaskDone.end() && it->second == sig) continue;
+        if ((p.type>=14 && p.type<=17) || p.type==21 || p.type==22) {
+            const u32 size=s.posMap->Width();
+            const int index=g["index"].I();
+            const float3 dir=DirOf(g["dir"].I());
+            const bool rain=p.type==17 || p.type==21;
+            const float radius=p.type==22 ? std::clamp(g["widthCm"].F(1)*s.data.srcScale/
+                std::max(g["unitToCm"].F(100),1e-5f),1e-8f,.25f) : 0;
+            const auto key=std::to_string(s.revision)+"/"+std::to_string(size)+"/"+
+                std::to_string(rain?17:p.type)+"/"+std::to_string(rain?g["dir"].I():index)+"/"+std::to_string(std::hash<float>{}(radius));
+            if (!s.maskSources.count(key)) {
+                if (size>4096) { Status("Masque de sélection limité à 4096 px"); continue; }
+                auto bytes=BakeSelection(s.data,size,p.type,index,dir,radius);
+                auto tex=gpu::Dev().CreateTexture(size,size,gpu::Format::RGBA8,"Smart selection");
+                if (!tex || bytes.empty()) continue;
+                ctx->Upload(tex.get(),bytes.data(),size*4);
+                if (s.maskSources.size()>=4) s.maskSources.clear();
+                s.maskSources.emplace(key,std::move(tex));
+            }
+            p.source=s.maskSources.at(key).get();
+        }
         if (v.renderer.MeshGenerate(d, *ctx, s, l.mask, p)) smartMaskDone[l.mask] = sig;
     }
 }
@@ -242,22 +269,24 @@ void App::DrawSmartMaskEditor(DocView& v, Id material) {
     const Json& cg = g;
     ImGui::SeparatorText("Masque intelligent");
     int sel = any->generator.empty() ? 0 : cg["type"].I(0) + 1;
+    if (sel>=14) sel-=4;
     bool changed = false;
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::Combo("##gentype", &sel, kGenTypes)) {
         if (sel == 0) g = Json::Object();
         else {
-            const int t = sel - 1;
+            const int t = sel>=10 ? sel+3 : sel-1;
             // Sensible starting values per kind.
             static const float amounts[] = {0.25f, 0.4f, 0.35f, 0.5f, 0.5f, 0.5f, 0.3f, 1.0f, 0.5f};
-            if (!g.Has("amount") || cg["type"].I(-1) != t) g = Gen(t, amounts[t], 5, t == 5 ? 0.0f : 0.3f, 6);
+            if (!g.Has("amount") || cg["type"].I(-1) != t) g = Gen(t, t>=13 ? .5f : amounts[t], 5, t == 5 || t>=14 ? 0.0f : 0.3f, 6);
             g["type"] = t;
+            if (t==14) g["contrast"]=1;
         }
         changed = true;
     }
     ui::HelpTooltip("Le masque du matériau est calculé à partir de la forme du modèle.\nPeindre le masque reste possible : il est recalculé quand un réglage change.");
     if (sel > 0) {
-        const int t = sel - 1;
+        const int t = sel>=10 ? sel+3 : sel-1;
         auto slider = [&](const char* label, const char* key, float def, float lo, float hi, const char* fmt) {
             float x = cg[key].F(def);
             ImGui::SetNextItemWidth(-90 * dpi);
@@ -267,7 +296,14 @@ void App::DrawSmartMaskEditor(DocView& v, Id material) {
         slider("Contraste", "contrast", 4, 0.5f, 20, "%.1f");
         slider("Bruit", "noise", 0.3f, 0, 1, "%.2f");
         slider("Échelle", "scale", 6, 0.5f, 40, "%.1f");
-        slider("Graine", "seed", 0, 0, 100, "%.0f");
+        slider("Graine", "seed", 0, 0, 65535, "%.0f");
+        slider("Microdétail", "detailMix", 0, 0, 1, "%.2f");
+        if (cg["detailMix"].F()>0) slider("Fréquence", "detailScale", 35, .1f, 500, "%.1f");
+        if (t==22) {
+            slider("Largeur (cm)","widthCm",1,.001f,100,"%.3f");
+            slider("cm par unité source","unitToCm",100,.001f,1000,"%.3f");
+        }
+        if (t==13 || t==21) slider("Longueur", "streakLength", 6, 1, 100, "%.1f");
         if (t == 8) {
             // Layer followed: another 3D layer (paint or material with a mask).
             const Id src = (Id)cg["source"].I(0);
@@ -303,7 +339,18 @@ void App::DrawSmartMaskEditor(DocView& v, Id material) {
             ui::HelpTooltip("Dessus : sur la peinture du calque suivi.  Bord : une bande à sa limite (usure, écaillage).\nAutour : un halo juste à côté (rouille autour d'une rayure).  Ailleurs : partout sauf dessus.");
             slider("Rayon", "radius", 8, 0, 64, "%.0f px");
         }
-        if (t == 2 || t == 3) {
+        if (t>=14 && t<=16) {
+            const auto& mesh=v.mesh->data;
+            int count=t==14 ? mesh.colorComponents : t==15 ? (int)mesh.partNames.size() : (int)mesh.materials.size();
+            int idx=cg["index"].I();
+            if (count<1) ImGui::TextDisabled("Source absente du maillage");
+            else {
+                if (ImGui::SliderInt("Indice",&idx,0,count-1)) { g["index"]=idx; changed=true; }
+                if (idx>=0 && idx<count) ImGui::TextUnformatted(t==14 ? std::string(1,"RGBA"[idx]).c_str() : t==15 ?
+                    mesh.partNames[idx].c_str() : mesh.materials[idx].name.c_str());
+            }
+        }
+        if (t == 2 || t == 3 || t == 13 || t==17 || t==21) {
             int dir = cg["dir"].I(0);
             ImGui::SetNextItemWidth(-90 * dpi);
             if (ImGui::Combo("Direction", &dir, "Haut (+Y)\0Bas (-Y)\0+X\0-X\0+Z\0-Z\0")) { g["dir"] = dir; changed = true; }
@@ -347,6 +394,17 @@ const std::vector<Json>& App::SmartMaterials() {
         g["radius"] = radius;
         return g;
     };
+    list.push_back(Smart("Acier de radoub", "Émail, acier poli, oxydation des creux et dépôts exposés.",
+        {Lay("Acier poli",{.43f,.46f,.48f},.27f,1,full),
+         Lay("Émail bleu",{.09f,.19f,.22f},.4f,0,Gen(0,.27f,7,.37f,15,true)),
+         Lay("Piqûres",{.16f,.052f,.02f},.84f,.14f,Gen(19,.35f,8,.08f,20),.39f),
+         Lay("Oxyde",{.58f,.21f,.048f},.93f,0,Gen(18,.45f,5,.05f,7),.56f),
+         Lay("Dépôts",{.5f,.47f,.4f},.95f,0,Gen(17,.42f,2,.15f,8))}));
+    list.push_back(Smart("Cuivre de toiture", "Patine, ruissellement et polissage du cuivre.",
+        {Lay("Cuivre",{.93f,.57f,.36f},.28f,1,full),
+         Lay("Vert-de-gris",{.11f,.43f,.38f},.82f,.1f,Gen(19,.57f,4,.09f,10)),
+         Lay("Pluie",{.32f,.63f,.56f},.63f,0,Gen(21,.68f,6,.06f,12)),
+         Lay("Arêtes",{.87f,.52f,.29f},.21f,1,Gen(0,.19f,6,.31f,16))}));
     list.push_back(Smart("Métal peint usé", "Peinture écaillée sur les arêtes, métal apparent, saleté dans les creux.",
                          {Lay("Métal", {0.56f, 0.57f, 0.58f}, 0.45f, 1, full), Lay("Peinture", {0.62f, 0.09f, 0.07f}, 0.38f, 0, Gen(0, 0.22f, 7, 0.45f, 9, true)),
                           Lay("Saleté", {0.17f, 0.13f, 0.09f}, 0.95f, 0, Gen(1, 0.35f, 3, 0.35f, 7))}));
@@ -489,6 +547,9 @@ bool App::SaveSmartMaterial(DocView& v, const std::string& name, const std::stri
         if (!any) continue;
         Json l = Json::Object();
         l["name"] = any->name;
+        Json projection;
+        if (Json::Parse(any->projection,projection) && projection["procedural"].IsObject())
+            l["procedural"]=projection["procedural"];
         auto val = [&](PbrChannel c, float4& out) {
             Layer* cl = MaterialChannelLayer(d, m, c);
             if (!cl || cl->effect.params.empty()) return false;
@@ -535,7 +596,10 @@ bool App::SaveSmartMaterial(DocView& v, const std::string& name, const std::stri
     sm["layers"] = layers;
     std::error_code ec;
     std::filesystem::create_directories(Utf8Path(dir), ec);
-    std::ofstream(Utf8Path(dir + "/" + name + ".json"), std::ios::binary) << sm.Dump(1);
+    std::ofstream output(Utf8Path(dir + "/" + name + ".json"), std::ios::binary);
+    output << sm.Dump(1);
+    output.close();
+    if (!output) { Status("Échec de l’écriture de la bibliothèque"); return false; }
     // Preview: the 3D view as it is now (captured at the end of this frame).
     if (ImGuiWindow* w = ImGui::FindWindowByName("Vue 3D")) {
         smartSave.rect = ImVec4(w->InnerRect.Min.x, w->InnerRect.Min.y, w->InnerRect.Max.x, w->InnerRect.Max.y);
@@ -620,7 +684,14 @@ void App::ApplySmartMaterial(DocView& v, const Json& def) {
         float r = l["rough"].F(0.5f), m = l["metal"].F(0), h = l["height"].F(0.5f);
         const Json& mask = l["mask"];
         const bool full = mask["type"].I(7) == 7 && mask["noise"].F(0) <= 0;
-        Id mat = AddMaterialLayerValues(v, l["name"].S("Couche"), hasC ? &col : nullptr, l.Has("rough") ? &r : nullptr, l.Has("metal") ? &m : nullptr,
+        Id mat=0;
+        if (l["procedural"].IsObject()) {
+            using C=PbrChannel;
+            Json config=Json::Object();
+            config["procedural"]=l["procedural"];
+            mat=AddProjectedMaterial(v,"",l["name"].S("Surface procédurale"));
+            if (mat) ApplyProjection(v,mat,config,{C::BaseColor,C::Normal,C::Metallic,C::Roughness,C::Occlusion,C::Height});
+        } else mat = AddMaterialLayerValues(v, l["name"].S("Couche"), hasC ? &col : nullptr, l.Has("rough") ? &r : nullptr, l.Has("metal") ? &m : nullptr,
                                         l.Has("height") ? &h : nullptr, full);
         if (!mat) continue;
         made.push_back(mat);

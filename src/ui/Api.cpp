@@ -2,6 +2,7 @@
 // into the operation registry, never a second set of execution callbacks.
 #include "ui/App.h"
 #include "ui/AiSchema.h"
+#include "core/AppPaths.h"
 #include "ui/Lang.h"
 #include "doc/Brushes.h"
 
@@ -10,6 +11,7 @@
 #include <sstream>
 #include <unordered_set>
 #include <imgui_stdlib.h>
+#include <imgui_internal.h>
 
 namespace sx {
 namespace {
@@ -169,6 +171,16 @@ Json App::ApiCatalog(const Json& request) {
     return result;
 }
 
+const char* App::AutomationPhase() const {
+    if (projectLoad) return "loading";
+    if (mapsBake.running) return "bake.smart_masks";
+    if (baker.running) return "bake.textures";
+    if (!saves.empty()) return "saving";
+    if (!exports.empty() || !packJobs.empty() || !texExportJobs.empty() || psdExport) return "exporting";
+    if (ImGui::GetTopMostPopupModal()) return "dialog";
+    return "idle";
+}
+
 void App::RegisterApi() {
     using namespace ai;
     bridge.Register({"shaderixel.api_status",
@@ -176,13 +188,24 @@ void App::RegisterApi() {
         Schema({}), false, {}, [this](const Json&, const std::string&) {
             Json status = Json::Object();
             status["ready"] = true;
+            const std::string phase = AutomationPhase();
+            status["phase"] = phase;
+            status["minimized"] = IsIconic(hwnd) != 0;
+            status["batchWorker"] = AppPaths().batch;
+            status["busy"] = phase != "idle";
+            status["retryAfterMs"] = phase == "idle" || phase == "dialog" ? 0 : 500;
+            if (projectLoad) status["progress"] = projectLoad->progress.load();
+            else if (mapsBake.running && mapsBake.progress) status["progress"] = mapsBake.progress->load();
+            else if (baker.running && baker.progress) status["progress"] = baker.progress->load();
             status["documentOpen"] = Active() != nullptr;
             status["paint3d"] = Active() && Active()->mesh && Active()->doc->kind == 1;
             status["indexing"] = GlobalSearch::Get().Crawling() || !searchCrawlChecked;
             status["operationCount"] = u32(bridge.Operations().size());
             return AiResult::Ok(std::move(status));
         }, Schema({{"ready", T("boolean")}, {"documentOpen", T("boolean")}, {"paint3d", T("boolean")},
-                   {"indexing", T("boolean")}, {"operationCount", T("integer")}}, {"ready", "documentOpen", "paint3d"})});
+                   {"indexing", T("boolean")}, {"operationCount", T("integer")}, {"phase", T("string")},
+                   {"busy", T("boolean")}, {"minimized", T("boolean")}, {"retryAfterMs", T("integer")},
+                   {"progress", T("number")}, {"batchWorker", T("boolean")}}, {"ready", "documentOpen", "paint3d", "phase", "busy"})});
     bridge.Register({"shaderixel.api_catalog",
         "Recherche paginée de toutes les opérations et des entrées de l'interface. kind=all ou une famille. "
         "operationCount et aliasCount décrivent le registre complet. total et countsByKind comptent les entrées filtrées avant pagination. "
