@@ -1,5 +1,8 @@
 #include "mesh/MeshBake.h"
+#include "mesh/SurfaceAnalysis.h"
+#include "mesh/HybridRecognition.h"
 #include "mesh/MaterialTransfer.h"
+#include <algorithm>
 #include <cstdio>
 
 using namespace sx;
@@ -21,6 +24,202 @@ int main() {
     auto check = [&](bool ok, const char* label) {
         if (!ok) { std::fprintf(stderr, "FAIL %s\n", label); ++failures; }
     };
+    {
+        MeshData sheet;
+        auto face=[&](float3 a,float3 b,float3 c,float3 n) {
+            for (float3 p:{a,b,c}) {
+                sheet.indices.push_back(u32(sheet.vertices.size()));
+                sheet.vertices.push_back({p,n,{p.x,p.y}});
+            }
+        };
+        face({0,0,0},{1,0,0},{0,1,0},{0,0,1});
+        face({1,1,0},{0,1,0},{1,0,0},{0,0,1});
+        auto flat=form::Analyze(sheet);
+        check(flat.lines.empty() && flat.patches.size()==1,"UV splits do not create mechanical edges");
+        auto marks=form::Place(sheet,flat,.55f,.5f,.05f,2,-1,{0,0,1},.9f,{});
+        check(marks.size()==1 && Length(marks.front().pos-float3{.5f,.5f,0})<1e-5f,"center across triangulation");
+        check(form::Place(sheet,flat,.55f,.5f,.05f,1,-1,{},-1,marks).empty(),"avoid existing decals");
+        check(form::Place(sheet,flat,.55f,.5f,.05f,1,-1,{0,0,-1},.9f,{}).empty(),"normal filter");
+        auto atlas=form::Bake(sheet,flat,128,30,4,91);
+        bool continuous=true;
+        for (int y=0;y<128;++y) for (int x=0;x<128;++x) {
+            auto f=form::Panels(flat.patches[0],{(x+.5f)/128,(y+.5f)/128,0},4,91);
+            for (int k=0;k<2;++k) if (std::abs(atlas[4*(128*y+x)+k]-255*(k?f.y:f.x))>1) continuous=false;
+        }
+        check(continuous,"no diagonal drift on non-indexed triangles");
+        // Perforated sheet. A centered footprint would enclose an entire
+        // hole, so checking just the four corners would give a false hit.
+        MeshData original=sheet;
+        sheet={};
+        auto rect=[&](float x,float y,float x1,float y1) {
+            face({x,y,0},{x1,y,0},{x,y1,0},{0,0,1});
+            face({x1,y1,0},{x,y1,0},{x1,y,0},{0,0,1});
+        };
+        float v[]={0,.4f,.6f,1};
+        for (int i=0;i<3;++i) for (int j=0;j<3;++j) if (i!=1 || j!=1)
+            rect(v[i],v[j],v[i+1],v[j+1]);
+        auto ring=form::Analyze(sheet);
+        auto open=sheet;
+        auto widen=[](float x){return x==.4f?.25f:x==.6f?.75f:x;};
+        for (auto& vertex:open.vertices) {
+            vertex.pos.x=widen(vertex.pos.x)-.5f;
+            vertex.pos.y=widen(vertex.pos.y)-.5f;
+        }
+        auto perforated=studio::Partition(open,form::Analyze(open),false);
+        auto frame=studio::PrepareHybrid(open,perforated,0,1,"industrial");
+        check(frame.groups.At(0)["shape"].S()=="open frame","recognize through opening on isolated geometry");
+        check(ring.patches.size()==1 && form::Place(sheet,ring,.7f,.7f,0,1,-1,{},-1,{}).empty(),"decal spanning a hole");
+        check(!form::Place(sheet,ring,.16f,.16f,.01f,1,-1,{},-1,{}).empty(),"fit beside a hole");
+        sheet=std::move(original);
+        sheet.triMaterial={0,1};
+        auto split=form::Analyze(sheet);
+        check(split.patches.size()==2 && split.lines.size()==1 && (split.lines.front().flags&form::Assembly),
+            "slot interface splits patch and identifies assembly");
+        sheet.triMaterial.clear();
+        face({.2f,.3f,.0003f},{.8f,.3f,.0003f},{.5f,.3f,.5f},{0,1,0});
+        auto junction=form::Analyze(sheet);
+        check(std::any_of(junction.lines.begin(),junction.lines.end(),[](auto& l) {
+            return l.proximity && (l.flags&form::Weld) && (l.flags&form::Assembly);
+        }),"near T junction without shared vertices");
+        for (int i=6;i<9;++i) sheet.vertices[i].pos.z+=.02f;
+        check(form::Analyze(sheet).lines.empty(),"separated plates are not weld candidates");
+        sheet.vertices.resize(6); sheet.indices.resize(6);
+        face({0,0,0},{1,0,0},{0,0,1},{0,1,0});
+        auto valley=form::Analyze(sheet);
+        check(valley.lines.size()==1 && valley.lines.front().concave && (valley.lines.front().flags&form::Weld),
+            "concave welded seam");
+        auto roots=form::Colonize(sheet,valley,53,24,.05f,.85f,.95f,{0,1,0});
+        auto again=form::Colonize(sheet,valley,53,24,.05f,.85f,.95f,{0,1,0});
+        check(!roots.empty() && roots.size()==again.size() && Length(roots[0].root-again[0].root)==0,"seeded colonization");
+        check(form::Colonize(sheet,valley,53,24,.05f,0,.95f,{0,1,0}).empty(),"no fungal growth without moisture");
+    }
+    {
+        // Anonymous translated plates must form one group. Change a single slot or name
+        // and the repeated shape alone must no longer propagate a material.
+        MeshData repeated;
+        for (int i=0;i<3;++i) {
+            float x=-.75f+i*.55f;
+            auto v=u32(repeated.vertices.size());
+            for (float3 p: {float3{x,-.14f,0},float3{x+.34f,-.14f,0},float3{x+.34f,.14f,0},float3{x,.14f,0}})
+                repeated.vertices.push_back({p,{0,0,1},{}});
+            repeated.indices.insert(repeated.indices.end(),{v,v+1,v+2,v,v+2,v+3});
+            repeated.triPart.insert(repeated.triPart.end(),2,i);
+            repeated.partNames.push_back("Part_"+std::to_string(i));
+        }
+        auto layout=studio::Partition(repeated,form::Analyze(repeated),false);
+        auto hybrid=studio::PrepareHybrid(repeated,layout,0,3,"auto");
+        check(hybrid.context=="industrial" && hybrid.groups.Size()==1 && hybrid.boards.size()==1,"group translated plates");
+        auto& group=hybrid.groups.At(0);
+        check(group["shape"].S()=="plate" && group["copies"].I()==3 && group["members"].Size()==3,"measure visible plates");
+        check(!hybrid.boards.empty() && hybrid.boards.front().w>640 && group["pixels"].I()>64,"hybrid close-up");
+        auto id=std::to_string(group["id"].U());
+        Json answer=Json::Object(),result;
+        check(!studio::ResolveHybrid(hybrid,answer,result),"reject missing group");
+        answer[id]="panel";
+        check(studio::ResolveHybrid(hybrid,answer,result) && result["assignments"].Size()==3,"propagate only to visible copies");
+        check(studio::Assign(layout,result["assignments"]) && layout.regions[0].source=="hybrid","retain hybrid origin");
+        answer["500"]="bolt";
+        check(!studio::ResolveHybrid(hybrid,answer,result),"reject invented id");
+        answer.Erase("500");answer[id]="unlisted";
+        check(!studio::ResolveHybrid(hybrid,answer,result),"reject invented role");
+        answer[id]="skin";
+        check(studio::ResolveHybrid(hybrid,answer,result) && result["uncertain"].Size()==3,"industrial context veto");
+        auto page=studio::PrepareHybrid(repeated,layout,1,1,"mixed");
+        check(page.groups.At(0)["members"].Size()==1 && page.groups.At(0)["copies"].I()==3,"copies beyond page are read only");
+        layout.regions[0].source="review";
+        layout.regions[1].source="collision";
+        auto protectedPage=studio::PrepareHybrid(repeated,layout,0,3,"mixed");
+        check(protectedPage.groups.At(0)["members"].Size()==1 && protectedPage.groups.At(0)["id"].U()==3,"protect corrections and collision");
+        layout=studio::Partition(repeated,form::Analyze(repeated),false);
+        repeated.partNames[0]="Vantail";
+        layout.regions[layout.face[2]].slot=1;
+        auto separate=studio::PrepareHybrid(repeated,layout,0,3,"organic");
+        check(separate.context=="organic" && separate.groups.Size()==3,"explicit context, name and slot split");
+        repeated.partNames.assign(3,"Peau");
+        repeated.materials.resize(2);repeated.materials[0].name="Skin";
+        auto living=studio::PrepareHybrid(repeated,layout,0,1,"organic");
+        Json label=Json::Object();
+        label["1"]="skin";
+        check(studio::ResolveHybrid(living,label,result) && result["assignments"].At(0)["role"].S()=="skin",
+            "organic material agreement");
+        repeated.materials[0].metallic=1;
+        auto conflict=studio::PrepareHybrid(repeated,layout,0,1,"auto");
+        check(conflict.context=="mixed" && studio::ResolveHybrid(conflict,label,result) && result["uncertain"].Size()==1,
+            "metal and tissue conflict");
+        auto mechanical=hybrid;
+        Json fixture=group;
+        fixture["shape"]="round fastener";fixture["small"]=true;
+        mechanical.groups=Json::Array();mechanical.groups.Push(fixture);
+        answer[id]="handle";
+        check(studio::ResolveHybrid(mechanical,answer,result) && result["assignments"].At(0)["role"].S()=="bolt",
+            "repeated fasteners override implausible handle");
+        fixture["shape"]="assembly block";fixture["dominant"]=true;fixture["small"]=false;
+        mechanical.groups=Json::Array();mechanical.groups.Push(fixture);
+        answer[id]="base";
+        check(studio::ResolveHybrid(mechanical,answer,result) && result["assignments"].At(0)["role"].S()=="frame",
+            "structural volumes are not ground supports");
+        fixture["shape"]="footing";
+        mechanical.groups=Json::Array();mechanical.groups.Push(fixture);
+        answer[id]="rail";
+        check(studio::ResolveHybrid(mechanical,answer,result) && result["assignments"].At(0)["role"].S()=="base",
+            "geometric footing supports the assembly");
+    }
+    {
+        MeshData pipe;
+        constexpr int sides=32;
+        for (int y=0;y<5;++y) for (int x=0;x<sides;++x) {
+            float angle=x*6.2831853f/sides;
+            float3 n{std::cos(angle),0,std::sin(angle)};
+            pipe.vertices.push_back({n+float3{0,y*.25f,0},n,{}});
+            u32 i=y*sides+x,j=y*sides+(x+1)%sides;
+            if (y<4) pipe.indices.insert(pipe.indices.end(),{i,j,i+sides,j,j+sides,i+sides});
+        }
+        auto field=form::Analyze(pipe);
+        int along=0;
+        for (auto v:field.fibers) if (std::abs(v.y)>.96f) ++along;
+        check(along>=sides*3 && field.directional>=sides*3,"fibers follow cylinder axis");
+        check(field.lines.empty(),"smooth pipe has no joints");
+        auto scaled=pipe;
+        for (auto& vertex:scaled.vertices) {
+            auto p=vertex.pos;
+            vertex.pos={p.x*.1f,p.y-.5f,p.z*.1f};
+        }
+        scaled.partNames={"Conduite"};
+        auto tube=studio::Partition(scaled,form::Analyze(scaled),false);
+        auto hybrid=studio::PrepareHybrid(scaled,tube,0,1,"auto");
+        check(hybrid.groups.At(0)["shape"].S()=="cylinder","detect cylindrical wall");
+        Json vision=Json::Object(),decision;
+        vision["1"]="rail";
+        check(studio::ResolveHybrid(hybrid,vision,decision) && decision["assignments"].At(0)["role"].S()=="pipe" &&
+              decision["groups"].At(0)["visualRole"].S()=="rail","geometry plus name override model");
+        auto veins=studio::Network(pipe,field,0,42,18,.006f);
+        check(std::any_of(veins.begin(),veins.end(),[](auto& v){return v.order>1 && v.radius>.006f;}),"branched vascular hierarchy");
+    }
+    {
+        MeshData parts;
+        for (auto name:{"Door","Poignee","Boulon","Piston","Tuyau","Structure","Blindage","Peau"})
+            Triangle(parts,name,.1f*float(parts.triPart.size()));
+        auto a=form::Analyze(parts);
+        auto l=studio::Partition(parts,a,false);
+        check(l.regions.size()==8,"disjoint semantic regions");
+        int t=0;
+        for (auto role:{"door","handle","bolt","piston","pipe","frame","armor","skin"}) {
+            auto& r=l.regions[l.face[t++]];
+            check(r.role==studio::Lookup(role) && r.source=="name","bilingual semantic classification");
+        }
+        Json overrides=Json::Array(),row=Json::Object();
+        row["role"]="door";row["id"]=l.face[1]+1;row["confidence"]=.3;
+        overrides.Push(row);
+        Json cfg=Json::Object();
+        cfg["assignments"]=overrides;cfg["threshold"]=.6;
+        studio::Field mask(parts,a,40,cfg);
+        check(mask.Sample(a,0,{},{}).x>0 && mask.Sample(a,1,{},{}).x==0,"threshold per region with shared role");
+        overrides.Push(row);
+        check(!studio::Assign(l,overrides),"reject duplicate semantic override");
+        cfg["years"]=0;
+        studio::Field bare(parts,a,48,cfg);
+        check(std::all_of(bare.species.begin(),bare.species.end(),[](float3 v){return Length(v)==0;}),"zero age has no colony");
+    }
     MeshData low, high, cage;
     Triangle(low, "Door_low", 0);
     Triangle(high, "handle_high", 0.2f);
@@ -85,12 +284,51 @@ int main() {
     transfer.matchByName=false;
     const auto unfiltered=TransferMaterial(low,&high,nullptr,{masks},transfer);
     check(unfiltered.error.empty() && unfiltered.maps[0].rgba[4*pixel+3]==150,"nearest transfer hit");
+    {
+        auto tiled=high;
+        tiled.triMaterial={1,0};
+        for (int i=0;i<3;i++) tiled.vertices[i].uv.x+=1;
+        TransferMap sets;sets.role="masks";
+        sets.tiles[0]=std::make_shared<TransferMap>(masks);
+        sets.tiles[1001]=std::make_shared<TransferMap>(TransferMap{"masks",1,1,{4,5,6,7}});
+        auto projected=TransferMaterial(low,&tiled,nullptr,{sets},transfer);
+        check(projected.error.empty() && projected.maps[0].rgba[4*pixel+3]==7,"UDIM 1002 on second slot");
+        sets.tiles.erase(1001);
+        check(!TransferMaterial(low,&tiled,nullptr,{sets},transfer).error.empty(),"missing tile must not use another slot");
+        auto wet=BakeSelection(low,64,24,0,{0,0,1});
+        auto dry=BakeSelection(low,64,24,0,{0,0,-1});
+        check(wet[4*pixel]>180 && dry[4*pixel]==0,"rain respects orientation");
+    }
     const auto uv=TransferMaterial(high,nullptr,nullptr,{},transfer);
     check(uv.degenerate==2 && !uv.covered,"degenerate UVs");
+    {
+        auto after=low;
+        after.vertices[1].pos.x=2;
+        TransferSettings compare=transfer;
+        compare.previous=&low;
+        auto measured=TransferMaterial(after,nullptr,nullptr,{},compare);
+        check(measured.error.empty() && measured.densityRatio.size()==1 &&
+              std::abs(measured.densityRatio[0]-.70710678f)<1e-5f &&
+              std::abs(measured.stretchRatio[0]-2)<1e-5f, "directional change with unchanged UVs");
+        after.vertices[2].pos.y=.5f;
+        measured=TransferMaterial(after,nullptr,nullptr,{},compare);
+        check(measured.error.empty() && measured.densityRatio[0]==1 && measured.stretchRatio[0]==4,
+              "area-preserving stretch is not uniform density loss");
+        after.vertices[2].uv.y=.5f;
+        check(!TransferMaterial(after,nullptr,nullptr,{},compare).error.empty(), "refuse unrelated UV correspondence");
+    }
     MeshData duplicate=low;
     Triangle(duplicate,"UV duplicate",1);
     auto overlap=TransferMaterial(duplicate,nullptr,nullptr,{},transfer);
     check(overlap.overlaps>1000 && overlap.diagnostic[4*pixel+2]==255,"overlap diagnostics");
+    for (size_t i=3;i<6;++i) {
+        auto& uv=duplicate.vertices[i].uv;
+        uv={1-uv.x,1-uv.y};
+    }
+    auto adjacent=TransferMaterial(duplicate,nullptr,nullptr,{},transfer);
+    check(adjacent.covered==4096 && !adjacent.overlaps,"a shared diagonal is not an overlap");
+    std::swap_ranges(duplicate.indices.begin(),duplicate.indices.begin()+3,duplicate.indices.begin()+3);
+    check(!TransferMaterial(duplicate,nullptr,nullptr,{},transfer).overlaps,"shared edges independent of order");
     cage.indices.pop_back();
     check(!TransferMaterial(low,&high,&cage,{masks},transfer).error.empty(),"transfer rejects incompatible cage");
     check(!BakeMeshes(low, &high, opt, nullptr, nullptr, &cage).ok, "incompatible cage rejected");

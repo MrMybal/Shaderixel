@@ -713,6 +713,8 @@ private:
     void RegisterAiOps();
     void RegisterAiPaint3D();
     void RegisterMaterialInputs();
+    void RegisterSurfaceStudio();
+    void DrawSurfaceStudio(DocView& view);
     void RegisterStudioMaterials();
     bool GenerateProcedural(DocView& v, const Json& graph, Id material);
     void RegisterProjections();

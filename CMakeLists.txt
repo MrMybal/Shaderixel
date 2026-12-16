@@ -235,11 +235,16 @@ add_custom_target(ShaderixelLanguages ALL
 
 # Generate the pinned CyDoc reader and copy the complete offline export.
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+option(SX_BUILD_MANUAL "Build offline help (disable only to bootstrap the compiled node catalog)" ON)
+if(SX_BUILD_MANUAL)
 add_custom_target(ShaderixelDocumentation ALL
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/.CyDocBuild/build_manual.py
         --ensure --output-dir ${CMAKE_BINARY_DIR}
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     COMMENT "Generating and staging local CyDoc documentation")
+else()
+    add_custom_target(ShaderixelDocumentation)
+endif()
 
 function(sx_app target)
     if(WIN32)
@@ -461,7 +466,8 @@ if(SX_BUILD_PROJECT_TESTS)
     target_compile_definitions(ShaderixelUnrealExportTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(ShaderixelUnrealExportTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     add_test(NAME shaderixel_unreal_effect_export COMMAND ShaderixelUnrealExportTests)
-    add_executable(ShaderixelBakeTests tests/MeshBake.cpp src/mesh/MeshBake.cpp)
+    add_executable(ShaderixelBakeTests tests/MeshBake.cpp src/mesh/MeshBake.cpp src/mesh/SurfaceAnalysis.cpp src/mesh/SurfaceStudio.cpp
+        src/mesh/SurfaceLabels.cpp src/mesh/HybridRecognition.cpp src/core/Json.cpp)
     target_include_directories(ShaderixelBakeTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_compile_definitions(ShaderixelBakeTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(ShaderixelBakeTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)

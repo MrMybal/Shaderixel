@@ -77,7 +77,7 @@ struct ViewCB {
     float4 xDir[kMaxMeshLights], xCol[kMaxMeshLights];  // extra lights
     float4 pom;
     float4 decals[kMaxDecals * 7];  // origin, normal, U, V, material, optional map tiles, POM
-    float4 iceParams, iceTint, finish, relief, scatter, optics, absorption;
+    float4 iceParams, iceTint, finish, relief, scatter, optics, absorption, skin;
 };
 // Reject a UV tile only when its entire world-space box is outside a brush frustum plane.
 Rect BrushUvBounds(const MeshScene& s, const float4* dabs, size_t count, u32 flags, float extent, u32 viewWidth, u32 viewHeight) {
@@ -406,8 +406,8 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
             dd.cbData = &shadowView;
             dd.cbSize = sizeof(shadowView);
             dd.vertices = s.vb.get();
-            dd.indices = s.ib.get();
-            dd.count = (u32)s.data.indices.size();
+            dd.indices = material.previewIndices ? material.previewIndices : s.ib.get();
+            dd.count = material.previewIndices ? material.previewCount : (u32)s.data.indices.size();
             ctx.Draw(dd);
             cb.opts[0] |= 1;
             cb.shadow = {s.shadowStrength, 0.0015f, 1.0f / S, 0};
@@ -459,14 +459,19 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
         cb.opts[3] = std::min(u32(s.decalParams.size() / 7), kMaxDecals);
         std::copy_n(s.decalParams.begin(), cb.opts[3] * 7, cb.decals);
     }
+    if (s.opticsFlags && s.opticsMap && (!s.viewChannel || s.viewChannel==19)) {
+        d.srv[12]=s.opticsMap.get();
+        cb.flags|=8192u;
+    }
     cb.finish=material.finish;
     cb.relief=material.relief;
     cb.scatter=material.scatter;
+    cb.skin=material.skin;
     cb.optics=material.optics;
     cb.absorption=material.absorption;
     cb.iceParams=material.iceParams;
     cb.iceTint=material.iceTint;
-    if (material.iceMask && s.viewChannel == 0) {
+    if (material.iceMask && (s.viewChannel==0 || s.viewChannel==17 || s.viewChannel==19)) {
         // Opaque profile: the data alpha must never reach the cutout test.
         d.srv[10] = material.iceMask;
         cb.flags |= 4096u;
@@ -485,8 +490,8 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
     d.cbData = &cb;
     d.cbSize = sizeof(cb);
     d.vertices = s.vb.get();
-    d.indices = s.ib.get();
-    d.count = (u32)s.data.indices.size();
+    d.indices = material.previewIndices ? material.previewIndices : s.ib.get();
+    d.count = material.previewIndices ? material.previewCount : (u32)s.data.indices.size();
     ctx.Draw(d);
     if (quality && s.ssao > 0 && !s.ortho) {  // the occlusion reconstructs perspective depth
         // Screen-space ambient occlusion (shaders/mesh_ssao.slang): occlusion from the depth, then blurred into the color.
@@ -1046,7 +1051,7 @@ bool Renderer::MeshGenerate(Document& doc, gpu::CommandContext& ctx, MeshScene& 
     } root = {W, H, (u32)p.type, (p.invert ? 1u : 0u) | (s.maps ? 2u : 0u) | (p.sourceAlpha ? 4u : 0u) | (p.edits ? 8u : 0u) | (p.raw ? 16u : 0u) | (p.sourceValue ? 32u : 0u), p.amount, p.contrast, p.noise, p.noiseScale, p.seed, p.streakLength, {p.detailScale, p.detailMix}};
     struct Gen {
         float4 dir, bmin, bmax, anchor;
-    } gen = {{p.dir.x, p.dir.y, p.dir.z, 0}, {s.data.boundsMin.x, s.data.boundsMin.y, s.data.boundsMin.z, 0}, {s.data.boundsMax.x, s.data.boundsMax.y, s.data.boundsMax.z, 0},
+    } gen = {{p.dir.x, p.dir.y, p.dir.z, p.dir.w}, {s.data.boundsMin.x, s.data.boundsMin.y, s.data.boundsMin.z, 0}, {s.data.boundsMax.x, s.data.boundsMax.y, s.data.boundsMax.z, 0},
              {(float)p.anchorMode, p.anchorRadius * (float)W / 2048.0f, 0, 0}};
     if (p.type == 8 && !p.source) return false;
     gpu::DispatchDesc d;

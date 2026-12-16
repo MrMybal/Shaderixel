@@ -2,6 +2,14 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.1.0-alpha.20261216 · Atelier de surfaces et reconnaissance des pièces
+
+- L’atelier Paint 3D identifie les composants et propose des matériaux, de l’usure fonctionnelle, des marquages et des trappes en relief. Les réseaux ramifiés, les fibres, les colonies et les excroissances complètent les outils organiques.
+- Un profil partagé permet de coordonner la palette et l’échelle des détails sur plusieurs meshes. Le contrôle qualité signale notamment les coutures, les répétitions et les problèmes de décalques.
+- La reconnaissance hybride est facultative et désactivée par défaut. Avec Ollama et Qwen3-VL en local, Shaderixel recadre les petites pièces, regroupe les copies et confronte les propositions aux formes, noms et matériaux. Vérifiez les rôles avant de les appliquer. Aucun poids de modèle n’est inclus.
+- Le MCP et les SDK donnent accès à l’atelier, aux contrôles de glace et aux scripts de traitement par lot. Les projets existants et la reconnaissance native restent utilisables sans Ollama.
+- Les masques de relief et de peau, la reprojection et les transferts de matériaux évoluent. Pour utiliser les nouveaux paramètres Unreal, recompilez ShaderixelLink à partir des sources livrées.
+
 ## 0.1.0-alpha.20261215 · Matériaux procéduraux et rendu de studio
 
 - Paint 3D propose deux matériaux intelligents, Acier de radoub et Cuivre de toiture. Réglez la largeur de l’usure en centimètres, sélectionnez des pièces, des matériaux ou des couleurs de sommet et tenez compte des obstacles pour les dépôts.

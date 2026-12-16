@@ -58,7 +58,7 @@ def stage_payload(package, build, stage, crt=None):
     (stage / 'ai').mkdir(exist_ok=True)
     shutil.copy2(ROOT / 'tools/ai/segment.py', stage / 'ai/segment.py')
     (stage / 'SDK/examples').mkdir(parents=True, exist_ok=True)
-    for name in ('paint3d_batch.py', 'Paint3DBatch.md', 'verify_unreal.py'):
+    for name in ('paint3d_batch.py', 'Paint3DBatch.md', 'verify_unreal.py', 'surface_tools.py', 'semantic_segments.py', 'audit_projects.py'):
         shutil.copy2(ROOT / 'sdk/examples' / name, stage / 'SDK/examples' / name)
     shutil.copytree(build / 'lang', stage / 'lang', dirs_exist_ok=True)
     for plugin in (stage / 'plugins').rglob('*.dll'):

@@ -8,6 +8,7 @@
 //@param metallic float 0.82 0 1 "Métallique"
 //@param intensity float 3 0 32 "Relief"
 //@param cavity float 0.75 0 1 "Occlusion"
+//@param heightRange float 1 0 1 "Amplitude de hauteur"
 //@param wrap bool 1 "Répéter"
 float ht(int2 p,int2 size) { return saturate(Input(0,wrap?((p%size+size)%size):clamp(p,0,size-1)).r); }
 float4 Effect(EffectContext ctx)
@@ -24,6 +25,7 @@ float4 Effect(EffectContext ctx)
         c=normalize(float3(-dx*intensity,-dy*intensity,2))*.5+.5;
     }
     if (channel==4) c=0;
+    if (channel==6) c=(.5+(h-.5)*heightRange).xxx;
     if (channel==5) {
         float occ=0;
         for (int i=1;i<=8;i*=2) {

@@ -132,7 +132,13 @@ def run_instance(build, work, fixture, mock, backend, access, width, test):
         descriptor = state / f'instance-{proc.pid}.json'
         wait_for(descriptor.is_file)
         client = Mcp(json.loads(descriptor.read_text(encoding='utf-8')))
-        wait_for(lambda: client.tool('document.info').get('structuredContent', {}).get('width') == width)
+        def ready():
+            info = client.tool('document.info').get('structuredContent', {})
+            # Large material stacks exceed MCP's inline response limit.
+            if 'resource' in info and fixture.suffix.lower() == '.sx3d':
+                info = client.tool('paint3d.info').get('structuredContent', {})
+            return info.get('width') == width
+        wait_for(ready)
 
         def cli(name, params):
             result = subprocess.run([str(build / ('ShaderixelCli' + SUFFIX)), '--instance', str(proc.pid),

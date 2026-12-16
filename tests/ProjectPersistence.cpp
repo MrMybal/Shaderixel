@@ -13,6 +13,22 @@ void Check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
+void TestSmallUvFaces() {
+    using namespace sx;
+    MeshData mesh = MakePlane();
+    for (auto& vertex : mesh.vertices) vertex.pos = vertex.pos * .0002f;
+    UnwrapResult result;
+    Check(UnwrapMesh(mesh, UnwrapOptions{}, result), "small nonzero faces lost by auto UV");
+    Check(result.mesh.indices.size() == mesh.indices.size(), "changed face count");
+    for (size_t i = 0; i < result.mesh.vertices.size(); ++i)
+        Check(Length(result.mesh.vertices[i].pos - mesh.vertices[result.sourceVertex[i]].pos) == 0, "auto UV changed positions");
+    for (size_t i = 0; i < result.mesh.indices.size(); i += 3) {
+        auto uv = [&](size_t j) { return result.mesh.vertices[result.mesh.indices[i+j]].uv; };
+        auto a=uv(1)-uv(0), b=uv(2)-uv(0);
+        Check(std::abs(a.x*b.y-a.y*b.x) > 1e-12f, "collapsed small UV triangle");
+    }
+}
+
 void TestRevisions() {
     sx::DocumentChanges changes;
     changes = true;
@@ -193,6 +209,7 @@ int main(int argc, char** argv) {
     try {
         Check(std::filesystem::create_directory(dir), "test directory already exists");
         TestRevisions();
+        TestSmallUvFaces();
         TestContainers(dir);
         TestPartialGltf(dir);
         if (argc == 2 && std::string_view(argv[1]) == "--large-mesh") TestLargeMesh(dir);

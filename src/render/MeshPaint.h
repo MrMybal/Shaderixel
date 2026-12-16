@@ -18,10 +18,12 @@ inline int PbrNormalVariant(u32 channels) {
 const char* PbrChannelName(PbrChannel c);    // group name in the document
 const char* PbrChannelSuffix(PbrChannel c);  // file / Unreal suffix
 struct MeshMaterial {
+    gpu::Buffer* previewIndices = nullptr; // Temporary face/UV island inspection only.
+    u32 previewCount = 0;
     gpu::Texture* tex[(int)PbrChannel::Count] = {};
     gpu::Texture* iceMask = nullptr;
     float4 iceParams{}, iceTint{};
-    float4 finish{}, relief{}, scatter{}, optics{}, absorption{};
+    float4 finish{}, relief{}, scatter{}, optics{}, absorption{}, skin{};
 };
 
 // Extra directional light of the 3D view (fill, rim...): no shadow map; the ray-traced view casts its shadows.
@@ -41,9 +43,16 @@ struct CameraBookmark {
     float3 target;
 };
 
+namespace form { struct Analysis; }
 struct MeshScene {
+    std::shared_ptr<form::Analysis> forms;
+    u32 formsRevision = ~0u;
+    const form::Analysis& Forms();
     std::unordered_map<std::string, gpu::TexturePtr> maskSources;
     PngMap iceSource;
+    PngMap opticsSource;
+    gpu::TexturePtr opticsMap;
+    u32 opticsFlags = 0;
     gpu::TexturePtr iceMask;
     gpu::TexturePtr pomHeight;
     PngMap pomSource;
@@ -104,7 +113,7 @@ struct MeshScene {
     gpu::TexturePtr hdr, shadowMap;
     int rtSamples = 512, rtBounces = 6;  // ray-traced view (quality 2)
     float rtDenoise = 0.6f;
-    bool rtFloor = true;
+    bool rtFloor = true, rtParallax = true;
     std::string envPath;                 // HDRI file (the ray-traced view loads it too)
     // Mesh maps for smart masks (R AO, G convexity, B concavity, A thickness), baked on the CPU.
     gpu::TexturePtr maps;

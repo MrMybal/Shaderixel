@@ -3,10 +3,13 @@
 // from them (edge wear, cavity dirt, dust, gradients, noise), and multi-layer
 // materials whose masks follow the shape of the model.
 #include "ui/App.h"
+#include "ui/SurfaceRecipes.h"
 #include "ui/Theme.h"
 #include "ui/Lang.h"
 #include "render/MeshPaint.h"
 #include "mesh/MeshBake.h"
+#include "mesh/SurfaceAnalysis.h"
+#include "mesh/SurfaceStudio.h"
 #include "mesh/MaterialTransfer.h"
 
 #include <imgui_internal.h>
@@ -20,11 +23,19 @@
 
 namespace sx {
 
+const form::Analysis& MeshScene::Forms() {
+    if (!forms || formsRevision!=revision) {
+        forms=std::make_shared<form::Analysis>(form::Analyze(data));
+        formsRevision=revision;
+    }
+    return *forms;
+}
+
 namespace {
 
-const char* kGenTypes = "Aucun (masque peint)\0Usure des arêtes\0Saleté des creux\0Poussière (dessus)\0Dégradé\0Occlusion\0Bruit\0Parties fines\0Plein\0Suit un calque\0Coulures\0Couleur de sommet\0Pièce\0Slot de matériau\0Dépôt sous abri\0Rouille\0Corrosion\0Courbure signée\0Ruissellement exposé\0Abrasion en cm\0";
+const char* kGenTypes = "Aucun (masque peint)\0Usure des arêtes\0Saleté des creux\0Poussière (dessus)\0Dégradé\0Occlusion\0Bruit\0Parties fines\0Plein\0Suit un calque\0Coulures\0Couleur de sommet\0Pièce\0Slot de matériau\0Dépôt sous abri\0Rouille\0Corrosion\0Courbure signée\0Ruissellement exposé\0Abrasion en cm\0Écoulement sur le maillage\0Humidité résiduelle\0Polissage par contact\0Écaillage multicouche\0Soudures détectées\0Joints\0Assemblages\0Panneaux ajustés\0Vis et évents\0Pores\0Écailles orientées\0Veines\0Tissu\0Fibres orientées\0Mousse\0Lichens\0Champignons\0Rôle de pièce\0Usure fonctionnelle\0Trappes\0Joints de trappe\0Évents profonds\0Vascularisation\0Racines\0Nervures\0Colonies de mousse\0Colonies de lichen\0Colonies fongiques\0Membrane biomécanique\0Tendons\0Carapace biomécanique\0";
 // Types that read the baked mesh maps.
-bool NeedsMaps(int type) { return type == 0 || type == 1 || type == 4 || type == 6 || type == 11 || type == 12 || (type >= 18 && type <= 20); }
+bool NeedsMaps(int type) { return type == 0 || type == 1 || type == 4 || type == 6 || type == 11 || type == 12 || (type >= 18 && type <= 20) || type==25 || type==26 || (type>=37 && type<=39); }
 
 }  // namespace
 
@@ -61,6 +72,12 @@ Renderer::MeshGenParams GenFromJson(const Json& g) {
     p.streakLength = g["streakLength"].F(6);
     p.seed = g["seed"].F(0);
     { float3 dd = DirOf(g["dir"].I(0)); p.dir = {dd.x, dd.y, dd.z, 0}; }
+    if (p.type>=37 && p.type<=39) {
+        p.dir.w=g["moisture"].F(.65f);
+        p.streakLength=g["growth"].F(.8f);
+    }
+    if (p.type==40) p.dir.w=float(studio::Lookup(g["role"].S("handle")));
+    if (p.type==41) p.dir.w=g["wearClass"].F(1);
     p.anchorMode = g["anchor"].I(0);
     p.anchorRadius = g["radius"].F(8);
     return p;
@@ -235,7 +252,26 @@ void App::UpdateSmartMasks(DocView& v) {
         }
         auto it = smartMaskDone.find(l.mask);
         if (it != smartMaskDone.end() && it->second == sig) continue;
-        if ((p.type>=14 && p.type<=17) || p.type==21 || p.type==22) {
+        if (p.type>=27 && p.type<=53) {
+            u32 size=s.posMap->Width();
+            int group=p.type<=29?27:p.type<=31?30:p.type<=39?32:p.type<=41?40:
+                p.type<=44?42:p.type<=47?p.type:p.type<=50?48:32;
+            std::string key="forms/"+std::to_string(s.revision)+"/"+std::to_string(size)+"/"+std::to_string(group);
+            if (group==40) key+="/"+std::to_string(g["threshold"].F())+"/"+g["fingerprint"].S()+"/"+std::to_string(g["planes"].B())+"/"+std::to_string(std::hash<std::string>{}(g["assignments"].Dump(0)));
+            if (group==48) for (auto k:{"moisture","light","temperature","years","seed"}) key+="/"+g[k].Dump(0);
+            if (group==30 || (group>=42 && group<=47)) key+="/"+std::to_string(p.noiseScale)+"/"+std::to_string(p.seed);
+            if (!s.maskSources.count(key)) {
+                if (size>4096) { Status("Masques morphologiques limités à 4096 px"); continue; }
+                auto bytes=group>=40?studio::Bake(s.data,s.Forms(),size,group,g):form::Bake(s.data,s.Forms(),size,group,p.noiseScale,g["seed"].U());
+                auto tex=gpu::Dev().CreateTexture(size,size,gpu::Format::RGBA8,"Surface features");
+                if (!tex || bytes.empty()) continue;
+                ctx->Upload(tex.get(),bytes.data(),size*4);
+                if (s.maskSources.size()>=4) s.maskSources.clear();
+                s.maskSources.emplace(key,std::move(tex));
+            }
+            p.source=s.maskSources.at(key).get();
+        }
+        if ((p.type>=14 && p.type<=17) || (p.type>=21 && p.type<=24)) {
             const u32 size=s.posMap->Width();
             const int index=g["index"].I();
             const float3 dir=DirOf(g["dir"].I());
@@ -243,7 +279,7 @@ void App::UpdateSmartMasks(DocView& v) {
             const float radius=p.type==22 ? std::clamp(g["widthCm"].F(1)*s.data.srcScale/
                 std::max(g["unitToCm"].F(100),1e-5f),1e-8f,.25f) : 0;
             const auto key=std::to_string(s.revision)+"/"+std::to_string(size)+"/"+
-                std::to_string(rain?17:p.type)+"/"+std::to_string(rain?g["dir"].I():index)+"/"+std::to_string(std::hash<float>{}(radius));
+                std::to_string(rain?17:p.type)+"/"+std::to_string(rain || p.type>=23 ?g["dir"].I():index)+"/"+std::to_string(std::hash<float>{}(radius));
             if (!s.maskSources.count(key)) {
                 if (size>4096) { Status("Masque de sélection limité à 4096 px"); continue; }
                 auto bytes=BakeSelection(s.data,size,p.type,index,dir,radius);
@@ -281,6 +317,10 @@ void App::DrawSmartMaskEditor(DocView& v, Id material) {
             if (!g.Has("amount") || cg["type"].I(-1) != t) g = Gen(t, t>=13 ? .5f : amounts[t], 5, t == 5 || t>=14 ? 0.0f : 0.3f, 6);
             g["type"] = t;
             if (t==14) g["contrast"]=1;
+            if (t>=27) {
+                g["contrast"]=1.6;
+                g["scale"]=t==32?83:t==33?15:t==35||t==36?42:6;
+            }
         }
         changed = true;
     }
@@ -295,15 +335,33 @@ void App::DrawSmartMaskEditor(DocView& v, Id material) {
         slider("Couverture", "amount", 0.5f, 0, 1, "%.2f");
         slider("Contraste", "contrast", 4, 0.5f, 20, "%.1f");
         slider("Bruit", "noise", 0.3f, 0, 1, "%.2f");
-        slider("Échelle", "scale", 6, 0.5f, 40, "%.1f");
+        slider("Échelle", "scale", 6, 0.5f, t>=32?160.f:40.f, "%.1f");
+        if (t>=37 && t<=39) {
+            slider("Humidité","moisture",.65f,0,1,"%.2f");
+            slider("Croissance","growth",.8f,0,1,"%.2f");
+        }
         slider("Graine", "seed", 0, 0, 65535, "%.0f");
         slider("Microdétail", "detailMix", 0, 0, 1, "%.2f");
         if (cg["detailMix"].F()>0) slider("Fréquence", "detailScale", 35, .1f, 500, "%.1f");
+        if (t==40 && ImGui::BeginCombo("Rôle",cg["role"].S("handle").c_str())) {
+            for (auto& role:studio::roles) if (ImGui::Selectable(role.name)) {g["role"]=role.name;changed=true;}
+            ImGui::EndCombo();
+        }
+        if (t==41) {
+            int k=cg["wearClass"].I(1)-1;
+            if (ImGui::Combo("Fonction",&k,"Prise en main\0Glissement\0Graisse\0Chaleur\0Exposition\0")) {g["wearClass"]=k+1;changed=true;}
+        }
+        if (t>=48 && t<=50) {
+            slider("Âge (ans)","years",12,0,120,"%.1f");
+            slider("Température","temperature",18,-40,70,"%.1f");
+            slider("Humidité","moisture",.7f,0,1,"%.2f");
+            slider("Lumière","light",.65f,0,1,"%.2f");
+        }
         if (t==22) {
             slider("Largeur (cm)","widthCm",1,.001f,100,"%.3f");
             slider("cm par unité source","unitToCm",100,.001f,1000,"%.3f");
         }
-        if (t==13 || t==21) slider("Longueur", "streakLength", 6, 1, 100, "%.1f");
+        if (t==13 || t==21 || t==23) slider("Longueur", "streakLength", 6, 1, 100, "%.1f");
         if (t == 8) {
             // Layer followed: another 3D layer (paint or material with a mask).
             const Id src = (Id)cg["source"].I(0);
@@ -350,7 +408,7 @@ void App::DrawSmartMaskEditor(DocView& v, Id material) {
                     mesh.partNames[idx].c_str() : mesh.materials[idx].name.c_str());
             }
         }
-        if (t == 2 || t == 3 || t == 13 || t==17 || t==21) {
+        if (t == 2 || t == 3 || t == 13 || t==17 || t==21 || t==23 || t==24 || (t>=37 && t<=39)) {
             int dir = cg["dir"].I(0);
             ImGui::SetNextItemWidth(-90 * dpi);
             if (ImGui::Combo("Direction", &dir, "Haut (+Y)\0Bas (-Y)\0+X\0-X\0+Z\0-Z\0")) { g["dir"] = dir; changed = true; }
@@ -387,6 +445,37 @@ const std::vector<Json>& App::SmartMaterials() {
     list.clear();
     // Mask types: 0 edge wear, 1 cavity dirt, 2 dust, 3 gradient, 4 occlusion, 5 noise, 6 thin parts, 7 full, 8 follows a layer.
     const Json full = Gen(7, 1, 4, 0, 6);
+    auto adaptive=[&](const char* id,Json stack) {
+        stack["preset"]=id; stack["family"]="morphology";
+        if (std::string_view(id)=="layered_skin") stack["finish"]=surface::LayeredSkin();
+        list.push_back(std::move(stack));
+    };
+    adaptive("adaptive_panels",Smart("Maintenance industrielle","Panneaux ajustés aux faces, fixations, joints et cordons détectés.",{
+        Lay("Tôle émaillée",{.108f,.172f,.204f},.39f,.48f,full,.5f),
+        Lay("Rainures des panneaux",{.014f,.024f,.03f},.59f,.42f,Gen(30,.58f,2,0,4),.39f),
+        Lay("Vis et évents",{.04f,.055f,.066f},.27f,.85f,Gen(31,.52f,1.8f,0,4),.54f),
+        Lay("Interfaces mécaniques",{.38f,.25f,.082f},.42f,.83f,Gen(29,.58f,2,0,6),.54f),
+        Lay("Joints",{.01f,.014f,.02f},.73f,0,Gen(28,.42f,2,0,8),.43f),
+        Lay("Cordons détectés",{.37f,.32f,.27f},.36f,.91f,Gen(27,.59f,1.3f,.04f,6),.6f)}));
+    adaptive("layered_skin",Smart("Peau multicouche","Derme vascularisé, tissu et pores suivant les courbures.",{
+        Lay("Derme",{.48f,.215f,.139f},.49f,0,full,.5f),
+        Lay("Capillaires",{.30f,.139f,.128f},.51f,0,Gen(34,.48f,1,0,4),.501f),
+        Lay("Tissu cutané",{.565f,.269f,.168f},.45f,0,Gen(35,.49f,1,.05f,32),.505f),
+        Lay("Pores",{.35f,.159f,.101f},.59f,0,Gen(32,.51f,1.3f,.04f,94),.494f)}));
+    adaptive("dermal_scales",Smart("Écailles orientées","Plaques orientées par la courbure et stries fines.",{
+        Lay("Interstices",{.009f,.025f,.03f},.61f,0,full,.46f),
+        Lay("Écailles",{.085f,.32f,.24f},.31f,.09f,Gen(33,.55f,1.6f,0,15),.53f),
+        Lay("Stries",{.18f,.41f,.275f},.43f,.05f,Gen(36,.28f,1.3f,.08f,66),.525f)}));
+    adaptive("fibrous_tissue",Smart("Tissu fibreux","Faisceaux suivant la courbure, trame transversale et veines.",{
+        Lay("Matrice",{.135f,.022f,.036f},.48f,0,full,.5f),
+        Lay("Trame",{.38f,.074f,.067f},.43f,0,Gen(35,.48f,1,.1f,18),.52f),
+        Lay("Faisceaux",{.61f,.22f,.13f},.37f,0,Gen(36,.38f,1.5f,.05f,52),.54f),
+        Lay("Veines",{.15f,.019f,.04f},.39f,0,Gen(34,.53f,1.1f,0,4),.535f)}));
+    adaptive("living_rock",Smart("Roche colonisée","Mousse, lichen et fructifications en relief selon exposition et humidité.",{
+        Lay("Substrat",{.094f,.074f,.068f},.83f,0,full,.5f),
+        Lay("Mousse",{.055f,.128f,.026f},.91f,0,Gen(37,.46f,3,.12f,7),.55f),
+        Lay("Lichen",{.316f,.32f,.115f},.8f,0,Gen(38,.38f,2.4f,.12f,9),.53f),
+        Lay("Champignons",{.59f,.225f,.073f},.46f,0,Gen(39,.54f,2,0,6),.61f)}));
     auto follow = [](int rel, int mode, float radius, float amount, float noise) {
         Json g = Gen(8, amount, 4, noise, 14);
         g["follow"] = rel;
@@ -450,6 +539,7 @@ const std::vector<Json>& App::SmartMaterials() {
                           Lay("Boue", {0.25f, 0.19f, 0.12f}, 0.95f, 0, Gen(3, 0.35f, 2.5f, 0.55f, 5, false, 1))}));
     list.push_back(Smart("Or patiné", "Or, creux assombris par la patine.",
                          {Lay("Or", {1.0f, 0.78f, 0.34f}, 0.22f, 1, full), Lay("Patine", {0.3f, 0.22f, 0.1f}, 0.7f, 0.6f, Gen(4, 0.45f, 3, 0.25f, 8))}));
+    for (const auto& recipe:surface::library) list.push_back(surface::Definition(recipe,42));
     // Library: next to the exe (package), the repository's library/smartmaterials (development builds)
     // and the user's %LOCALAPPDATA%\Shaderixel\SmartMaterials; same JSON format as Smart() above.
     const std::vector<std::string> dirs = SmartMaterialDirs();
@@ -463,7 +553,10 @@ const std::vector<Json>& App::SmartMaterials() {
             std::stringstream ss;
             ss << f.rdbuf();
             Json j;
-            if (Json::Parse(ss.str(), j) && j.Has("layers") && names.insert(j["name"].S()).second) list.push_back(j);
+            if (Json::Parse(ss.str(), j) && j.Has("layers") && names.insert(j["name"].S()).second) {
+                j["external"]=true;
+                list.push_back(j);
+            }
         }
     }
     return list;
@@ -709,6 +802,22 @@ void App::ApplySmartMaterial(DocView& v, const Json& def) {
             e.Commit();
         }
         last = mat;
+    }
+    if (last && def["finish"].IsObject()) {
+        Edit finish(*v.doc, v.history, "Finition de surface");
+        v.doc->S().inputs.sources["finish"]=def["finish"];
+        finish.Commit();
+    }
+    if (last && def["studio"].IsObject()) {
+        Edit settings(*v.doc,v.history,"Paramètres de production");
+        auto& state=v.doc->S();
+        state.inputs.sources["studio"]=def["studio"];
+        if (def["studio"]["semantics"].IsObject()) state.inputs.sources["semantics"]=def["studio"]["semantics"];
+        if (def["studio"].Has("pomScale")) {
+            state.pom={};state.pom.enabled=true;state.pom.scale=def["studio"]["pomScale"].F();
+            state.pom.minSteps=12;state.pom.maxSteps=56;
+        }
+        settings.Commit();
     }
     v.history.EndGroup();
     if (last) SelectMaterial(*v.doc, last);

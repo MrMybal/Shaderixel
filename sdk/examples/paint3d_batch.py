@@ -8,8 +8,70 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import struct
 import tempfile
 import time
+
+
+def corrected_companion(src,dst):
+    """Write a separate CV2 companion. Change only components outside [0,1] by <= 1e-6."""
+    buf=bytearray(src.read_bytes())
+    magic,n,triangles,flags=struct.unpack_from('<4I',buf)
+    if magic!=0x135295e or flags or not n or not triangles or len(buf)<16+40*n+12*triangles:
+        raise ValueError('Compagnon CV2 invalide')
+    result={'inputSHA256':hashlib.sha256(buf).hexdigest(),'tolerance':1e-6,'modified':0,'examples':[]}
+    for i in range(n*4):
+        offset=16+24*n+i*4
+        value=struct.unpack_from('<f',buf,offset)[0]
+        if 0<=value<=1:
+            continue
+        if not math.isfinite(value) or value< -1e-6 or value>1+1e-6:
+            raise ValueError(f"{src} / sommet {i//4} / {'RGBA'[i%4]} / {value!r}")
+        result['modified']+=1
+        if len(result['examples'])<32:
+            result['examples'].append(dict(vertex=i//4,channel='RGBA'[i%4],original=value))
+        struct.pack_into('<f',buf,offset,max(0.,min(1.,value)))
+    if result['modified']:
+        dst.parent.mkdir(parents=True,exist_ok=True)
+        with dst.open('xb') as handle:
+            handle.write(buf)
+        result['outputSHA256']=hashlib.sha256(buf).hexdigest()
+    return result
+
+
+def expand_intent(job):
+    """Turn a high-level request into a replayable batch without changing the caller's object."""
+    if 'mesh' not in job:
+        return dict(job)
+    item=dict(job)
+    mesh=Path(item.pop('mesh'))
+    item.setdefault('source',str(mesh))
+    item.setdefault('id',re.sub(r'[^a-zA-Z0-9_-]','_',mesh.stem))
+    item.setdefault('preserveUvs',False)
+    item.setdefault('analyze',{})
+    item.setdefault('project',True)
+    options={k:item.pop(k) for k in ('style','materials','age','environment','wear','unitToCm','frequency','growth','moisture') if k in item}
+    if 'generate' in item:
+        options.update(item.pop('generate'))
+    item['generate']=options
+    item.setdefault('bake',dict(kind='smart_masks',size=min(2048,item.get('resolution',1024))))
+    item.setdefault('review',dict(camera=dict(width=512,height=512),variants=[
+        dict(label='Studio',studio='softbox'),dict(label='Rasante',studio='grazing'),
+        dict(label='Path tracing',studio='softbox',renderer='pathtrace',samples=32,bounces=4)]))
+    item.setdefault('unreal',dict(materialOnly=True,detail=True,shareTextures=True))
+    return item
+
+
+def placement_plan(ids, seed):
+    if not isinstance(ids,list) or not ids or not all(isinstance(s,str) and re.fullmatch('[a-zA-Z0-9_-]{1,80}',s) for s in ids):
+        raise ValueError('Liste de placements non vide avec identifiants simples requise')
+    if len(set(s.lower() for s in ids))!=len(ids):
+        raise ValueError('Identifiants de placements dupliqués')
+    result=[]
+    for ident in ids:
+        h=hashlib.sha256(f'{seed}/{ident}'.encode()).digest()
+        result.append(dict(id=ident,VariationSeed=int.from_bytes(h[:2],'little'),Variation=round(.18+.55*h[2]/255,5)))
+    return result
 
 
 def installation():
@@ -79,6 +141,26 @@ class Worker:
             raise RuntimeError('Le processus ne confirme pas son isolation. Mettez Shaderixel à jour.')
         if status['busy']:
             raise RuntimeError(f"Éditeur occupé ({status['phase']})")
+        preflights=[]
+        candidates=job.get('steps',[])
+        if self.through is not None:
+            candidates=candidates[:self.through]
+        requests=[s.get('params',{}) for s in candidates if s.get('op')=='ice' and s.get('enabled',True)]
+        if 'ice' in job and self.through is None:
+            requests.append(job['ice'])
+        for entry in requests:
+            if entry.get('maskSource')!='cvmesh':
+                continue
+            args={k:entry[k] for k in ('companion','repairRoundoff','assetId','Scale','spanCm') if k in entry}
+            report=call('paint3d.ice_validate',**args)
+            log('ice-preflight',report=report)
+            if not report['valid']:
+                raise ValueError(report['code']+' — '+report['message'])
+            if job.get('saveCorrectedCompanion') and report['repaired']:
+                filename='Corrected/'+str(len(preflights))+'.cvmesh'
+                report['copy']=corrected_companion(Path(args['companion']),dest/filename)
+                report['copy']['path']=filename
+            preflights.append(report)
         log('import')
         options = dict(mesh='file',path=job['source'],name=job['id'],resolution=job.get('resolution',1024),
                        preserveUvs=job.get('preserveUvs',True))
@@ -90,6 +172,8 @@ class Worker:
         info = call('paint3d.info')
         run = dict(version=1,source=job['source'],seed=job['seed'],uv=info['uv'],steps=[],views=[],
                    mesh=info['mesh'],textureSets=info['textureSets'],udims=info['udims'],materials=info['materials'])
+        if preflights:
+            run["iceValidation"]=preflights
         layers = {}
         outputs = []
 
@@ -108,6 +192,9 @@ class Worker:
         def bake(spec):
             kind = spec.get('kind','smart_masks')
             call('paint3d.bake',action='start',**dict(spec,kind=kind))
+            return wait_bake(kind)
+
+        def wait_bake(kind):
             while True:
                 result = call('paint3d.bake',action='status',kind=kind)
                 log('bake',progress=result['progress'])
@@ -148,10 +235,18 @@ class Worker:
 
         def diagnose(op, args, folder):
             options=dict(args)
-            apply=options.pop('apply',True) if op=='reproject' else False
+            apply=options.pop('apply','selectionMask' not in options) if op=='reproject' else False
             result = call('paint3d.'+op,folder=str(dest/folder),**options)
             log('diagnostics',operation=op,covered=result['covered'],missed=result['missed'],
                 missRate=result['missRate'],overlaps=result['overlaps'],missing=result.get('missing',[]))
+            if result['degenerateTriangles']:
+                run.setdefault('warnings',[]).append(
+                    f"{op} — {result['degenerateTriangles']} triangles de surface UV nulle. "
+                    "Contrôlez le dépliage et la géométrie des petites faces avant livraison.")
+            if result['overlaps']:
+                run.setdefault('warnings',[]).append(
+                    f"{op} — {result['overlaps']} pixels UV se chevauchent. "
+                    "Pour des détails indépendants, utilisez autoUv et exportez le mesh avec ses nouveaux UV.")
             write(dest/folder/'report.json',relocate(result))
             outputs.append(folder+'/report.json')
             rules = job.get('validate',{})
@@ -183,12 +278,14 @@ class Worker:
                 add('mask',mask)
             if job.get('bake'):
                 add('bake',job['bake'])
+            if 'generate' in job:
+                add('generate',dict({'seed':job['seed']},**job['generate']))
             for item in job.get('layers',[]):
                 add('layer',item)
             for key in ('ice','pom','finish','environment'):
                 if key in job:
                     add(key,job[key])
-        elif set(job).intersection(('analyze','reproject','maps','corrections','layers','ice','pom','finish','environment','bake')):
+        elif set(job).intersection(('analyze','reproject','maps','corrections','layers','ice','pom','finish','environment','bake','generate')):
             raise ValueError('Utilisez steps ou les étapes abrégées séparément')
         steps = list(steps)
         if self.through is not None:
@@ -210,20 +307,88 @@ class Worker:
                 result=call('paint3d.import_maps',**args)
             elif op=='mask':
                 result=call('paint3d.mask',action='add',**args)
+            elif op=='generate':
+                plan=call('paint3d.generate',**dict(args,dryRun=True))
+                for metric in ('estimatedBCMiB','estimatedSurfaceMiB','texelsPerCm'):
+                    if metric in job.get('budget',{}) and plan[metric]>job['budget'][metric]:
+                        raise ValueError(f'{metric}={plan[metric]} dépasse le budget {job["budget"][metric]}')
+                if not call('paint3d.info')['smartMaps']['available'] and not args.get('dryRun'):
+                    bake(dict(kind='smart_masks',size=min(2048,options['resolution'])))
+                result=call('paint3d.generate',**args)
             elif op=='smart_material':
-                result=call('paint3d.smart_material',action='apply',name=args['name'])
+                result=call('paint3d.smart_material',action='apply',**dict({'seed':job['seed']},**args))
+                if result.get('baking'):
+                    wait_bake('smart_masks')
+            elif op in ('studio','semantics','vision','reference','review'):
+                params=dict(args)
+                if op=='studio':
+                    params.setdefault('seed',job['seed'])
+                    if params.get('profile')=='reference':
+                        if not run.get('profile'):
+                            raise ValueError('Étape reference requise avant ce profil')
+                        params['profile']=run['profile']
+                    if params.pop('useVision',False):
+                        model=run.get('vision')
+                        if not model or not model.get('assignments'):
+                            raise ValueError('Classification visuelle vérifiée requise')
+                        params.update({k:model[k] for k in ('fingerprint','planes','assignments')})
+                if op=='vision' and params.get('action') not in ('check','classify'):
+                    raise ValueError('Téléchargez le modèle explicitement dans Shaderixel avant le lot')
+                result=call('paint3d.'+op,**params)
+                if op=='vision':
+                    while result.get('running'):
+                        time.sleep(.4)
+                        result=call('paint3d.vision',action='poll')
+                    if params['action']=='classify':
+                        run['vision']=result
+                if op=='reference':
+                    run['profile']=result['profile']
+                if result.get('baking'):
+                    wait_bake('smart_masks')
+                name=f'{i:02d}-{op}.json'
+                write(dest/name,relocate(result))
+                outputs.append(name)
+            elif op=='semantic_views':
+                folder=f'{i:02d}-semantic_views'
+                result=call('paint3d.semantic_views',folder=str(dest/folder),**args)
+                outputs.append(folder+'/regions.json')
+                outputs.extend(f'{folder}/{kind}-{v}.png' for kind in ('ids','view') for v in range(4))
+            elif op=='growth':
+                folder=f'{i:02d}-growth'
+                params=dict({'seed':job['seed']},**args)
+                params['folder']=str(dest/folder)
+                result=call('paint3d.growth',**params)
+                if result.get('mesh'):
+                    outputs.extend([folder+'/Growth.obj',folder+'/Growth.mtl'])
+            elif op=='features':
+                result=call('paint3d.features',**args)
+                name=f'{i:02d}-features.json'
+                write(dest/name,result)
+                outputs.append(name)
+            elif op=='decal.scatter':
+                result=call(op,**args)
+            elif op=='fungi':
+                folder=f'{i:02d}-fungi'
+                params=dict({'seed':job['seed']},**args)
+                params['folder']=str(dest/folder)
+                result=call('paint3d.fungi',**params)
+                if result.get('mesh'):
+                    outputs.extend([folder+'/Fungi.obj',folder+'/Fungi.mtl'])
             elif op in ('ice','pom','finish','environment','camera','procedural'):
                 result=call('paint3d.'+op,**args)
             else:
                 raise ValueError(f'Étape inconnue {op}')
             run['steps'].append(dict(index=i,op=op,result=relocate(result)))
-        recipe = {k:v for k,v in job.items() if k not in ('analyze','reproject','maps','corrections','layers','ice','pom','finish','environment','bake')}
+        recipe = {k:v for k,v in job.items() if k not in ('analyze','reproject','maps','corrections','layers','ice','pom','finish','environment','bake','generate')}
         recipe['steps']=steps
         if job.get('project'):
             log('save')
             name=job['id']+'.sx3d'
             call('document.save',path=str(dest/name))
             outputs.append(name)
+            saved=call('paint3d.info')
+            run['resources']=saved.get('resources',{})
+            run['effectiveDiffusion']=saved.get('effectiveDiffusion',{})
         if 'preview' in job:
             log('preview')
             view(job['preview'],'preview')
@@ -249,11 +414,47 @@ class Worker:
                 run['comparisons']=compare_views(dest,run['views'][first:])
             for frame in range(count):
                 view(dict(defaults,yaw=defaults['yaw']+math.tau*frame/count),f'Rotation {frame+1}/{count}')
-        if run['views'] and 'review' in job:
+        if job.get('iceReview'):
+            info=call('paint3d.info')
+            if not (info.get('ice') or {}).get('enabled') or info['maskProfile']['maskSource']!='cvmesh':
+                raise ValueError('iceReview requiert une glace active avec compagnon .cvmesh')
+            args=dict(companion=info['sources']['masks']['source'],size=info['width'],Scale=info['ice']['Scale'],
+                      repairRoundoff=info['maskProfile'].get('validation',{}).get('repairRoundoff',False))
+            # Bounded pages keep tool responses small even for a damaged atlas.
+            results=[]
+            while True:
+                validation=call('paint3d.ice_validate',**args,offset=len(results),limit=12)
+                if not validation['valid']:
+                    raise ValueError(validation['message'])
+                page=validation['projection']
+                results.extend(page['conflicts'])
+                if not page.get('nextOffset') or len(results)>=96:
+                    break
+            page['conflicts']=results
+            write(dest/'conflicts.json',page)
+            outputs.append('conflicts.json')
+            run['iceReview']=dict(file='conflicts.json',total=page['conflictingTexels'],listed=len(results))
+            for channel,label in [(17,'Épaisseur'),(18,'Givre'),(2,'Rugosité'),(19,'Poids de diffusion')]:
+                view(dict(viewChannel=channel,width=720,height=520),label)
+            if results:
+                entry=max(results,key=lambda e:abs(e['faces'][0]['thicknessCm']-e['faces'][1]['thicknessCm']))
+                run['iceReview']['inspectedConflict']=entry['id']
+                for face in entry['faces']:
+                    view(dict(viewChannel=17,faces=[face['triangle']],width=480,height=360),
+                         f"Face {face['triangle']} · {face['thicknessCm']:.2f} cm")
+                    view(dict(viewChannel=20,faces=[face['triangle']],islands=True,width=480,height=360),
+                         f"Îlot {face['island']}")
+            if not any(row['op']=='analyze' and row['result']['size']==2048 for row in run['steps']):
+                diagnose('analyze',{'size':2048},'uv-2k')
+        if run['views'] and ('review' in job or job.get('iceReview')):
             contact_sheet(dest/'review.html',job['id'],run['views'],run.get('comparisons',[]))
         if 'unreal' in job:
             log('export')
-            result = call('paint3d.export_unreal',folder=str(dest/'Unreal'),**job['unreal'])
+            export=dict(job['unreal'])
+            if 'placements' in job:
+                export.update(detail=True,shareTextures=True)
+                write(dest/'placements.json',placement_plan(job['placements'],job['seed']))
+            result = call('paint3d.export_unreal',folder=str(dest/'Unreal'),**export)
             path = Path(result['manifest'])
             manifest=relocate(json.loads(path.read_text('utf-8')))
             if job.get('project'):
@@ -275,6 +476,22 @@ class Worker:
             data=call('paint3d.export_gltf',folder=str(dest/'Model'),**job['gltf'])
             outputs.append('Model/Model.gltf')
             run['gltf']=relocate(data)
+        if 'placements' in job and 'unreal' not in job:
+            raise ValueError('Les placements nécessitent un export Unreal')
+        if 'unrealReference' in job:
+            from surface_tools import compare
+            if not run['views']:
+                raise ValueError('Comparaison Unreal sans vue de référence Shaderixel')
+            view_name=run['views'][0]['file']
+            diff=compare(job['unrealReference'], dest/view_name, dest)
+            diff['candidate']=view_name
+            run['unrealComparison']=diff
+            outputs.append('difference.png')
+        if 'audit' in job:
+            if 'unreal' not in job:
+                raise ValueError('Le contrôle des cartes nécessite un export Unreal')
+            from surface_tools import audit_material
+            run['audit']=audit_material(dest/'Unreal',**job['audit'])
         if not outputs:
             raise ValueError('Choisissez au moins une sortie')
         run['files']={}
@@ -358,6 +575,9 @@ def run(app, jobs, out, retry, through=None):
             previous[entry['id']] = entry['state']
     elif journal.exists():
         raise ValueError('Journal existant. Utilisez --retry-failed ou un nouveau répertoire.')
+    if isinstance(jobs,dict):
+        jobs=[jobs]
+    jobs=[expand_intent(j) for j in jobs]
     ids = [row['id'] for row in jobs]
     if len(set(i.lower() for i in ids)) != len(jobs) or any(not re.fullmatch('[a-zA-Z0-9_-]{1,100}',i) for i in ids):
         raise ValueError('Identifiants uniques requis (lettres, chiffres, tiret, soulignement)')

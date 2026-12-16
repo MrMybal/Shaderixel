@@ -43,6 +43,7 @@ struct FShaderixelMaterialSettings
 	FString Parent;                // material to instance ("" = the plugin's M_ShaderixelPBR2)
 	bool bTiledPom = false;
 	bool bSurface = false;
+	bool bDetail = false;
 	bool bSubsurface = false;
 	bool bTwoSided = false;
 	TMap<FString, float> Scalars;  // EmissiveStrength...
@@ -93,7 +94,7 @@ private:
 	UTexture* ImportOrReimport(const FShaderixelOutput& Out, bool& bCreated);
 	UMaterialInterface* EnsureMaterialInstance(const FString& PackagePath, const FString& Name, const TMap<FString, UTexture*>& Textures,
 		const FShaderixelMaterialSettings* Settings = nullptr);
-	class UMaterial* EnsureMasterMaterial(const TMap<FString, UTexture*>& Textures, bool bTiledPom = false, bool bSurface = false, bool bSubsurface = false);
+	class UMaterial* EnsureMasterMaterial(const TMap<FString, UTexture*>& Textures, bool bTiledPom = false, bool bSurface = false, bool bSubsurface = false, bool bDetail = false);
 	FString FindExecutable() const;
 	// Material description: textures and material instance in PackagePath (0 textures: nullptr).
 	UMaterialInterface* ImportMaterialDescription(const TSharedPtr<class FJsonObject>& Desc, const FString& Dir, const FString& PackagePath, int32& NumTextures);

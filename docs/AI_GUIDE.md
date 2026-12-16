@@ -5,10 +5,23 @@ checks the operation registry. Check `busy`, `phase` and `progress` even if
 `ready` is true. Read `paint3d.info` for the available embedded maps, source
 material, mask IDs, smart maps and ice profile. Import explicit PNGs or the
 single GLB slot with `paint3d.import_maps`. A standalone normal requires
-`normalConvention`. Use `paint3d.mask` for reversible roughness corrections,
+`normalConvention`. Use `paint3d.mask` for reversible PBR and optical adjustments,
 `paint3d.generator` for geometry-driven fill masks and `paint3d.mask_preview`
 for a private PNG. Do not infer thickness from missing vertex colors. For
 `paint3d.ice`, identify the RGBA data source and the uniform scale explicitly.
+Run `paint3d.ice_validate` with an absolute `companion` path to check CV2 data
+before importing a GLB. Inspect `valid`, `code` and per-channel extrema and indices.
+Use `project=true` to check geometry and UVs, then `size=4096` for conflicting
+mask samples. Use `projection.nextOffset` for paging. Explicit `repairRoundoff=true`
+only clamps errors up to 1e-6 in memory. Report UV overlaps independently.
+Use `paint3d.preview` with `faces` and optional `islands=true` to inspect triangles.
+Raster inspection channels 17 through 20 show thickness, frost, scattering weights
+and a UV checker. Read `effectiveDiffusion` for the renderer-specific source.
+Use `diffusionSource=ice` to override finish scattering, including on GPU rays.
+On reopen, consult `resources` to distinguish stored pixels from the GLB payload.
+For edited geometry with unchanged UVs, compare to `beforeMesh` with `paint3d.analyze`.
+For a local reprojection, provide `selectionMask` and `baselineFolder`, check
+`local` for misses, overlap and protected pixels, then review the maps before import.
 For a new UV layout, inspect the target with `paint3d.analyze`, then use
 `paint3d.reproject` in a new directory. Check covered pixels, missRate and
 overlaps before passing the returned maps to `paint3d.import_maps`. Use
@@ -17,10 +30,80 @@ for a visible-surface paint layer. Configure `paint3d.finish` and compare
 `paint3d.preview` camera settings across views. Use `studio` for repeatable lighting. Raster previews accept
 `supersample` from 1 to 4 per axis. Path tracing supports coat, thin film, frost,
 single scattering, refraction and Beer-Lambert attenuation in closed geometry.
-Set `unitToCm` for the source units. POM, decals and anisotropy are raster only.
+Set `unitToCm` for the source units. GPU project previews support POM and up to
+32 mesh or projected decals. Set `parallax=false` for a matched baseline.
+Anisotropy, depth-buffer offsets and the main-light POM shadow remain raster features.
+Relief changes UV intersections and leaves triangle silhouettes unchanged.
+
+Plan generation with `paint3d.generate` and `dryRun=true`. Inspect assignments,
+estimatedSurfaceMiB, estimatedBCMiB and texelsPerCm. Pass one preset ID in
+`materials` to cover the mesh, or one per slot in source order. Without a list,
+slot names are matched to preset IDs, with a fallback from `style`. Supply
+`seed`, `environment` and `wear` in [0,1] or `age` in years. Explicit wear wins.
+Check `paint3d.bake` smart_masks status before rendering worn layers.
+New generators include runoff, moisture, polish and flake. Bake unique UVs
+for independent wear. When reprojecting several source materials, supply
+`sourceFolder` with files like `slot-0.1001.baseColor.png`, `slot-1.1002.orm.png`
+and an explicit `normalConvention` for external normals. Each source tile
+needs the same map roles. Import the returned maps together.
+
+On imported masks, `delta` adjusts roughness. `baseColorDelta` and
+`emissiveDelta` take three sRGB offsets. Use `normalStrength`, `aoDelta`,
+`metallicDelta`, `heightDelta`, `coatDelta`, `scatterDelta` and `transmissionDelta`
+for the other channels. Keep the original .sx3d for reversible corrections.
+Optical deltas are delivered separately for custom Unreal parents.
+For procedural variation, set `detail=true` on `paint3d.export_unreal`
+and configure `detailScale`, `variation` and `variationSeed`.
+See sdk/examples/Paint3DBatch.md for automated generation, sheet and QA tools.
 
 Use `paint3d.smart_material` with `action=list` for presets and zero-based
-part, slot and vertex channel indices. Use `action=apply` with a preset name.
+part, slot and vertex channel indices. Use `action=describe` for the full recipe and `action=apply` with a preset name.
+Use `paint3d.semantics` to page through connected parts. Set `planes=true`
+to separate planar patches. IDs start at 1. Treat name and shape scores as
+heuristics. Optional `paint3d.vision` uses local Ollama. Only call `action=pull`
+on explicit request. Model weights are external. For `action=classify`, use
+the same partition, then poll while running. Inspect uncertain labels and
+review assignments. For external masks or local SAM 3, export paired views
+with `paint3d.semantic_views` and see sdk/examples/Paint3DBatch.md.
+
+Hybrid recognition is opt-in. Check CLI capability `paint3dHybrid=1`.
+Send `{"action":"classify","variant":"8b","hybrid":true,"context":"auto","limit":12}`
+to `paint3d.vision` for geometry, localized close-ups and cross-checks.
+Context accepts `auto`, `industrial`, `organic` or `mixed`. Review `groups` for
+the model's `visualRole`, the resolved `role`, its `reason` and the visible
+`members`. The model sees measured hints. Scores reflect heuristic support,
+not calibrated probabilities. `copies` can include parts outside this page.
+The same fingerprint and review rules apply. Omit `hybrid` to keep classic
+four-view classification. Native semantics never calls Ollama.
+
+Pass the same fingerprint, planes and reviewed assignments to `paint3d.studio`
+in semantic mode with dryRun first. Other modes are hatches (height channel
+and POM), vascular, ecosystem, biomech and collection. Reuse a profile from
+`paint3d.reference` across assets. Roughness and metallic need calibration.
+Each application adds layers. Use a fresh project or undo before varying age.
+Wait for any smart_masks bake before `paint3d.review`. Findings are suggestions
+and can include false positives. Use `paint3d.growth` for separate OBJ/MTL
+geometry. For procedural markings, use sign instead of path in `decal.scatter`.
+
+Use `paint3d.features` to inspect plane, crease and contact candidates. Welds are
+estimates from names, concavity and near-contact. For automatic decals send
+`decal.scatter` an absolute image or preset path, count, height and optionally
+facing and part. Review the placements with `dryRun=true` before applying.
+The operation skips unsuitable patches and returns the actual number placed.
+
+The morphology presets are `adaptive_panels`, `layered_skin`, `dermal_scales`,
+`fibrous_tissue` and `living_rock`. Use a single preset in `paint3d.generate`
+or apply through `paint3d.smart_material`. Use a square UV atlas up to 4096,
+a seed, and a relative frequency. Inspect the returned material IDs with
+`paint3d.mask_preview`. Generators include weld, joint, assembly, panels,
+technical, pores, scales, veins, tissue, fibers, moss, lichen and fungi.
+Bake smart maps first for the last three, or wait for the preset's bake.
+Control growth and moisture in [0,1]. For separate geometry, `paint3d.fungi`
+writes an OBJ and MTL under a new absolute folder in source units. Test
+density with dryRun first. Normalized size controls the tallest cap.
+The layered_skin finish uses epidermisCm, dermisCm, melanin, blood and
+depthCm. Set unitToCm for closed volumes. GPU previews use layered transport.
+The Unreal manifest stores skinProfile and warns about single-profile SSS.
 Bake smart maps before rust, corrosion or curvature. For rain and deposition
 use `direction` towards the source. Preserve separate UV islands for distinct masks.
 Call `paint3d.procedural` with no arguments to create a sample six-channel
@@ -28,7 +111,8 @@ material. Read the graph back with its `material` ID. Send ordered `nodes`
 with unique IDs, library effects or reviewed inline Slang and upstream `inputs`.
 The optional `height` names the output node. Change `pbr` separately to keep the graph.
 The library includes sx_industrial, sx_ridged, sx_distance, sx_flood,
-sx_slope_blur, sx_warp and sx_height_pbr. Inspect the Unreal delivery report for baked and unsupported
+sx_slope_blur, sx_warp, sx_surface, sx_height_mix, sx_detile and sx_height_pbr.
+Use `pbr.heightRange` to set the height amplitude independently of the normal. Inspect the Unreal delivery report for baked and unsupported
 features. Use `paint3d.export_gltf` for a complete mesh package and
 `paint3d.export` for Unity texture sets. Reproducible recipes, contact sheets
 and Unreal verification are documented in `SDK/examples/Paint3DBatch.md`.

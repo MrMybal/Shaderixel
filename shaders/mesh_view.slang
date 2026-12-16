@@ -4,6 +4,7 @@
 // read as their visual (sRGB-encoded) value so a 50% gray means 0.5.
 #include "env_common.slang"
 #include "mesh_opacity.slang"
+#include "mesh_skin.slang"
 
 cbuffer View : register(b1)
 {
@@ -25,7 +26,7 @@ cbuffer View : register(b1)
     float4 gXCol[4];              // color x intensity
     float4 gPom;
     float4 gDecals[32 * 7];
-    float4 gIceParams, gIceTint, gFinish, gRelief, gScatter, gOptics, gAbsorption;
+    float4 gIceParams, gIceTint, gFinish, gRelief, gScatter, gOptics, gAbsorption, gSkin;
 };
 
 float3 Aces(float3 x)
@@ -46,6 +47,7 @@ Texture2D<float4> gHeight : register(t6);
 // vertically (level k is (W>>k) x (H>>k), H = W/2), sampled by roughness.
 Texture2D<float4> gEnv : register(t7);
 Texture2D<float4> gMaps : register(t8);      // baked mesh maps (R occlusion)
+Texture2D<float4> gSurfaceOptics : register(t12);
 Texture2D<float4> gExtra : register(t10);
 Texture2D<float4> gDecalAtlas : register(t11);
 Texture2D<float> gShadowMap : register(t9);
@@ -141,133 +143,7 @@ float3 Env(float3 d, float lod)
     return EnvSample(gEnv, d, lod, gEnvRotation) * gEnvIntensity;
 }
 
-// Coordinates are clamped to texel centres individually at both levels.
-// Coarser levels are stacked vertically, next to the full-resolution tile.
-float4 TileLevel(float2 origin, float2 uv, float extent, float size, float2 invAtlas)
-{
-    float2 mip = size >= extent ? float2(0,0) : float2(extent, extent - 2.0 * size);
-    float2 pixel = clamp(uv * size, 0.5, size - 0.5);
-    return gDecalAtlas.SampleLevel(sLinearClamp, (origin + mip + pixel) * invAtlas, 0);
-}
-
-float4 DecalMap(float tile, float cols, float2 uv, float2 invAtlas, float extent, float lod)
-{
-    float row = floor(tile / cols);
-    float2 origin = float2(1.5 * (tile - cols * row), row) * extent;
-    float level = clamp(lod, 0.0, log2(extent));
-    float size = round(extent * exp2(-floor(level)));
-    float4 a = TileLevel(origin, uv, extent, size, invAtlas);
-    if (frac(level) < 0.001 || size <= 1.0) return a;
-    return lerp(a, TileLevel(origin, uv, extent, size * 0.5, invAtlas), frac(level));
-}
-
-float MaterialHeight(float2 uv)
-{
-    if (!(gFlags & 512)) return Data(gHeight, uv, 0.5).r;
-    return (gFlags & 1024) ? gHeight.SampleLevel(sLinearWrap, uv, 0).r : gHeight.SampleLevel(sLinearClamp, uv, 0).r;
-}
-
-float2 PomUV(float2 uv, float3 eye, float2 dx, float2 dy, float3 px, float3 py,
-             float4 settings, float cols, float2 span, float extent, out float visibility, out float travel)
-{
-    travel = 0;
-    visibility = 1;
-    float scale = settings.x, minSteps = settings.y, maxSteps = settings.z;
-    float2 textureSize = float2(extent, extent);
-    float lastMip = log2(extent);
-    if (settings.w < 0) {
-        uint sw, sh;
-        gHeight.GetDimensions(sw, sh);
-        textureSize = float2(sw, sh);
-        lastMip = 0.0;
-    }
-    // The same partial derivatives work for mesh UVs and a decal projector.
-    // Reconstruct the UV frame before doing any divergent texture fetches.
-    float det = dx.x * dy.y - dx.y * dy.x;
-    float3 tangent = (px * dy.y - py * dx.y) * sign(det);
-    float3 bitangent = (py * dx.x - px * dy.x) * sign(det);
-    float3 plane = cross(px, py);
-    float3 lengths = float3(dot(tangent,tangent), dot(bitangent,bitangent), dot(plane,plane));
-    if (min(lengths.x, min(lengths.y, lengths.z)) < 1e-28 || scale <= 0.0) return uv;
-    float3 view = float3(dot(tangent, eye), dot(bitangent, eye), abs(dot(plane, eye))) * rsqrt(lengths);
-    float cosine = saturate(view.z);
-    float2 ray = view.xy * (scale * smoothstep(0.01, 0.095, cosine) / max(cosine, 0.095));
-    float excursion = length(ray);
-    ray *= min(1.0, 0.125 / max(excursion, 1e-6));
-    float footprint = max(length(dx), length(dy));
-    float pixels = length(ray) / max(footprint, 1e-6);
-    float metric = sqrt(length(plane)/max(abs(det),1e-14));
-    float pathScale = metric * scale * smoothstep(.01,.095,cosine)/max(cosine,.095);
-    if (pixels <= 0.25) {
-        float h = settings.w < 0 ? MaterialHeight(uv) : DecalMap(settings.w,cols,uv,span,extent,0).r;
-        travel = (.5-h)*pathScale;
-        if (gRelief.w<=0) return uv;
-    }
-    ray *= smoothstep(0.25, 1.25, pixels);
-    // Centre the relief on middle grey. Bound the ray before traversal so a
-    // projected decal cannot sample a neighbouring atlas cell or wrap its UVs.
-    float2 room = max(min(uv, 1.0 - uv) - footprint * 0.5, 0.0);
-    float2 guard = room / max(abs(ray) * 0.5, 1e-6);
-    if (settings.w >= 0 || !(gFlags & 1024)) ray *= saturate(min(guard.x, guard.y));
-    // Use the same height footprint for the entire ray. When the budget would
-    // skip texels, filter the height field rather than skipping narrow crests.
-    float traceTexels = length(ray * textureSize);
-    float pixelTexels = max(length(dx * textureSize), length(dy * textureSize));
-    float filterWidth = max(1.0, max(pixelTexels, 1.5 * traceTexels / maxSteps));
-    float traceMip = min(lastMip, log2(filterWidth));
-    int steps = (int)ceil(clamp(1.5 * traceTexels / filterWidth, minSteps, maxSteps));
-    float invSteps = rcp((float)steps);
-    float2 start = uv + 0.5 * ray;
-    float lo = 0.0, hi = 1.0;
-    float below = 0.0, above = 1.0;
-    [loop] for (int k = 0; k <= steps; ++k)
-    {
-        float t = (float)k * invSteps;
-        float2 at = start - ray * t;
-        float h = settings.w < 0 ? MaterialHeight(at) : DecalMap(settings.w, cols, at, span, extent, traceMip).r;
-        float delta = t + h - 1.0;
-        if (delta >= 0.0 || k == steps) { hi = t; above = delta; break; }
-        lo = t;
-        below = delta;
-    }
-    // Safeguarded secant for steep edges, with bisection if the bracket stalls.
-    // Terminate when either the contact residual or projected interval is tiny.
-    [loop] for (int r = 0; r < 5; ++r)
-    {
-        if (hi - lo <= 0.04 / max(pixels, 1.0) || min(-below, above) < 1e-5) break;
-        float ratio = clamp(-below / max(above - below, 1e-7), 0.15, 0.85);
-        float mid = lerp(lo, hi, (r & 1) == 0 ? ratio : 0.5);
-        float2 at = start - ray * mid;
-        float h = settings.w < 0 ? MaterialHeight(at) : DecalMap(settings.w, cols, at, span, extent, traceMip).r;
-        float delta = mid + h - 1.0;
-        if (delta < 0.0) { lo = mid; below = delta; }
-        else { hi = mid; above = delta; }
-    }
-    float hit = lerp(lo, hi, saturate(-below / max(above - below, 1e-7)));
-    float2 contact = start-ray*hit;
-    travel = (hit-.5)*pathScale;
-    if (gRelief.w>0 && hit>0.001) {
-        float3 l = normalize(gLightDir.xyz);
-        float3 light = float3(dot(tangent,l),dot(bitangent,l),dot(plane,l)*sign(dot(plane,eye))) * rsqrt(lengths);
-        if (light.z>0.05) {
-            float2 slope = light.xy*scale/light.z;
-            float obstruction = 0;
-            int taps=int(clamp(ceil(length(slope*textureSize)*hit/filterWidth),6.0,min(maxSteps,48.0)));
-            [loop] for (int j=1;j<=taps;++j) {
-                float u=float(j)/taps;
-                float rise=hit*u*(.42+.58*u);
-                float2 at = contact + slope*rise;
-                if ((settings.w>=0 || !(gFlags&1024)) && (any(at<0) || any(at>1))) break;
-                float h = settings.w<0 ? MaterialHeight(at) : DecalMap(settings.w,cols,at,span,extent,traceMip).r;
-                float bias=.002+.003*min(filterWidth,3.0);
-                obstruction=max(obstruction,(h-(1-hit+rise)-bias)/(.008+.22*rise));
-                if (obstruction>=1) break;
-            }
-            visibility = 1-gRelief.w*saturate(obstruction)*smoothstep(0.05,0.18,light.z);
-        }
-    }
-    return contact;
-}
+#include "mesh_relief.slang"
 
 float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Depth) : SV_Target0
 {
@@ -278,7 +154,20 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Dept
 
     float3 base = float3(0.55, 0.55, 0.58);
     int inspection = (int)(gViewMode + 0.5);
-    if (inspection >= 12) {
+    if (inspection==17) {
+        float a=(gFlags&4096) ? gExtra.SampleLevel(sLinearClamp,i.uv,0).a : 0;
+        return float4((a*a).xxx,1);
+    }
+    if (inspection==20) {
+        float2 p=i.uv*32;
+        float2 width=max(fwidth(p),.00001);
+        float2 d=min(frac(p),1-frac(p));
+        float lines=saturate(min(d.x/width.x,d.y/width.y));
+        float check=abs(frac(floor(p.x)*.5)*2-frac(floor(p.y)*.5)*2);
+        float shade=lerp(lerp(.18,.85,check),.5,saturate(max(width.x,width.y)-.25));
+        return float4(lerp(float3(.025,.065,.09),shade.xxx,lines),1);
+    }
+    if (inspection>=12 && inspection<=16) {
         float fallback = inspection == 12 ? 1.0 : 0.0;
         float value = (gFlags & 256) ? Data(gExtra, i.uv, fallback.xxx).r : fallback;
         return float4(value.xxx, 1);
@@ -378,17 +267,20 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Dept
         float4 clip=mul(gViewProj,float4(i.world-v*travel,1));
         if (clip.w>1e-6) outDepth=saturate(clip.z/clip.w);
     }
-    if (inspection==0 && (gRelief.y>0 || gRelief.z>0)) {
+    float frostView=0;
+    if ((inspection==0 || inspection==18) && (gRelief.y>0 || gRelief.z>0)) {
         float3 p = i.world*192;
         float amp = exp2(-max(length(dp1),length(dp2))*192);
         float3 grain = sin(p.zxy+sin(p.yzx*1.72))*amp;
         n=normalize(n + (grain-n*dot(n,grain))*gRelief.y*.35);
         float frost = saturate(gRelief.z*(.8+.2*grain.x));
+        frostView=frost;
         base=lerp(base,float3(.75,.85,.96),frost);
         rough=lerp(rough,.84,frost);
         metal*=1-frost;
     }
     rough = clamp(rough, 0.03, 1.0);
+    if (gSkin.x>0) base*=lerp(1.0,SkinTint(gSkin),1-metal);
     float3 diffColor = base * (1.0 - metal);
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), base, metal);
 
@@ -427,18 +319,22 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Dept
     }
     for (uint xi = 0; xi < min(gOpts.z, 4u); ++xi)
         col += Shade(n, v, normalize(gXDir[xi].xyz), gXCol[xi].rgb, diffColor, f0, rough, fiber);
-    if (gFinish.x>0) {
+    float3 localOptics = (gFlags & 8192) ? (gSurfaceOptics.SampleLevel(sLinearWrap,uv,0).rgb*255-128)/127 : float3(0);
+    float coatWeight=saturate(gFinish.x+localOptics.r);
+    float transmissionWeight=saturate(gOptics.x+localOptics.g);
+    float diffusionWeight=saturate(gIceParams.x+localOptics.b);
+    if (coatWeight>0) {
         float cr = clamp(gFinish.y,0.03,1);
         float fresnel = .04+.96*pow(1-NdotV,5);
         float3 reflection = (gFlags&128) ? Env(r,sqrt(cr)*5) : Sky(r);
         float3 coat = Shade(n,v,normalize(gLightDir.xyz),gLightCol.rgb,0.0,0.04,cr,0.0)*shadow;
-        col = col*(1-gFinish.x*fresnel)+gFinish.x*(coat+reflection*fresnel*ao);
+        col = col*(1-coatWeight*fresnel)+coatWeight*(coat+reflection*fresnel*ao);
     }
     col += emissive;
     int vmode = (int)(gViewMode + 0.5);
     // Opaque transmission approximation for the raster preview only. Alpha
     // encodes sqrt(thickness / span), not coverage or direct transmittance.
-    if (gOptics.x>0 && vmode==0) {
+    if (transmissionWeight>0 && vmode==0) {
         float eta=clamp(gOptics.y,1.0,2.8);
         float3 ray=refract(-v,n,rcp(eta));
         float distanceCm=gScatter.x/max(abs(dot(ray,n)),.1);
@@ -447,9 +343,10 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Dept
         float F=lerp(edge*edge,1.0,pow(1-saturate(dot(n,v)),5));
         float3 transmitted=(gFlags&128)?Env(ray,rough*5):lerp(Sky(ray),Sky(-n),rough);
         float3 reflected=(gFlags&128)?Env(r,rough*5):Sky(r);
-        col=lerp(col,lerp(transmitted*attenuation,reflected,F),saturate(gOptics.x));
+        col=lerp(col,lerp(transmitted*attenuation,reflected,F),transmissionWeight);
     }
-    if (gIceParams.x > 0.0 && vmode == 0)
+    if (vmode==18) return float4(frostView.xxx,1);
+    if ((diffusionWeight>0.0 && vmode==0) || vmode==19)
     {
         float thickness = gScatter.x;
         if (gFlags&4096) {
@@ -458,7 +355,9 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Dept
         }
         float3 scatterTint=clamp(gIceTint.rgb,0.0,1.0);
         float3 penetration=max(.001,gIceParams.y*(.35+.65*scatterTint));
-        float3 weight=saturate(gIceParams.x)*exp(-thickness/penetration)*scatterTint;
+        float3 weight=diffusionWeight*exp(-thickness/penetration)*scatterTint;
+        if (gSkin.x>0) weight=diffusionWeight*scatterTint*SkinDiffusion(gSkin,thickness,gIceParams.y);
+        if (vmode==19) return float4(weight,1);
         float nl=dot(n,normalize(gLightDir.xyz));
         float wrap=saturate((nl+.42)/1.42)-saturate(nl);
         float back=pow(saturate(-nl),1.5);

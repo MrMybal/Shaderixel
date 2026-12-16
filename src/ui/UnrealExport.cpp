@@ -4,6 +4,7 @@
 // with the right settings, a material instance and the static mesh with it.
 // The settings travel with the project (.sx3d meta "unreal").
 #include "ui/App.h"
+#include "ui/IceInspection.h"
 #include "ui/DecalPackage.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
@@ -81,14 +82,16 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
     mat["asset"] = "MI_" + name;
     mat["parent"] = u["parent"].S(); // empty selects the plugin parent on import
     const Json& f=inputs.sources["finish"];
-    const bool extended=f.IsObject() && u["parent"].S().empty();
+    const bool detail=u["detail"].B() || f["microRelief"].F()>0 || u.Has("variation") || u.Has("detailScale") || u.Has("variationSeed");
+    const bool extended=(f.IsObject() || detail) && u["parent"].S().empty();
     const bool subsurface=scattering || (extended && f["scatter"].F()>0);
     std::string standard = scattering ? "M_ShaderixelIce" : !pom.enabled ? "M_ShaderixelPBR2" :
                            uv.outside ? "M_ShaderixelPBR_POM_Tiled" : "M_ShaderixelPBR_POM_HQ";
     if (extended) {
         standard = scattering ? "M_ShaderixelSurface1_Mask" : subsurface ? "M_ShaderixelSurface1_SSS" : "M_ShaderixelSurface1_Coat";
         if (pom.enabled) standard+=uv.outside?"_Tiled":"_POM";
-        mat["surfaceVersion"]=1;
+        if (detail) standard.replace(standard.find("Surface1"),8,"Surface2");
+        mat["surfaceVersion"]=detail?2:1;
         mat["shadingModel"]=subsurface?"Subsurface":"ClearCoat";
     }
     mat["defaultParent"] = std::string("/Game/Shaderixel/") + standard + "." + standard;
@@ -118,12 +121,14 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
         for (auto k : {"ScatterStrength","DepthCm","Scale"}) scalars[k] = ice[k];
         scalars["SpanCm"] = inputs.profile["spanCm"];
         m["ice"] = ice;
+        m["effectiveDiffusion"]=iceqa::Effective(inputs)["unreal"];
+        if (iceqa::UseFinish(inputs)) m["warnings"].Push("La finition fournit la profondeur, la force et la teinte. La glace fournit l’épaisseur.");
         m["warnings"].Push("Diffusion raster approximative. Scale correspond à une échelle uniforme. Les mips autorisés ne mesurent pas la résidence GPU.");
     }
     Json report=Json::Object();
     for (auto k:{"baked","dynamic","ignored","unverified"}) report[k]=Json::Array();
     report["baked"].Push("PBR channels");
-    if (!inputs.corrections.empty()) report["baked"].Push("roughness masks");
+    if (!inputs.corrections.empty()) report["baked"].Push("PBR masks");
     if (std::ranges::any_of(d.S().layers,[](const auto& layer){return !layer.generator.empty();})) report["baked"].Push("smart masks");
     bool procedural=false, triplanar=false;
     for (auto& layer:d.S().layers) if (!layer.projection.empty()) {
@@ -133,6 +138,10 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
     }
     if (triplanar) report["baked"].Push("triplanar");
     if (procedural) report["baked"].Push("procedural PBR channels");
+    if (f["preset"].S()=="layered_skin") {
+        mat["skinProfile"]=f;
+        report["ignored"].Push("Layered skin diffusion and pigmentation require a custom shader. Standard parent uses single-profile SSS.");
+    }
     if (f["transmission"].F()>0) report["ignored"].Push("refraction and volume absorption on opaque parent");
     if (pom.enabled && f["depthOffset"].B(true)) report["ignored"].Push("viewport POM depth buffer offset");
     if (extended) {
@@ -140,7 +149,7 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
         scalars["Iridescence"]=f["iridescence"].F();
         scalars["Frost"]=f["frost"].F();
         if (subsurface) {
-            if (f.Has("scatter")) {
+            if (iceqa::UseFinish(inputs)) {
                 scalars["ScatterStrength"]=f["scatter"];
                 scalars["DepthCm"]=f["depthCm"].F(1);
                 if (f.Has("tint")) mat["vectors"]["TransmissionTint"]=f["tint"];
@@ -153,7 +162,13 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
             scalars["CoatRoughness"]=f["coatRoughness"].F(.14f);
             scalars["Anisotropy"]=f["anisotropy"].F();
         }
-        if (f["microRelief"].F()) report["ignored"].Push("raster microrelief");
+        if (detail) {
+            scalars["MicroRelief"]=f["microRelief"].F();
+            scalars["DetailScale"]=u["detailScale"].F(192);
+            scalars["Variation"]=u["variation"].F();
+            scalars["VariationSeed"]=u["variationSeed"].I();
+            report["unverified"].Push("UV microdetail differs from object-space preview");
+        }
         if (pom.enabled) scalars["POMSelfShadow"]=f["selfShadow"].F();
         else if (f["selfShadow"].F()) report["ignored"].Push("POM disabled");
     } else if (f.IsObject()) report["ignored"].Push("finish on custom parent");
@@ -190,6 +205,15 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
             Status("Écriture du masque de glace impossible");
             return "";
         }
+    }
+    if (inputs.optics) {
+        const auto file="T_"+name+"_Optics.png";
+        if (!decalio::Write(Utf8Path(folder+"/"+file),inputs.optics->data(),inputs.optics->size())) {
+            Status("Écriture des corrections optiques impossible");return "";
+        }
+        m["opticalAdjustments"]["file"]=file;
+        m["opticalAdjustments"]["encoding"]="RGB coat/transmission/scatter, linear (byte - 128) / 127";
+        report["ignored"].Push("Local optical corrections supplied separately for custom parents");
     }
     add("Normal", false, "Normalmap", "Normal");
     add("ORM", false, "Masks", "ORM");

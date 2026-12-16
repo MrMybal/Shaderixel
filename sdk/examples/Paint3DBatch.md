@@ -2,6 +2,151 @@
 
 Le script `paint3d_batch.py` utilise Python 3 et sa bibliothèque standard. Il lit les reçus CyInstaller, vérifie la capacité `paint3dBatch` du CLI et lance le Shaderixel installé dans un processus masqué avec un profil temporaire. Chaque appel cible son PID. L’éditeur interactif et ses documents restent indépendants. Les traitements GPU nécessitent une session graphique.
 
+## Atelier de surfaces et vision locale
+
+Vérifiez `paint3dStudio=1` avec le CLI. Une étape `reference` écrit son profil et le rend accessible aux étapes `studio` du même job. Pour partager une identité entre jobs, remplacez `"profile":"reference"` par le même objet `profile` issu du premier résultat. Ajustez `detailCm`, `variation`, `metallic` et `roughness` si nécessaire.
+
+```json
+{
+  "id": "Porte",
+  "source": "D:/Assets/Porte.glb",
+  "resolution": 1024,
+  "seed": 41,
+  "steps": [
+    {"op":"semantics","params":{"limit":12}},
+    {"op":"reference","params":{"images":["D:/Refs/Peinture.png","D:/Refs/Coque.jpg"]}},
+    {"op":"studio","params":{"mode":"collection","profile":"reference","age":6,"moisture":0.4,"colonize":false}},
+    {"op":"studio","params":{"mode":"semantic","profile":"reference","age":6,"threshold":0.6,"dryRun":true}},
+    {"op":"decal.scatter","params":{"sign":"warning","count":2}},
+    {"op":"review"}
+  ],
+  "project": true,
+  "preview": {"studio":"softbox","supersample":2}
+}
+```
+
+Pour demander la reconnaissance hybride facultative avec Qwen3-VL déjà présent dans Ollama, vérifiez `paint3dHybrid=1` et insérez cette étape dans `steps`.
+
+```json
+{"op":"vision","params":{"action":"classify","variant":"8b","hybrid":true,"context":"auto","offset":0,"limit":12}}
+```
+
+Le fichier de résultats de l’étape contient les groupes de pièces visibles, les indices géométriques, les rôles proposés par Qwen et les décisions retenues. Vérifiez `uncertain` et `groups` avant toute application. Omettez `hybrid` pour retrouver les quatre vues classiques. Sans étape `vision`, le lot fonctionne sans Ollama.
+
+Le plan sémantique de cet exemple reste une simulation. Relisez le JSON et retirez `dryRun` pour appliquer les affectations. L’étape `vision` accepte seulement `action=check` ou `action=classify`. Téléchargez d’abord la variante choisie depuis l’atelier avec Ollama. Pour une validation manuelle, reportez `fingerprint`, `planes` et les `assignments` vérifiées dans les paramètres de `studio`. Pour automatiser cette reprise dans le même job, précisez `"useVision":true`. Le lot retient alors les résultats du dernier appel de classification, sans validation humaine.
+
+Une étape `{"op":"growth","params":{"kind":"coral","size":0.04,"count":20}}` produit un OBJ et un MTL séparés. Une étape `review` examine les surfaces du document et écrit les suggestions en JSON. La propriété de job `review` sert à rendre une planche de comparaison.
+
+### Segmentation externe facultative
+
+Ajoutez une étape `{"op":"semantic_views","params":{"planes":true}}`. Elle écrit quatre couples de PNG à 640 × 640 px et un manifeste. Pour traiter un seul concept avec [SAM 3](https://huggingface.co/facebook/sam3), préparez localement les poids au format Transformers et les dépendances PyTorch, Transformers avec prise en charge de SAM 3, Pillow et NumPy. Le script charge seulement un répertoire local. Il accepte aussi quatre masques déjà produits, nommés `mask-0.png` à `mask-3.png`, en blanc sur fond noir. Cette voie requiert uniquement Pillow et NumPy.
+
+```powershell
+python semantic_segments.py D:/Sortie/Porte/01-semantic_views handle --weights D:/Modeles/SAM3 --prompt "door handle" --out D:/Sortie/poignees.json
+python semantic_segments.py D:/Sortie/Porte/01-semantic_views door --masks D:/Masques --out D:/Sortie/portes.json
+```
+
+Le ratio de pixels couverts est calculé par région sur toutes les vues visibles, avec un seuil par défaut de 65 % et un minimum de 64 pixels. Vérifiez le JSON avant de le passer à `paint3d.studio`. Les propositions restent en simulation. Une région fusionnée peut demander un redécoupage.
+
+## Analyser la forme et générer des détails
+
+Vérifiez que le CLI expose `paint3dMorphology=1`. Une demande abrégée avec `mesh` accepte par exemple `"materials":["living_rock"],"growth":0.8,"moisture":0.7,"frequency":1.2`. Pour une suite détaillée, utilisez `source` et `steps`.
+
+```json
+{
+  "id": "Panneaux",
+  "source": "D:/Assets/Coque.glb",
+  "seed": 59,
+  "resolution": 2048,
+  "steps": [
+    {"op":"features","params":{"limit":8}},
+    {"op":"smart_material","params":{"name":"adaptive_panels","frequency":1.2}},
+    {"op":"decal.scatter","params":{"path":"D:/Assets/Marque.png","count":4,"mode":"mesh","height":0.12,"margin":0.02}}
+  ],
+  "project": true,
+  "preview": {"studio":"softbox","supersample":2}
+}
+```
+
+Le rapport `01-features.json` contient des arêtes candidates et des plans. Le nombre de décalques réellement posés figure dans le résultat de l’étape. Pour une surface organique, indiquez `layered_skin`, `fibrous_tissue`, `dermal_scales` ou `living_rock`. La pile de croissance attend la cuisson des cartes. Une étape `{"op":"fungi","params":{"count":80,"size":0.04,"moisture":0.8,"growth":0.9}}` produit une colonie OBJ et MTL dans un dossier numéroté du lot si des emplacements conviennent.
+
+## Générer les matériaux d’un mesh
+
+Un objet avec `mesh` prépare l’analyse UV, la cuisson, les calques éditables, le projet .sx3d, trois vues de contrôle et un export de matériau Unreal. L’option `audit` et les comparaisons nécessitent Pillow. Le lot conserve les coordonnées UV existantes si elles conviennent. Inspectez les avertissements concernant les superpositions avant de réutiliser les cartes sur le modèle.
+
+```json
+{
+  "id": "HG42",
+  "mesh": "D:/Assets/SM_HG_42.fbx",
+  "materials": ["painted_steel"],
+  "environment": "marine",
+  "wear": 0.18,
+  "unitToCm": 1,
+  "seed": 427,
+  "resolution": 2048,
+  "placements": ["Beam01", "Beam02", "Beam03"],
+  "budget": {"estimatedSurfaceMiB": 1536, "estimatedBCMiB": 32},
+  "audit": {}
+}
+```
+
+Utilisez `python paint3d_batch.py jobs.json D:/Sorties/Etude01`. Pour caler les matières sur les slots, donnez un identifiant par slot ou laissez le générateur chercher les noms à partir du `style`. Une seule entrée recouvre tout le mesh. Pour une pile détaillée, utilisez `source` et l’étape `{"op":"generate","params":{"materials":["painted_steel"],"wear":0.18}}`. Vérifiez les unités du fichier avant de renseigner `unitToCm`. Les plafonds du budget sont contrôlés avant la création des calques. `validate.overlaps` permet de bloquer la tâche si des UV partagés sont indésirables. Avec `autoUv=true`, utilisez le mesh redéplié dans le moteur, par exemple via `"gltf":{"unitToCm":1}`.
+
+Les placements produisent `placements.json`. Chaque identifiant détermine une graine stable avec la graine du lot. Lors de l’import de contrôle, `verify_unreal.py` crée une instance enfant par placement qui hérite des textures. La seconde passe vérifie l’héritage et les valeurs de `Variation` et `VariationSeed`. Le script laisse le placement des acteurs dans le niveau au projet Unreal.
+
+### Contrôler et assembler les textures
+
+Utilisez `python surface_tools.py spec.json D:/Sorties/Planche01` avec Pillow et un dossier de destination neuf.
+
+```json
+{
+  "mode": "trims",
+  "size": [2048, 1024],
+  "padding": 8,
+  "tiles": [
+    {"id": "coque", "folder": "D:/Sorties/Etude01/HG42/Unreal"},
+    {"id": "joint", "folder": "D:/Sorties/Etude01/Joint/Unreal"}
+  ]
+}
+```
+
+Le mode `trims` répète les bandes horizontalement et `decals` répartit les images en grille. Chaque entrée accepte un dossier contenant un seul matériau .sxmat.json, un décalque .sxdecal.json ou .decal.json, ou un objet `maps` tel que `{"BaseColor":"D:/Textures/A.png","Opacity":"D:/Textures/M.png"}`. Les rôles doivent coïncider entre les entrées. Le format .sxdecal.json a priorité sur le .decal.json du même dossier pour conserver la carte de hauteur. L’atlas assemble les pixels bruts. Conservez la convention de normale, les réglages de POM et l’opacité d’instance au moment de créer le matériau dans le moteur. `sheet.json` donne les rectangles en pixels avec borne supérieure exclue et les UV aux centres des texels de bord, origine en haut à gauche. Les marges prolongent les pixels voisins. Vérifiez le dernier niveau de mip utilisé dans le moteur.
+
+Avec `{"mode":"audit","folder":"D:/Sorties/Etude01/HG42/Unreal","options":{"seamless":true}}`, le rapport examine les cartes absentes, les dimensions, les normales, le métal, la mémoire compressée indicative et les différences aux bords. Réservez `seamless` aux textures répétables. Les alertes invitent à examiner les cartes.
+
+Pour comparer deux captures de même taille, fournissez `{"mode":"compare","reference":"D:/Captures/UE.png","candidate":"D:/Captures/SX.png"}`. Le rapport indique les erreurs absolue moyenne et quadratique moyenne sous racine sur les octets RVB. L’image `difference.png` amplifie les écarts par quatre. Dans un lot, `unrealReference` accepte le chemin d’une capture Unreal et la compare à la première vue produite. Faites correspondre caméra, éclairage, exposition et traitement des couleurs avant de tirer des conclusions.
+
+## Vérifier les glaces et les dépendances
+
+Pour une étape `ice` avec `maskSource=cvmesh`, le lot vérifie le compagnon avant l’ouverture du mesh et l’allocation des textures. La validation numérique est inscrite dans `jobs.jsonl`, même en cas d’échec. La géométrie et les UV sont contrôlés après chargement.
+
+```json
+{
+  "id": "ExempleGlace",
+  "source": "D:/Etude/Modele.glb",
+  "resolution": 4096,
+  "timeout": 480,
+  "project": true,
+  "ice": {
+    "maskSource": "cvmesh",
+    "companion": "D:/Etude/Modele.cvmesh",
+    "assetId": "ExempleGlace",
+    "repairRoundoff": true,
+    "diffusionSource": "ice",
+    "DepthCm": 9.2,
+    "ScatterStrength": 0.73
+  },
+  "saveCorrectedCompanion": true,
+  "iceReview": true
+}
+```
+
+Le bornage doit être demandé explicitement. Les composantes dépassant les bornes de plus de 0,000001 et les valeurs non finies restent bloquantes. La source conserve ses octets. L’option `saveCorrectedCompanion` ajoute une copie dans `Corrected` si une correction a eu lieu et consigne les deux empreintes SHA-256. Après correction de la demande, relancez le lot avec `--retry-failed` pour laisser les sorties validées intactes.
+
+`iceReview` ajoute les vues isolées, l’analyse UV à 2K et un fichier `conflicts.json`. Le lot affiche jusqu’à 96 conflits et inspecte la plus grande différence d’épaisseur de cette liste. Utilisez `paint3d.ice_validate` avec `size` et les pages suivantes pour parcourir les autres. L’exemple conserve le refus par défaut des UV en conflit. Après contrôle, vous pouvez accepter la première face avec `"overlapPolicy":"first"` dans `ice`. La reprise locale via `reproject` avec `selectionMask` et `baselineFolder` reste en prévisualisation tant que `apply` est omis ou faux.
+
+Pour contrôler les cartes après déplacement, lancez `python audit_projects.py D:/Controles/reouverture.jsonl D:/Etude/A.sx3d D:/Etude/B.sx3d --check-paths`. Chaque projet est copié seul dans un répertoire temporaire puis ouvert dans un processus vierge. `missing` indique les cartes manquantes du document. `rebuildUnavailable` recense les chemins locaux devenus indisponibles pour une reconstruction. Le contrôle laisse les sources existantes en place. Il ne garantit pas la portabilité des ressources externes non déclarées ou d’une recette liée à des chemins absolus.
+
 ## Préparer les tâches
 
 Écrivez un tableau JSON UTF-8. Utilisez des chemins absolus pour les fichiers et un identifiant unique par résultat. Les valeurs de `preview`, `maps`, `layers`, `corrections`, `ice`, `bake` et `pom` suivent les schémas de l’API Paint 3D. La graine par défaut dérive de l’identifiant. Pour les différentes poses d’une même pièce, donnez à chaque pose un identifiant stable.

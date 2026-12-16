@@ -1,4 +1,7 @@
 #include "ui/App.h"
+#include "mesh/IceData.h"
+#include "ui/IceInspection.h"
+#include <set>
 #include "ui/AiSchema.h"
 #include "core/AppPaths.h"
 #include "doc/Brushes.h"
@@ -40,7 +43,7 @@ struct PreviewState {
     bool ortho = s.ortho, wireframe = s.wireframe;
     int quality = s.quality, channel = s.viewChannel;
     float lightYaw=s.lightYaw, lightPitch=s.lightPitch, lightIntensity=s.lightIntensity, sunIntensity=s.sunIntensity;
-    bool follow=s.lightFollow, floor=s.rtFloor;
+    bool follow=s.lightFollow, floor=s.rtFloor,parallax=s.rtParallax;
     int samples=s.rtSamples, bounces=s.rtBounces;
     float denoise=s.rtDenoise;
     std::vector<MeshLight> lights=s.lights;
@@ -62,6 +65,7 @@ struct PreviewState {
         s.viewChannel = channel;
         s.lightYaw=lightYaw; s.lightPitch=lightPitch; s.lightIntensity=lightIntensity; s.lightFollow=follow;
         s.rtFloor=floor;
+        s.rtParallax=parallax;
         s.lights=std::move(lights);
         s.sunIntensity=sunIntensity; s.rtSamples=samples; s.rtBounces=bounces; s.rtDenoise=denoise;
         s.color = std::move(color);
@@ -132,6 +136,32 @@ void App::RegisterAiPaint3D() {
             for (const auto& mask : in.corrections) r["masks"].Push(mask);
             r["maskProfile"] = in.profile;
             r["ice"] = in.ice;
+            r["effectiveDiffusion"]=iceqa::Effective(in);
+            // embedded describes the in-memory GLB slot only. The project keeps
+            // painted pixels and, on newer files, separate immutable PNG inputs.
+            r["embeddedMeaning"]="source mesh payload available for a new import";
+            for (const auto& [role,meta]:in.sources.Items()) {
+                if (!meta.Has("source")) continue;
+                auto& res=r["resources"][role];
+                const auto& src=meta["source"].S();
+                res["origin"]=src=="embedded"?"GLB":src=="COLOR_0"?"COLOR_0":"file";
+                const bool original=in.originals.count(role) ||
+                    (role=="masks" && in.masks) ||
+                    ((role=="roughness" || role=="metalRough" || role=="orm") && in.roughness);
+                bool present=original;
+                if (role=="height") present|=bool(state.pom.heightMap);
+                else if (role!="masks" && in.material) {
+                    using C=PbrChannel;
+                    auto channel=role=="baseColor"?C::BaseColor:role=="normal"?C::Normal:role=="emissive"?C::Emissive:
+                        role=="metallic"?C::Metallic:role=="ao"?C::Occlusion:C::Roughness;
+                    auto layer=MaterialChannelLayer(*v->doc,in.material,channel);
+                    present|=layer && layer->surface && v->doc->GetSurface(layer->surface);
+                }
+                res["stored"]=present;
+                res["backing"]=original?"documentPNG":present?"documentSurface":"missing";
+                res["sourceUse"]=!present?"required":role=="masks" && in.profile["maskSource"].S()=="cvmesh"?
+                    "rebuildVertexMask":original?"provenance":"repeatImport";
+            }
             r["smartMaps"]["available"] = v->mesh->maps && v->mesh->mapsForRevision == v->mesh->revision;
             r["smartMaps"]["channels"] = "R=ambient_occlusion G=convexity B=concavity A=relative_thickness";
             r["color0"] = mesh.colorComponents == 4 ? "rgba" : mesh.colorComponents == 3 ? "rgb" :
@@ -261,14 +291,14 @@ void App::RegisterAiPaint3D() {
         s.ortho = p["ortho"].B(s.ortho);
         s.wireframe = p["wireframe"].B(s.wireframe);
         s.quality = std::clamp(p["quality"].I(s.quality), 0, 2);
-        s.viewChannel = std::clamp(p["viewChannel"].I(s.viewChannel), 0, 16);
+        s.viewChannel = std::clamp(p["viewChannel"].I(s.viewChannel), 0, 20);
         if (p.Has("target")) s.target = {p["target"].At(0).F(), p["target"].At(1).F(), p["target"].At(2).F()};
     };
     bridge.Register({"shaderixel.paint3d_camera", "Règle la caméra orbitale de la vue 3D. Angles en radians. Utilisez un preset ou réglez la projection, le filaire, la qualité et le canal affiché.",
         Schema({{"preset", Enum({"front", "back", "left", "right", "top", "bottom"})}, {"yaw", Range("number", -20, 20)},
                 {"pitch", Range("number", -1.5695, 1.5695)}, {"fov", Range("number", 0.1, 2.3)}, {"distance", Range("number", 0.2, 50)},
                 {"target", T("array")}, {"ortho", T("boolean")}, {"wireframe", T("boolean")},
-                {"quality", Range("integer", 0, 2)}, {"viewChannel", Range("integer", 0, 16)}}),
+                {"quality", Range("integer", 0, 2)}, {"viewChannel", Range("integer", 0, 20)}}),
         true, {}, [this, setCamera](const Json& p, const std::string&) {
             auto* v = Active();
             if (!v || !v->mesh) return NoMesh();
@@ -280,12 +310,13 @@ void App::RegisterAiPaint3D() {
         }});
 
     bridge.Register({"shaderixel.paint3d_preview",
-        "Rendu raster ou pathtrace GPU des canaux PBR hors écran. Décalques et POM en raster. Les deux modes utilisent les finitions du projet. La caméra et l’exposition sont temporaires. "
+        "Rendu raster ou pathtrace GPU des canaux PBR hors écran. Les deux modes utilisent les décalques, le POM et les finitions du projet. La caméra et l’exposition sont temporaires. "
         "Comparer parallax=false et true pour isoler le décalage UV en conservant les normales. PNG privé et réglages effectifs.",
         Schema({{"width", Range("integer", 64, 4096)}, {"height", Range("integer", 64, 4096)},
                 {"supersample",Range("integer",1,4)},{"studio",Enum({"scene","neutral","softbox","rim","grazing"})},{"renderer",Enum({"raster","pathtrace"})},{"floor",T("boolean")},{"samples",Range("integer",1,256)},{"bounces",Range("integer",1,12)},
                 {"denoise",Range("number",0,1)},{"lightYaw",Range("number",-20,20)},{"lightPitch",Range("number",-1.57,1.57)},
-                {"lightIntensity",Range("number",0,20)},{"wireframe",T("boolean")},{"viewChannel",Range("integer",0,16)},
+                {"lightIntensity",Range("number",0,20)},{"wireframe",T("boolean")},{"viewChannel",Range("integer",0,20)},
+                {"faces",T("array","Indices des faces à isoler, depuis zéro")},{"islands",T("boolean","Étend les faces à leurs îlots UV")},
                 {"parallax", T("boolean", "Autorise le POM configuré du matériau et des décalques, par défaut true")},
                 {"scatter", T("boolean", "Active ou coupe temporairement la diffusion de la glace opaque")},
                 {"exposure", Range("number", -12, 12)}, {"quality", Range("integer", 0, 1)},
@@ -303,6 +334,7 @@ void App::RegisterAiPaint3D() {
             if (!renderer.MeshPrepare(*v->doc, *ctx, s))
                 return AiResult::Fail("NotReady", "Préparation du maillage en cours");
             const auto w = p["width"].U(1024), h = p["height"].U(1024);
+            if (p["islands"].B() && !p.Has("faces")) return AiResult::Fail("InvalidParameters","Indiquez les faces à isoler");
             const u32 ss=p["supersample"].U(1);
             if (ss>1 && (p["renderer"].S()=="pathtrace" || ss*w>4096 || ss*h>4096))
                 return AiResult::Fail("InvalidParameters","Suréchantillonnage raster uniquement, maximum 4096 px par axe avant réduction");
@@ -325,8 +357,8 @@ void App::RegisterAiPaint3D() {
                 settings["lightIntensity"]=scene.envAtlas?scene.sunIntensity:scene.lightIntensity;
             };
             if (p["renderer"].S()=="pathtrace") {
-                if (p["viewChannel"].I() || p["wireframe"].B() || p["parallax"].B() || p["scatter"].B())
-                    return AiResult::Fail("InvalidParameters","Inspection, POM et diffusion sont disponibles en raster");
+                if (p["viewChannel"].I() || p["wireframe"].B() || p.Has("faces") || p.Has("scatter"))
+                    return AiResult::Fail("InvalidParameters","Inspection et option scatter sont disponibles en raster");
                 auto trace=std::make_shared<std::unique_ptr<PtRenderState>>();
                 auto capture=std::make_shared<AiResult>();
                 auto version=v->doc->ContentVersion();
@@ -342,6 +374,7 @@ void App::RegisterAiPaint3D() {
                     setCamera(scene,p);
                     scene.quality=2;
                     scene.rtFloor=p["floor"].B(false);
+                    scene.rtParallax=p["parallax"].B(true);
                     scene.viewChannel=0;
                     scene.wireframe=false;
                     scene.post.exposure=p["exposure"].F(saved.exposure);
@@ -369,7 +402,11 @@ void App::RegisterAiPaint3D() {
                     settings["bounces"]=scene.rtBounces;
                     settings["denoise"]=scene.rtDenoise;
                     settings["exposure"]=scene.post.exposure;
-                    settings["limitations"]="Raster POM, decals and anisotropy excluded. Single scattering on closed meshes.";
+                    settings["parallax"]=scene.rtParallax;
+                    settings["pom"]["active"]=v->viewRT->gpu.relief.x>0;
+                    settings["decals"]=v->viewRT->gpu.decalCount;
+                    settings["limitations"]="GPU UV relief at ray hits, without silhouette displacement. No anisotropy. Single scattering on closed meshes.";
+                    settings["effectiveDiffusion"]=iceqa::Effective(v->doc->S().inputs)["pathtrace"];
                     settings["finish"]=static_cast<const Json&>(v->doc->S().inputs.sources)["finish"];
                     *capture=CapturePng(ctx->ReadbackTexture(image),workspace,settings);
                     if (capture->done) { out=*capture; return true; }
@@ -387,7 +424,54 @@ void App::RegisterAiPaint3D() {
             light(s,settings);
             s.post.exposure = p["exposure"].F(saved.exposure);
             auto material = GatherMaterial(*v);
-            if (!p["scatter"].B(true)) material.iceParams.x = 0;
+            gpu::BufferPtr subset;
+            if (p.Has("faces")) {
+                const auto& requested=p["faces"];
+                const auto& mesh=s.data;
+                if (!requested.IsArray() || !requested.Size() || requested.Size()>128)
+                    return AiResult::Fail("InvalidParameters","De 1 à 128 faces requises");
+                auto groups=p["islands"].B()?iceqa::Islands(mesh):std::vector<u32>{};
+                auto group=[&](u32 i){return groups.empty()?i:groups[i];};
+                std::set<u32> keys;
+                for (auto& index:requested.Elements()) {
+                    if (index.GetType()!=Json::Type::Number || index.Num()<0 || index.Num()>=mesh.indices.size()/3 ||
+                        index.Num()!=std::floor(index.Num())) return AiResult::Fail("InvalidParameters","Indice de face invalide");
+                    keys.insert(group(index.U()));
+                }
+                std::vector<u32> selected;
+                float3 lo{1e20f,1e20f,1e20f},hi=lo*(-1);
+                for (u32 t=0;t<mesh.indices.size()/3;++t) if (keys.count(group(t))) {
+                    for (int j=0;j<3;++j) {
+                        auto i=mesh.indices[t*3+j];
+                        selected.push_back(i);
+                        auto a=mesh.vertices[i].pos;
+                        lo={std::min(lo.x,a.x),std::min(lo.y,a.y),std::min(lo.z,a.z)};
+                        hi={std::max(hi.x,a.x),std::max(hi.y,a.y),std::max(hi.z,a.z)};
+                    }
+                }
+                if (!p.Has("target")) s.target=(hi+lo)*.5f;
+                if (!p.Has("distance")) {
+                    const float fit=Length(hi-lo)*.62f*std::max(1.f,float(h)/w);
+                    s.distance=std::max(.2f,fit/std::tan(.5f*s.fov));
+                    if (!p.Has("fov") && s.distance==.2f && fit>0)
+                        s.fov=std::clamp(2.f*std::atan(fit/s.distance),.005f,s.fov);
+                }
+                if (!p.Has("yaw") && !p.Has("pitch")) {
+                    auto n=mesh.vertices[mesh.indices[requested.At(0).U()*3]].normal;
+                    s.yaw=std::atan2(n.x,-n.z);
+                    s.pitch=std::asin(std::clamp(n.y,-1.f,1.f));
+                }
+                subset=gpu::Dev().CreateBuffer(*ctx,selected.data(),selected.size()*sizeof(u32),"Inspect UV faces");
+                if (!subset) return AiResult::Fail("CaptureFailed","Sélection GPU indisponible");
+                material.previewIndices=subset.get();material.previewCount=u32(selected.size());
+                settings["selectedFaces"]=u32(selected.size()/3);settings["faces"]=requested;settings["islands"]=p["islands"].B();
+            }
+            if (s.viewChannel==17) {
+                if (!material.iceMask) return AiResult::Fail("MissingMask","Profil de glace actif requis pour lire l’épaisseur");
+                settings["whiteCm"]=material.iceParams.z*material.iceParams.w;
+                settings["blackCm"]=0;
+            }
+            if (!p["scatter"].B(true)) material.iceParams.x = -1;
             auto* image = renderer.MeshRender(*ctx, s, material, w*ss, h*ss, parallax, true);
             gpu::TexturePtr resolved;
             if (ss>1 && image) {
@@ -408,8 +492,11 @@ void App::RegisterAiPaint3D() {
             settings["parallax"] = parallax;
             const auto& inputs=v->doc->S().inputs;
             if (inputs.sources.Has("finish")) settings["finish"]=inputs.sources["finish"];
+            settings["effectiveDiffusion"]=iceqa::Effective(inputs)["raster"];
+            settings["effectiveDiffusion"]["strength"]=std::max(0.f,material.iceParams.x);
+            if (!p["scatter"].B(true)) settings["effectiveDiffusion"]["source"]="disabled";
             if (material.iceMask || material.iceParams.x>0) {
-                settings["scatterStrength"] = material.iceParams.x;
+                settings["scatterStrength"] = std::max(0.f,material.iceParams.x);
                 settings["shading"] = "opaque_ice_raster_approximation";
             }
             settings["pom"] = PomProperties(v->doc->S().pom);

@@ -178,7 +178,7 @@ void App::DrawView3D() {
         }
         {
             static const char* modes = "Rendu PBR\0Couleur de base\0Rugosité\0Métal\0Normale\0Émissif\0Occlusion\0Hauteur\0"
-                                       "Carte : occlusion (cuite)\0Carte : convexité\0Carte : concavité\0Carte : épaisseur\0Opacité\0Utilisateur 1\0Utilisateur 2\0Utilisateur 3\0Utilisateur 4\0";
+                                       "Carte : occlusion (cuite)\0Carte : convexité\0Carte : concavité\0Carte : épaisseur\0Opacité\0Utilisateur 1\0Utilisateur 2\0Utilisateur 3\0Utilisateur 4\0Glace : épaisseur (0 à portée × échelle)\0Givre\0Diffusion : poids RVB\0Damier UV (32 × 32)\0";
             flow(140 * dpi);
             ImGui::SetNextItemWidth(140 * dpi);
             if (ImGui::Combo("##viewch", &v->mesh->viewChannel, modes) && v->mesh->viewChannel >= 8 && v->mesh->viewChannel <= 11 && !v->mesh->maps) StartMeshMapsBake(*v);

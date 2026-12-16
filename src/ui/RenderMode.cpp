@@ -2,6 +2,7 @@
 // small scene (backdrop, primitives, imported meshes, lights, HDRI) on the GPU (any
 // vendor: plain compute shader) or on the CPU, and the "Scène de rendu" panel.
 #include "ui/App.h"
+#include "ui/IceInspection.h"
 #include "ui/Lang.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
@@ -601,6 +602,40 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
             if (DocView* sv = sets[i].doc) {
                 sv->lastImage = sv->renderer.Evaluate(*sv->doc, *ctx);
                 MeshMaterial m = GatherMaterial(*sv);
+                if (i==0 && sv->mesh) {
+                    const auto& mesh=*sv->mesh;
+                    auto& pt=r.gpu;
+                    pt.opticsFlags=n==1 ? mesh.opticsFlags : 0;
+                    pt.opticsMap=mesh.opticsMap;
+                    pt.heightLinear=bool(mesh.pomHeight);
+                    pt.heightMap=mesh.pomHeight;
+                    pt.repeatUV=mesh.repeatMaterialUV;
+                    pt.relief=n==1 && mesh.rtParallax ? mesh.pomParams : float4{};
+                    if (pt.relief.x>0 && !pt.heightMap) {
+                        auto* hmap=m.tex[int(PbrChannel::Height)];
+                        if (hmap) {
+                            pt.heightMap=gpu::Dev().CreateTexture(hmap->Width(),hmap->Height(),SurfaceFormat(sv->doc->GetPrecision()),"Ray height");
+                            if (pt.heightMap) ctx->CopyTexture(pt.heightMap.get(),hmap);
+                        }
+                        if (!pt.heightMap) pt.relief={};
+                    }
+                    // Projector frames are in project coordinates. Do not project onto
+                    // unrelated objects or transformed copies in an assembled scene.
+                    bool local=n==1;
+                    for (auto& obj:r.objects) if (obj.type==PtObjectType::Project &&
+                        (Length(obj.position)>1e-6f || Length(obj.rotation)>1e-6f || obj.scale!=1)) local=false;
+                    pt.decalCount=0; pt.decalAtlas=mesh.decalAtlas;
+                    if (local && mesh.decalAtlas && !mesh.decalParams.empty()) {
+                        pt.frames=mesh.decalParams;
+                        if (!mesh.rtParallax) for (size_t j=6;j<pt.frames.size();j+=7) pt.frames[j].x=0;
+                        u32 width=u32(pt.frames.size());
+                        pt.decalFrames=gpu::Dev().CreateTexture(width,1,gpu::Format::RGBA32F,"Ray decals");
+                        if (pt.decalFrames) {
+                            ctx->Upload(pt.decalFrames.get(),pt.frames.data(),width*sizeof(float4));
+                            pt.decalCount=width/7;
+                        }
+                    } else { pt.frames.clear();pt.decalFrames.reset(); }
+                }
                 for (int c = 0; c < (int)PbrChannel::Count; ++c) ch[c] = m.tex[c];
             } else if (const MeshMaterialInfo* mi = sets[i].info) {
                 int iw = 0, ih = 0, comp = 0;
@@ -695,20 +730,27 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
     auto mats=SceneMaterials(r.objects);
     const auto& inputs=v.doc->S().inputs;
     const auto& finish=inputs.sources["finish"];
-    if (finish.IsObject() && v.mesh) {
+    const bool fromIce=iceqa::PreferIce(inputs);
+    if ((finish.IsObject() || inputs.opticsFlags || fromIce) && v.mesh) {
         sk+=finish.Dump(0);
+        if (fromIce) sk+=inputs.ice.Dump(0);
         const float cm=finish["unitToCm"].F(100)/std::max(1e-8f,v.mesh->data.srcScale);
         Key(sk,cm);
         auto sigma=[&](int i) {
             return -std::log(std::clamp(finish["absorption"].At(i).F(1),1e-5f,1.f))*cm/std::max(.001f,finish["absorptionCm"].F(10));
         };
-        auto tint=[&](int i) { return finish["tint"].At(i).F(1)*finish["scatter"].F(); };
+        const auto& scatterTint=fromIce?inputs.ice["TransmissionTint"]:finish["tint"];
+        float strength=fromIce?inputs.ice["ScatterStrength"].F():finish["scatter"].F();
+        float depth=fromIce?inputs.ice["DepthCm"].F():finish["depthCm"].F(1);
+        auto tint=[&](int i) { return scatterTint.At(i).F(1)*strength; };
         for (auto& m:mats) if (m.useProject && m.texSet==0) {
             if (finish.Has("transmission")) { m.transmission=finish["transmission"].F(); m.ior=finish["ior"].F(1.5f); }
             m.coat=finish["coat"].F(m.coat);
             m.coatRoughness=finish["coatRoughness"].F(m.coatRoughness);
             m.absorption={sigma(0),sigma(1),sigma(2),finish.Has("transmission")?1.f:0.f};
-            m.scatter={tint(0),tint(1),tint(2),finish["depthCm"].F(1)/cm};
+            if (!fromIce && finish["preset"].S()=="layered_skin")
+                m.skin={finish["epidermisCm"].F()/cm,finish["dermisCm"].F()/cm,finish["melanin"].F(),finish["blood"].F()};
+            m.scatter={tint(0),tint(1),tint(2),depth/cm};
             m.finish={finish["filmNm"].F(420),finish["iridescence"].F(),finish["frost"].F(),finish["microRelief"].F()};
             m.projectFinish=true;
         }

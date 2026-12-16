@@ -2,6 +2,7 @@
 
 #include <xatlas.h>
 #include <array>
+#include <limits>
 #include <unordered_map>
 
 namespace sx {
@@ -86,6 +87,27 @@ bool UnwrapMesh(const MeshData& in, const UnwrapOptions& o, UnwrapResult& out, s
     xatlas::MeshDecl decl;
     decl.vertexPositionData = &in.vertices[0].pos;
     decl.vertexPositionStride = sizeof(MeshVertex);
+    // Positions are normalized on import. xatlas discards triangles below
+    // FLT_EPSILON in absolute area, including real bevels on large assemblies.
+    // Scale only the charting input, preserving the weld tolerance in model space.
+    std::vector<float3> scaled;
+    constexpr float minArea = std::numeric_limits<float>::epsilon();
+    for (size_t t = 0; t + 2 < in.indices.size(); t += 3) {
+        const auto* face = &in.indices[t];
+        if (face[0] >= in.vertices.size() || face[1] >= in.vertices.size() || face[2] >= in.vertices.size()) continue;
+        const auto a = in.vertices[face[0]].pos;
+        const auto cross = Cross(in.vertices[face[1]].pos - a, in.vertices[face[2]].pos - a);
+        const float area4 = Dot(cross, cross);
+        if (area4 > 0 && area4 <= 4 * minArea * minArea) {
+            constexpr float scale = 64.f;
+            scaled.reserve(in.vertices.size());
+            for (const auto& vertex : in.vertices) scaled.push_back(vertex.pos * scale);
+            decl.vertexPositionData = scaled.data();
+            decl.vertexPositionStride = sizeof(float3);
+            decl.epsilon *= scale;
+            break;
+        }
+    }
     decl.vertexNormalData = &in.vertices[0].normal;
     decl.vertexNormalStride = sizeof(MeshVertex);
     if (o.useInputUvs) {

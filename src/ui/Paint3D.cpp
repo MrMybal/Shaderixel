@@ -7,6 +7,8 @@
 // Projects have their own workspace layout, a reduced tool set, a decal
 // projection tool and texture exports by template (separate maps, ORM...).
 #include "ui/App.h"
+#include "ui/IceInspection.h"
+#include "ui/SurfaceRecipes.h"
 #include "ui/Lang.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
@@ -270,6 +272,69 @@ void App::DrawLayers3DPanel() {
             auto result = bridge.Invoke(op,args,{},true);
             if (!result.errorCode.empty()) Status(result.errorMessage);
         };
+        DrawSurfaceStudio(*v);
+        if (ImGui::TreeNode("Morphologie et assemblages")) {
+            static int style=0,seed=42,colonies=48;
+            static float frequency=1,growth=.8f,moisture=.65f,stature=.055f;
+            static std::string folder;
+            if (ImGui::Button("Analyser la géométrie")) {
+                auto r=bridge.Invoke("paint3d.features",Json::Object(),{},true);
+                auto& a=r.result;
+                Status(!r.errorCode.empty()?r.errorMessage:std::to_string(a["usablePatches"].I())+
+                    " surfaces. Arêtes candidates pour "+std::to_string(a["weld"]["count"].I())+" soudures, "+
+                    std::to_string(a["joint"]["count"].I())+" joints et "+std::to_string(a["assembly"]["count"].I())+" assemblages.");
+            }
+            ui::HelpTooltip("Une arête rentrante peut être une soudure ou un pli. Les masques restent modifiables.");
+            const char* names[]={"adaptive_panels","layered_skin","dermal_scales","fibrous_tissue","living_rock"};
+            ImGui::Combo("Matière",&style,"Panneaux techniques\0Peau multicouche\0Écailles orientées\0Tissu fibreux\0Roche colonisée\0");
+            ImGui::SliderInt("Graine",&seed,0,65535);
+            ImGui::SliderFloat("Fréquence",&frequency,.25f,3.f,"%.2f");
+            Json args=Json::Object();
+            args["seed"]=seed;
+            if (style==4) {
+                ImGui::SliderFloat("Humidité",&moisture,0,1);
+                ImGui::SliderFloat("Croissance",&growth,0,1);
+                args["growth"]=growth; args["moisture"]=moisture;
+            }
+            if (ImGui::Button("Ajouter les calques")) {
+                Json q=args;
+                q["action"]="apply"; q["name"]=names[style]; q["frequency"]=frequency;
+                invoke("paint3d.smart_material",q);
+            }
+            if (style==4 && ImGui::TreeNode("Champignons 3D séparés")) {
+                ImGui::SliderInt("Nombre maximal",&colonies,1,512);
+                ImGui::SliderFloat("Taille normalisée",&stature,.005f,.25f);
+                ImGui::InputText("Nouveau dossier",&folder);
+                if (ImGui::Button("Exporter OBJ et MTL")) {
+                    args["folder"]=folder; args["count"]=colonies; args["size"]=stature;
+                    auto r=bridge.Invoke("paint3d.fungi",args,{},true);
+                    Status(!r.errorCode.empty()?r.errorMessage:std::to_string(r.result["count"].I())+" champignons exportés");
+                }
+                ImGui::TreePop();
+            }
+            ImGui::TreePop();
+        }
+        if (ImGui::TreeNode("Génération de matière")) {
+            static int preset=-1,seed=42,exposure=0;
+            static float wear=.25f;
+            if (ImGui::BeginCombo("Surface",preset<0?"Selon les slots":surface::library[preset].label)) {
+                if (ImGui::Selectable("Selon les slots",preset<0)) preset=-1;
+                for (int i=0;i<int(std::size(surface::library));++i)
+                    if (ImGui::Selectable(surface::library[i].label,preset==i)) preset=i;
+                ImGui::EndCombo();
+            }
+            ImGui::Combo("Milieu",&exposure,"Extérieur\0Marin\0Sec\0Intérieur\0Vide\0");
+            ImGui::SliderFloat("Usure",&wear,0,1);
+            ImGui::InputInt("Graine",&seed);
+            if (ImGui::Button("Générer les couches PBR")) {
+                static const char* const environments[]={"outdoor","marine","dry","interior","vacuum"};
+                Json args=Json::Object();
+                args["seed"]=std::clamp(seed,0,65535);args["environment"]=environments[exposure];args["wear"]=wear;
+                if (preset>=0) args["materials"].Push(surface::library[preset].id);
+                invoke("paint3d.generate",args);
+            }
+            ImGui::TreePop();
+        }
         if (ImGui::Button("Charger les cartes du GLB")) {
             Json args = Json::Object();
             args["embedded"] = true;
@@ -286,6 +351,7 @@ void App::DrawLayers3DPanel() {
                 invoke("paint3d.import_maps",args);
             };
             pick("Couleur de base (sRGB)","baseColor");
+            pick("Émission (sRGB)","emissive");
             pick("Normale DirectX","normal","DirectX");
             pick("Normale OpenGL","normal","OpenGL");
             pick("Occlusion, rugosité, métal (ORM)","orm");
@@ -300,7 +366,7 @@ void App::DrawLayers3DPanel() {
             const Json& f=inputs.sources["finish"];
             Json args=Json::Object();
             if (ImGui::BeginCombo("Profil",f["preset"].S("standard").c_str())) {
-                for (auto name : {"standard","ice","frost","wax","resin","skin","organic","nacre","glass","amber"})
+                for (auto name : {"standard","ice","frost","wax","resin","skin","layered_skin","organic","nacre","glass","amber"})
                     if (ImGui::Selectable(name)) args["preset"]=name;
                 ImGui::EndCombo();
             }
@@ -329,6 +395,13 @@ void App::DrawLayers3DPanel() {
                     args[key]=Json::Array(); for (float c:rgb) args[key].Push(c);
                 }
             }
+            if (f["preset"].S()=="layered_skin") {
+                slider("Épiderme (cm)","epidermisCm",.001f,.1f,.012f);
+                slider("Derme (cm)","dermisCm",.01f,1,.16f);
+                slider("Mélanine","melanin",0,1,.24f);
+                slider("Vascularisation","blood",0,1,.36f);
+                slider("cm par unité","unitToCm",.001f,100,100);
+            }
             slider("Diffusion","scatter",0,1);
             slider("Pénétration (cm)","depthCm",.001f,100,1);
             slider("Épaisseur (cm)","thicknessCm",0,100,1);
@@ -340,19 +413,40 @@ void App::DrawLayers3DPanel() {
             ImGui::BulletText("%s  %s",key.c_str(),source["colorSpace"].S().c_str());
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",source["source"].S().c_str());
         }
-        if (inputs.roughness && inputs.masks) {
-            ImGui::SeparatorText("Corrections de rugosité");
+        if (inputs.masks && !inputs.profile.IsObject()) {
+            ImGui::SeparatorText("Corrections PBR");
             Json command;
             for (const auto& mask : inputs.corrections) {
                 ImGui::PushID(int(mask["id"].U()));
                 bool enabled = mask["enabled"].B(true);
-                float delta = mask["delta"].F();
                 if (ImGui::Checkbox("##enabled",&enabled)) command["enabled"] = enabled;
                 ImGui::SameLine();
                 ImGui::Text("%s (%s)",mask["name"].S().c_str(),mask["channel"].S().c_str());
-                ImGui::SetNextItemWidth(105*dpi);
-                if (ImGui::InputFloat("##delta",&delta,0,0,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue))
-                    command["delta"] = std::clamp(delta,-1.f,1.f);
+                if (ImGui::TreeNode("Canaux et finition")) {
+                    auto number=[&](const char* label,const char* key,float lo=-1,float hi=1,float def=0) {
+                        float value=mask[key].F(def);
+                        if (ImGui::InputFloat(label,&value,0,0,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue))
+                            command[key]=std::clamp(value,lo,hi);
+                    };
+                    auto rgb=[&](const char* label,const char* key){
+                        float value[3];
+                        for(int i=0;i<3;i++) value[i]=mask[key].At(i).F();
+                        if (ImGui::InputFloat3(label,value,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue))
+                            for(float x:value) command[key].Push(std::clamp(x,-1.f,1.f));
+                    };
+                    if (inputs.roughness) number("Rugosité","delta");
+                    if (inputs.originals.count("baseColor")) rgb("Couleur RGB","baseColorDelta");
+                    if (inputs.originals.count("emissive")) rgb("Émission RGB","emissiveDelta");
+                    if (inputs.originals.count("normal")) number("Force normale","normalStrength",0,4,1);
+                    if (inputs.originals.count("metallic") || inputs.originals.count("orm") || inputs.originals.count("metalRough")) number("Métal","metallicDelta");
+                    if (inputs.originals.count("ao") || inputs.originals.count("orm")) number("Occlusion","aoDelta");
+                    if (inputs.originals.count("height")) number("Hauteur","heightDelta");
+                    number("Vernis","coatDelta");
+                    number("Transmission","transmissionDelta");
+                    number("Diffusion","scatterDelta");
+                    number("Opacité","opacity",0,1,1);
+                    ImGui::TreePop();
+                }
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Retirer")) command["action"] = "delete";
                 ImGui::PopID();
@@ -379,15 +473,37 @@ void App::DrawLayers3DPanel() {
         const auto& ice = inputs.ice;
         Json args;
         if (!inputs.profile.IsObject()) {
+            static bool roundoff=false;
+            ImGui::Checkbox("Borner les écarts de 1e-6 en mémoire",&roundoff);
+            if (ImGui::Button("Vérifier un compagnon .cvmesh...")) {
+                auto path=platform::OpenFileDialog(hwnd,L"CV Mesh\0*.cvmesh\0");
+                if (!path.empty()) {
+                    Json q=Json::Object(); q["companion"]=path;q["repairRoundoff"]=roundoff;q["project"]=true;
+                    auto checked=bridge.Invoke("paint3d.ice_validate",q,{},true);
+                    const auto& report=checked.result;
+                    Status(!checked.errorCode.empty()?checked.errorMessage:!report["valid"].B()?report["message"].S():
+                        "Compagnon compatible. Écarts à borner en mémoire : "+std::to_string(report["repaired"].I()));
+                }
+            }
             if (ImGui::Button("Associer un compagnon .cvmesh...")) {
                 const auto f = platform::OpenFileDialog(hwnd,L"CV Mesh\0*.cvmesh\0");
-                if (!f.empty()) { args["maskSource"] = "cvmesh"; args["companion"] = f; }
+                if (!f.empty()) { args["maskSource"] = "cvmesh"; args["companion"] = f; args["repairRoundoff"]=roundoff; }
             }
             ImGui::TextWrapped("Pour COLOR_0 ou un PNG RGBA, indiquez la portée en cm dans paint3d.ice (Explorateur API).");
         } else {
             ImGui::Text("%s  /  %.2f cm",inputs.profile["maskSource"].S().c_str(),inputs.profile["spanCm"].F());
             ImGui::TextWrapped("Alpha de données. Aperçu raster approximatif à échelle uniforme.");
             if (inputs.profile.Has("warning")) ImGui::TextWrapped("%s",inputs.profile["warning"].S().c_str());
+            const auto effective=iceqa::Effective(inputs);
+            const auto& raster=effective["raster"];
+            ImGui::Text("Diffusion (%s)  %.3f  /  %.3f cm",raster["source"].S().c_str(),raster["strength"].F(),raster["depthCm"].F());
+            int src=ice["diffusionSource"].S()=="ice"?1:ice["diffusionSource"].S()=="finish"?2:0;
+            if (ImGui::Combo("Source de diffusion",&src,"Automatique\0Profil de glace\0Finition\0"))
+                args["diffusionSource"]=src==1?"ice":src==2?"finish":"auto";
+            if (inputs.profile.Has("validation")) {
+                const auto& check=inputs.profile["validation"];
+                ImGui::Text("Sommets source %d   /   Écarts corrigés %d",check["vertices"].I(),check["repaired"].I());
+            }
             bool enabled = ice["enabled"].B();
             if (ImGui::Checkbox("Glace active",&enabled)) args["enabled"] = enabled;
             for (auto key : {"ScatterStrength","DepthCm","Scale"}) {
@@ -1038,6 +1154,24 @@ void App::DrawBrushMaterialPanel() {
     if (ImGui::Button("Choisir une image...")) {
         std::string f = platform::OpenFileDialog(hwnd, L"Images + MeshShade\0*.png;*.jpg;*.jpeg;*.tga;*.bmp;*.decal.json;*.sxdecal.json\0");
         if (!f.empty()) LoadDecal(f);
+    }
+    if (decalMode!=0 && !decal.path.empty() && ImGui::TreeNode("Placement automatique")) {
+        static float height=.15f,margin=.015f;
+        static int count=4;
+        ImGui::SliderInt("Quantité",&count,1,32);
+        ImGui::SliderFloat("Hauteur normalisée",&height,.005f,1.f);
+        ImGui::SliderFloat("Marge",&margin,0,.2f);
+        bool test=ImGui::Button("Simuler");
+        ImGui::SameLine();
+        if (ImGui::Button("Placer") || test) {
+            Json args=Json::Object();
+            args["path"]=decal.path; args["mode"]=decalMode==2?"mesh":"projected";
+            args["count"]=count; args["height"]=height; args["margin"]=margin; args["dryRun"]=test;
+            auto r=bridge.Invoke("decal.scatter",args,{},true);
+            Status(!r.errorCode.empty()?r.errorMessage:std::to_string(r.result["count"].I())+
+                (test?" emplacements disponibles":" décalques ajoutés"));
+        }
+        ImGui::TreePop();
     }
     ImGui::SliderFloat("Taille##decal", &decal.size, 0.05f, 2.0f, "%.2f");  // (the brush size above is "Taille" too)
     ImGui::SliderFloat("Rotation", &decal.rotation, -180, 180, "%.0f°");

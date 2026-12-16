@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.0-alpha.20261216] - 2026-12-16
+<!-- cyinstaller: severity=recommended -->
+### Added
+- Paint 3D surface workshop with material suggestions, functional wear, procedural markings and POM hatches.
+- Branching networks, surface growth, aging, reference profiles and quality checks for asset collections.
+- Optional local Qwen3-VL recognition with geometry checks, close-ups, context and grouping of repeated parts.
+- MCP and SDK controls for surface workflows, batch review and ice diagnostics.
+### Changed
+- Improved material transfer, relief, skin rendering and Unreal export.
+### Compatibility
+- Hybrid recognition is off by default. Ollama and model weights are optional and installed separately.
+- Review suggested roles before applying materials. Rebuild ShaderixelLink from the included sources for updated Unreal parameters.
+
 ## [0.1.0-alpha.20261215] - 2026-12-15
 <!-- cyinstaller: severity=recommended -->
 ### Added

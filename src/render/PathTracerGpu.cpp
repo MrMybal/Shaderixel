@@ -22,7 +22,7 @@ struct SceneCB {
     float4 background, envInfo;
     float4 mat[kMaxMaterials * 4];
     float4 light[kMaxLights * 4];
-    float4 absorption, scatter, finish;
+    float4 absorption, scatter, finish, relief, controls, skin;
 };
 static_assert(sizeof(SceneCB) <= 16384, "Scene constant buffer over the Vulkan minimum uniform range");
 
@@ -148,9 +148,10 @@ bool PtGpuRenderer::Render(gpu::CommandContext& ctx, const std::vector<PtMateria
         if (m.projectFinish) {
             cb.absorption=m.absorption;
             cb.scatter=m.scatter;
+            cb.skin=m.skin;
             cb.finish=m.finish;
         }
-        cb.mat[i * 4 + 3] = {m.coat, m.coatRoughness, m.backdrop ? 1.0f : 0.0f, 0};
+        cb.mat[i * 4 + 3] = {m.coat, m.coatRoughness, m.backdrop ? 1.0f : 0.0f, m.useProject && m.texSet==0 ? 1.f : 0.f};
     }
     u32 nl = 0;
     for (const PtLight& l : lights) {
@@ -178,6 +179,14 @@ bool PtGpuRenderer::Render(gpu::CommandContext& ctx, const std::vector<PtMateria
     d.srv[1] = envTex.get();
     d.srv[2] = envCdf.get();
     for (int i = 0; i < 4; ++i) d.srv[3 + i] = packed[i].get();
+    cb.relief=relief;
+    cb.controls={float(decalCount),float(opticsFlags),float(heightLinear),float(repeatUV)};
+    if (heightLinear) cb.flags|=512u;
+    if (repeatUV) cb.flags|=1024u;
+    d.srv[7]=heightMap.get();
+    d.srv[8]=decalAtlas.get();
+    d.srv[9]=decalFrames.get();
+    d.srv[10]=opticsMap.get();
     d.uav[0] = accum.get();
     d.uav[1] = guideA.get();
     d.uav[2] = guideN.get();

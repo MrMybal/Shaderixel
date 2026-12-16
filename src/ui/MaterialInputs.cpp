@@ -1,10 +1,16 @@
 // Paint 3D source maps. Keep source samples in their authored byte space until
 // the last step. Layers store the linear equivalent of the visual RGB values.
 #include "ui/App.h"
+#include "mesh/IceData.h"
+#include "ui/IceInspection.h"
+#include "ui/SurfaceRecipes.h"
 #include "mesh/MaterialTransfer.h"
 #include "mesh/MeshBake.h"
+#include "mesh/SurfaceAnalysis.h"
+#include "mesh/SurfaceStudio.h"
 #include "ui/DecalPackage.h"
 #include <future>
+#include <utility>
 #include "ui/AiSchema.h"
 #include "render/MeshPaint.h"
 #include <stb_image.h>
@@ -17,6 +23,33 @@ namespace sx {
 namespace {
 using Bytes = std::vector<u8>;
 using Channel = PbrChannel;
+
+Json SurfaceFinish(const std::string& preset) {
+    if (preset=="layered_skin") return surface::LayeredSkin();
+    Json f=Json::Object();
+    f["preset"]=preset;
+    f["coatRoughness"]=.14; f["filmNm"]=420; f["thicknessCm"]=1; f["depthCm"]=1;
+    auto medium=[&](double strength,double depth,double red,double green,double blue) {
+        f["scatter"]=strength; f["depthCm"]=depth;
+        f["tint"]=Json::Array();
+        for (auto k:{red,green,blue}) f["tint"].Push(k);
+    };
+    if (preset=="glass" || preset=="amber") {
+        f["transmission"]=1; f["ior"]=1.51; f["absorptionCm"]=10;
+        f["absorption"]=Json::Array();
+        for (auto k:preset=="glass" ? std::array<double,3>{.93,.99,.97} : std::array<double,3>{.98,.49,.09})
+            f["absorption"].Push(k);
+    } else if (preset=="ice"||preset=="frost") {
+        medium(.65,40,.28,.72,1);
+        f["coat"]=.4;
+        if (preset=="frost") { f["frost"]=.7; f["microRelief"]=.35; }
+    } else if (preset=="wax") medium(.78,1.8,1,.62,.27);
+    else if (preset=="resin") { medium(.42,3,1,.5,.18); f["coat"]=.8; }
+    else if (preset=="skin") { medium(.68,.35,1,.22,.11); f["microRelief"]=.12; }
+    else if (preset=="organic") medium(.6,1.2,.65,.95,.45);
+    else if (preset=="nacre") { f["iridescence"]=.72; f["coat"]=.65; f["anisotropy"]=.24; }
+    return f;
+}
 
 PngMap ReadSource(const std::string& path) {
     auto file = Utf8Path(path);
@@ -125,75 +158,25 @@ Json DescribeInputs(const MaterialInputs& inputs) {
     return result;
 }
 
-// CV2 companion positions are Z-up centimetres. The glTF loader converts to
-// Y-up with a Z flip. Verify every seam copy AND triangle before transferring
-// data. An artist's unrelated mesh of similar dimensions is not a match.
-bool Companion(const std::string& path, const MeshData& mesh, std::vector<float4>& values, float& span) {
-    auto file = Utf8Path(path);
-    if (!file.is_absolute() || file.extension() != ".cvmesh") return false;
-    std::ifstream input(file, std::ios::binary);
-    u32 header[4];
-    if (!input.read(reinterpret_cast<char*>(header), sizeof(header)) || header[0] != 0x135295e ||
-        !header[1] || header[1] > mesh.vertices.size() || size_t(header[2])*3 != mesh.indices.size() || header[3]) return false;
-    std::vector<float3> positions(header[1]);
-    std::vector<float4> data(header[1]);
-    std::vector<u32> indices(mesh.indices.size());
-    auto read = [&](auto& vec) { return bool(input.read(reinterpret_cast<char*>(vec.data()), vec.size()*sizeof(vec[0]))); };
-    if (!read(positions) || !input.seekg(positions.size()*sizeof(float3),std::ios::cur) || !read(data) || !read(indices)) return false;
-    std::multimap<float,u32> order;
-    float3 lo = positions[0], hi = lo;
-    for (u32 j = 0; j < positions.size(); ++j) {
-        auto p = positions[j];
-        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return false;
-        order.emplace(p.x,j);
-        lo = {std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
-        hi = {std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
-    }
-    span = std::max({hi.x-lo.x,hi.y-lo.y,hi.z-lo.z});
-    if (!(span > 0) || !std::isfinite(span)) return false;
-    const float tolerance = std::max(1e-4f,span*1e-6f);
-    std::vector<u32> original;
-    for (const auto& vertex : mesh.vertices) {
-        const auto g = vertex.pos*(100.f/mesh.srcScale) + mesh.srcCenter*100.f;
-        const float3 p{g.x,g.z,g.y};
-        u32 found = header[1];
-        for (auto it = order.lower_bound(p.x-tolerance); it != order.end() && it->first <= p.x+tolerance; ++it) {
-            if (Length(positions[it->second]-p) > tolerance) continue;
-            if (found != header[1]) return false;
-            found = it->second;
-        }
-        if (found == header[1]) return false;
-        original.push_back(found);
-        values.push_back(data[found]);
-    }
-    auto faces = [&](const std::vector<u32>& list, bool convert) {
-        std::vector<std::array<u32,3>> result;
-        for (size_t j = 0; j < list.size(); j+=3) {
-            std::array<u32,3> tri = {list[j],list[j+1],list[j+2]};
-            if (convert) for (auto& i : tri) i = original[i];
-            std::sort(tri.begin(),tri.end());
-            result.push_back(tri);
-        }
-        std::sort(result.begin(),result.end());
-        return result;
-    };
-    return faces(indices,false) == faces(mesh.indices,true);
-}
-
 // Bake all four channels together. Count conflicting texels once even where
 // multiple triangles overlap. Keep the first sample only on explicit request.
-PngMap RasterData(const MeshData& mesh, const std::vector<float4>& values, int n, Json& report, bool keepFirst) {
-    if (values.empty() || values.size() != mesh.vertices.size() || n < 1 || n > 4096) return {};
-    for (auto m : values)
-        for (int k = 0; k < 4; ++k)
-            if (!(m[k] >= 0 && m[k] <= 1)) return {};
+PngMap RasterData(const MeshData& mesh, const std::vector<float4>& values, int n, Json& report, bool keepFirst, const Json* inspection=nullptr) {
+    auto fail=[&](const char* code,const char* why)->PngMap { iceqa::Error(report,code,why);return {}; };
+    if (values.empty() || values.size()!=mesh.vertices.size()) return fail("MaskVertexCount","Nombre de données RGBA incohérent");
+    if (n<1 || n>4096) return fail("MaskSize","Résolution de masque hors de 1 à 4096");
+    if (!iceqa::CheckUV(mesh,report)) return {};
+    std::vector<u32> first, islands;
+    if (inspection) {
+        first.resize(size_t(n)*n);
+        report["conflicts"]=Json::Array();
+        report["size"]=n;
+        report["indexBasis"]="GLB triangles, zero-based. Pixel origin top left.";
+    }
     Bytes pixels(size_t(n)*n*4), filled(size_t(n)*n);
     int covered = 0, conflicts = 0;
     for (size_t i = 0; i < mesh.indices.size(); i+=3) {
         auto a = mesh.indices[i], b = mesh.indices[i+1], c = mesh.indices[i+2];
         auto A = mesh.vertices[a].uv, B = mesh.vertices[b].uv, C = mesh.vertices[c].uv;
-        for (auto uv : {A,B,C})
-            if (!(uv.x >= -1e-5f && uv.x <= 1.00001f && uv.y >= -1e-5f && uv.y <= 1.00001f)) return {};
         const auto d = B-A, e = C-A;
         const double det = double(d.x)*e.y-double(d.y)*e.x;
         if (std::abs(det) < 1e-14) continue;
@@ -204,10 +187,34 @@ PngMap RasterData(const MeshData& mesh, const std::vector<float4>& values, int n
             double u = (px*e.y-py*e.x)/det, v = (py*d.x-px*d.y)/det;
             if (u < -1e-7 || v < -1e-7 || u+v > 1.0000001) continue;
             int index = y*n+x;
+            if (inspection && !filled[index]) first[index]=u32(i/3);
             for (int k = 0; k < 4; ++k) {
                 u8 value = Quantize(float((1-u-v)*values[a][k] + u*values[b][k] + v*values[c][k]));
                 auto& dest = pixels[4*index+k];
                 if (filled[index]==1 && std::abs(int(dest)-value)>1) {
+                    if (inspection && conflicts>=(*inspection)["offset"].I() &&
+                        report["conflicts"].Size()<(*inspection)["limit"].U(12)) {
+                        if (islands.empty()) islands=iceqa::Islands(mesh);
+                        Json event=Json::Object();
+                        event["x"]=x;event["y"]=y;event["id"]=conflicts;
+                        event["x2k"]=int((x+.5)*2048/n);event["y2k"]=int((y+.5)*2048/n);
+                        std::string channels;
+                        for (int component=0;component<4;++component) {
+                            u8 other=Quantize(float((1-u-v)*values[a][component]+u*values[b][component]+v*values[c][component]));
+                            if (std::abs(int(pixels[4*index+component])-other)>1) channels+="RGBA"[component];
+                        }
+                        event["channels"]=channels;
+                        for (u32 tri:{first[index],u32(i/3)}) {
+                            Json f=Json::Object();
+                            f["triangle"]=tri;f["island"]=islands[tri];
+                            double alpha=tri==first[index]?pixels[4*index+3]/255.:
+                                Quantize(float((1-u-v)*values[a].w+u*values[b].w+v*values[c].w))/255.;
+                            f["alpha"]=alpha;
+                            f["thicknessCm"]=alpha*alpha*report["spanCm"].Num()*(*inspection)["Scale"].Num(1);
+                            event["faces"].Push(f);
+                        }
+                        report["conflicts"].Push(event);
+                    }
                     filled[index] = 255;
                     ++conflicts;
                 }
@@ -218,7 +225,12 @@ PngMap RasterData(const MeshData& mesh, const std::vector<float4>& values, int n
     }
     report["conflictingTexels"] = conflicts;
     report["coveredTexels"] = covered;
-    if (!covered || (conflicts && !keepFirst)) return {};
+    if (!covered) return fail("UVEmpty","Aucun centre de texel couvert par UV0");
+    if (inspection) {
+        const auto next=(*inspection)["offset"].U()+u32(report["conflicts"].Size());
+        if (next<u32(conflicts)) report["nextOffset"]=next;
+    }
+    if (conflicts && !keepFirst) return fail("UVConflict","Les faces en recouvrement ont des valeurs différentes");
     if (conflicts) {
         std::replace(filled.begin(),filled.end(),u8(255),u8(1));
         report["overlapPolicy"] = "first";
@@ -242,7 +254,10 @@ PngMap RasterData(const MeshData& mesh, const std::vector<float4>& values, int n
         const auto* p = static_cast<u8*>(src);
         buffer.insert(buffer.end(),p,p+size);
     };
-    if (!stbi_write_png_to_func(append,bytes.get(),n,n,4,pixels.data(),4*n) || bytes->size()>32u*1024*1024) return {};
+    if (!stbi_write_png_to_func(append,bytes.get(),n,n,4,pixels.data(),4*n))
+        return fail("MaskEncoding","Échec de l’encodage PNG du masque");
+    report["pngBytes"]=u32(bytes->size());
+    if (bytes->size()>32u*1024*1024) return fail("MaskPNGTooLarge","Le masque PNG dépasse 32 Mio");
     return bytes;
 }
 
@@ -289,6 +304,24 @@ Json AlignSource(MeshData& source,const MeshData& target,const Json& p) {
     return info;
 }
 
+Json MorphologyStack(const Json& m,const Json& p) {
+    Json stack=m;
+    if (m["family"].S()=="morphology") {
+        Json layers=Json::Array();
+        for (auto layer:m["layers"].Elements()) {
+            auto& mask=layer["mask"];
+            if (mask["type"].I()>=27) {
+                mask["seed"]=p["seed"].I(42);
+                mask["scale"]=std::clamp(mask["scale"].F()*p["frequency"].F(1),.01f,1000.f);
+                if (mask["type"].I()>=37) for (auto k:{"growth","moisture"}) if (p.Has(k)) mask[k]=p[k];
+            }
+            layers.Push(layer);
+        }
+        stack["layers"]=layers;
+    }
+    return stack;
+}
+
 AiResult Invalid(const std::string& message) { return AiResult::Fail("InvalidParameters", message); }
 }  // namespace
 
@@ -302,6 +335,225 @@ void App::RegisterMaterialInputs() {
     };
     RegisterProjections();
     RegisterStudioMaterials();
+    RegisterSurfaceStudio();
+    bridge.Register({"shaderixel.paint3d_features",
+        "Analyse sans modification. Candidats par arête et zones planes, dans le repère normalisé. Les plis rentrants peuvent être de simples pliages.",
+        Schema({{"limit",Range("integer",0,128)}}),false,{},[active](const Json& p,const std::string&) {
+            auto* v=active();
+            if (!v) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
+            const auto& m=v->mesh->data;
+            const auto& a=v->mesh->Forms();
+            auto vec=[](float3 v){Json j=Json::Array(); for (float f:{v.x,v.y,v.z}) j.Push(f); return j;};
+            Json out=Json::Object();
+            out["srcScale"]=m.srcScale; out["srcCenter"]=vec(m.srcCenter);
+            out["patches"]=u32(a.patches.size()); out["directionalVertices"]=a.directional;
+            out["weldedVertices"]=u32(a.fibers.size());
+            u32 limit=p["limit"].U(12);
+            for (auto k:{"weld","joint","assembly"}) {
+                u8 flag=std::string_view(k)=="weld"?form::Weld:std::string_view(k)=="joint"?form::Joint:form::Assembly;
+                Json& section=out[k];
+                section["segments"]=Json::Array();
+                u32 count=0,named=0;
+                for (auto tag:a.tags) if (tag&flag) ++named;
+                for (auto& edge:a.lines) if (edge.flags&flag) {
+                    if (count++>=limit) continue;
+                    Json j=Json::Object();
+                    j["a"]=vec(edge.a); j["b"]=vec(edge.b);
+                    j["first"]=edge.first; j["second"]=edge.second;
+                    j["interface"]=edge.interfaceEdge; j["concave"]=edge.concave;
+                    j["nearContact"]=edge.proximity;
+                    j["named"]=bool((a.tags[edge.first]|a.tags[edge.second])&flag);
+                    section["segments"].Push(j);
+                }
+                section["count"]=count; section["namedFaces"]=named;
+            }
+            out["planes"]=Json::Array();
+            std::vector<u32> order;
+            for (u32 i=0;i<a.patches.size();++i) if (a.patches[i].area>=.003f) order.push_back(i);
+            out["usablePatches"]=u32(order.size());
+            std::partial_sort(order.begin(),order.begin()+std::min<size_t>(limit,order.size()),order.end(),
+                [&](u32 a1,u32 a2){return a.patches[a1].area>a.patches[a2].area;});
+            for (u32 i=0;i<std::min<size_t>(limit,order.size());++i) {
+                const auto& q=a.patches[order[i]];
+                Json j=Json::Object();
+                j["patch"]=order[i]; j["area"]=q.area; j["center"]=vec(q.center);
+                j["normal"]=vec(q.n); j["up"]=vec(q.up);
+                j["width"]=q.x1-q.x0; j["height"]=q.y1-q.y0;
+                j["part"]=q.first<m.triPart.size()?int(m.triPart[q.first]):-1;
+                j["slot"]=q.first<m.triMaterial.size()?int(m.triMaterial[q.first]):-1;
+                out["planes"].Push(j);
+            }
+            return AiResult::Ok(out);
+        }});
+
+    bridge.Register({"shaderixel.paint3d_fungi",
+        "Fructifications 3D en groupes selon pente et courbure. Taille normalisée. dryRun calcule sans écrire. Sinon folder est un nouveau dossier absolu pour OBJ et MTL en unités source.",
+        Schema({{"folder",T("string")},{"seed",Range("integer",0,65535)},{"count",Range("integer",1,512)},
+                {"size",Range("number",.001,.4)},{"growth",Range("number",0,1)},{"moisture",Range("number",0,1)},
+                {"up",Enum({"+Y","+Z","-Y","-Z","+X","-X"})},{"dryRun",T("boolean")}}),
+        true,{"folder"},[active](const Json& p,const std::string&) {
+            auto* v=active();
+            if (!v) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
+            auto up=p["up"].S("+Y");
+            float sign=up[0]=='-'?-1.f:1.f;
+            const auto& m=v->mesh->data;
+            auto roots=form::Colonize(m,v->mesh->Forms(),p["seed"].U(42),p["count"].I(48),p["size"].F(.055f),
+                p["moisture"].F(.65f),p["growth"].F(.8f),{up[1]=='X'?sign:0,up[1]=='Y'?sign:0,up[1]=='Z'?sign:0});
+            Json result=Json::Object();
+            result["count"]=u32(roots.size()); result["dryRun"]=p["dryRun"].B();
+            if (p["dryRun"].B() || roots.empty()) return AiResult::Ok(result);
+            decalio::Package pack(Utf8Path(p["folder"].S()));
+            if (!pack.Begin()) return AiResult::Fail(pack.code,pack.message);
+            std::ofstream obj(pack.scratch/"Fungi.obj");
+            obj.imbue(std::locale::classic()); obj.precision(9);
+            obj<<"mtllib Fungi.mtl\n";
+            form::WriteFungi(m,roots,obj);
+            obj.close();
+            const std::string mtl="newmtl Stipe\nKd 0.6 0.39 0.21\nnewmtl Gills\nKd 0.29 0.14 0.065\nnewmtl Cap\nKd 0.56 0.122 0.034\n";
+            if (!obj || !decalio::Write(pack.scratch/"Fungi.mtl",mtl.data(),mtl.size()))
+                return AiResult::Fail("WriteFailed","Écriture des champignons impossible");
+            if (!pack.Publish()) return AiResult::Fail(pack.code,pack.message);
+            result["mesh"]=PathUtf8(pack.dest/"Fungi.obj");
+            return AiResult::Ok(result);
+        }});
+
+
+    bridge.Register({"shaderixel.paint3d_generate",
+        "Génère des couches PBR éditables à partir des slots du mesh actif. materials donne un identifiant par slot ou une seule matière commune. Les piles morphology ont une fréquence relative frequency et couvrent le mesh entier. dryRun renvoie le plan et les coûts. Cuisez smart_masks avant les finitions usées ou attendez la cuisson automatique.",
+        Schema({{"style",Enum({"industrial_sci_fi","industrial","sci_fi","space","alien","nature","architecture"})},
+            {"frequency",Range("number",.1,10)},{"growth",Range("number",0,1)},{"moisture",Range("number",0,1)},
+            {"materials",T("array")},{"seed",Range("integer",0,65535)},{"age",Range("number",0,120)},
+            {"wear",Range("number",0,1)},{"environment",Enum({"dry","marine","interior","outdoor","vacuum"})},
+            {"unitToCm",Range("number",.001,10000)},{"dryRun",T("boolean")}}),
+        true,{},[this,active](const Json& p,const std::string&) {
+            auto* v=active();
+            if (!v) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
+            auto& d=*v->doc;
+            auto& scene=*v->mesh;
+            auto& mesh=scene.data;
+            const auto& ids=p["materials"];
+            size_t slots=std::max(size_t(1),mesh.materials.size());
+            if (p.Has("materials") && (!ids.IsArray() || !(ids.Size()==1 || ids.Size()==slots)))
+                return Invalid("Indiquez une matière commune ou une matière par slot dans l’ordre de paint3d.info");
+            if (ids.Size()==1) slots=1;
+            if (slots>16) return Invalid("Au-delà de 16 slots, choisissez une matière commune ou séparez les objets.");
+            const int seed=p["seed"].I(42);
+            const auto style=p["style"].S("industrial_sci_fi"), env=p["environment"].S("outdoor");
+            float wear=p["wear"].F(std::clamp(p["age"].F(5)/20.f,0.f,1.f));
+            Json plan=Json::Object(),stack=Json::Object();
+            stack["name"]=style;
+            plan["seed"]=seed;plan["wear"]=wear;plan["style"]=style;plan["environment"]=env;
+            for (size_t i=0;i<slots;i++) {
+                std::string slot=i<mesh.materials.size()?mesh.materials[i].name:"";
+                auto* recipe=surface::Find(ids.At(i).S());
+                if (ids.Size() && !recipe) {
+                    const Json* morph=nullptr;
+                    for (auto& sm:SmartMaterials()) if (!sm["external"].B() && sm["family"].S()=="morphology" &&
+                        sm["preset"].S()==ids.At(i).S()) {morph=&sm;break;}
+                    if (!morph) return Invalid("Matière inconnue. Consultez paint3d.smart_material list");
+                    if (slots!=1) return Invalid("Une pile morphologique s’applique au mesh entier. Donnez une seule matière.");
+                    stack=MorphologyStack(*morph,p);
+                    Json entry=Json::Object();
+                    entry["slot"]=slot; entry["index"]=0; entry["preset"]=ids.At(i); entry["inferred"]=false;
+                    plan["assignments"].Push(entry);
+                    plan["style"]="morphology";
+                    if (!p.Has("wear") && !p.Has("age")) wear=0;
+                    plan["wear"]=wear;
+                    continue;
+                }
+                bool inferred=!ids.Size();
+                if (!recipe) {
+                    auto name=slot;
+                    for (auto& ch:name) ch=char(std::tolower((unsigned char)ch));
+                    for (auto& r:surface::library) if (name.find(r.id)!=std::string::npos) {recipe=&r;break;}
+                    if (!recipe) for (auto& r:surface::library) if (r.family==style) {recipe=&r;break;}
+                }
+                if (!recipe) return Invalid("Style inconnu");
+                auto m=surface::Definition(*recipe,seed);
+                Json base=m["layers"].At(0);
+                if (slots>1) {
+                    base["mask"]["type"]=16;base["mask"]["index"]=int(i);
+                    base["mask"]["amount"]=.5f;base["mask"]["noise"]=0;
+                }
+                stack["layers"].Push(base);
+                Json entry=Json::Object();entry["slot"]=slot;entry["index"]=int(i);entry["preset"]=recipe->id;
+                entry["inferred"]=inferred;plan["assignments"].Push(entry);
+            }
+            if ((p.Has("moisture")||p.Has("growth")) && stack["preset"].S()!="living_rock")
+                return Invalid("growth et moisture nécessitent living_rock");
+            if (p.Has("frequency") && plan["style"].S()!="morphology") return Invalid("frequency nécessite une pile morphologique");
+            auto overlay=[&](const char* name,int type,float amount,float3 col,float rough,float metal,float depth) {
+                Json l=Json::Object();l["name"]=name;
+                if (col.x>=0) for(float x:{col.x,col.y,col.z}) l["color"].Push(x);
+                l["rough"]=rough;
+                if (metal>=0) l["metal"]=metal;
+                if (depth>=0) l["height"]=depth;
+                auto& g=l["mask"];g["type"]=type;g["amount"]=std::clamp(amount,.01f,.9f);
+                g["seed"]=(seed+type*37)%65536;g["scale"]=type==26?26:11;g["detailScale"]=type==26?149:82;g["detailMix"]=.4f;
+                g["contrast"]=6;g["noise"]=.16f;g["dir"]=0;
+                stack["layers"].Push(l);
+            };
+            bool steel=slots==1 && plan["assignments"].At(0)["preset"].S()=="painted_steel";
+            if (wear>0) {
+                if (steel) {
+                    overlay("Apprêt exposé",26,.10f+.53f*wear,{.32f,.22f,.16f},.69f,0,.493f);
+                    overlay("Éclats jusqu’au métal",26,.035f+.48f*wear,{.64f,.66f,.69f},.32f,1,.481f);
+                    if (env!="vacuum") overlay("Oxydation",18,.07f+wear*(env=="marine"?.52f:.29f),{.42f,.17f,.08f},.89f,0,.498f);
+                }
+                overlay("Polissage",25,.06f+.32f*wear,{-1,0,0},.2f,-1,-1);
+                if (env!="vacuum") overlay("Dépôts",17,.05f+.32f*wear,{.55f,.49f,.41f},.92f,0,.513f);
+                if (env=="marine" || env=="outdoor") {
+                    overlay("Coulures",23,.28f+.42f*wear,{.22f,.19f,.14f},.66f,0,-1);
+                    overlay("Humidité",24,.18f+.36f*wear,{-1,0,0},.12f,-1,-1);
+                }
+            }
+            const auto side=d.Width();
+            plan["resolution"]=side;plan["layers"]=int(stack["layers"].Size());
+            plan["estimatedSurfaceMiB"]=double(side)*d.Height()*(slots*8+(stack["layers"].Size()-slots)*3)*8/1048576.;
+            plan["estimatedBCMiB"]=double(side)*d.Height()*4*4/3/1048576.;
+            plan["assumptions"]="RGBA16F working surfaces, four BC7/BC5 maps including mipmaps. Shared UVs share details.";
+            double area=0,uvArea=0;
+            for (size_t i=0;i+2<mesh.indices.size();i+=3) {
+                const auto& a=mesh.vertices[mesh.indices[i]];
+                const auto& b=mesh.vertices[mesh.indices[i+1]];
+                const auto& c=mesh.vertices[mesh.indices[i+2]];
+                area+=.5*Length(Cross(b.pos-a.pos,c.pos-a.pos));
+                auto u=b.uv-a.uv,w=c.uv-a.uv;
+                uvArea+=.5*std::abs(u.x*w.y-u.y*w.x);
+            }
+            if (area>0) plan["texelsPerCm"]=std::sqrt(uvArea/area)*side*mesh.srcScale/p["unitToCm"].F(100);
+            if (slots==1) {
+                auto id=plan["assignments"].At(0)["preset"].S();
+                if (id=="tissue" || id=="chitin") id="organic";
+                if (id=="crystal") id="glass";
+                if (id=="nacre" || id=="organic" || id=="ice" || id=="glass" || id=="layered_skin") {
+                    auto finish=SurfaceFinish(id);
+                    finish["unitToCm"]=p["unitToCm"].F(100);
+                    stack["finish"]=finish;
+                    plan["finish"]=finish;
+                }
+            }
+            if (p["dryRun"].B()) {
+                if (slots<=8) plan["recipe"]=stack;
+                else plan["recipeOmitted"]=true;
+                return AiResult::Ok(plan);
+            }
+            if (side>4096 || side!=d.Height() || slots>16 || slots*size_t(side)*side>67108864)
+                return Invalid("Réduisez les slots ou la résolution du projet carré (4096 maximum)");
+            if (!v->renderer.MeshPrepare(d,*ctx,scene)) return AiResult::Fail("NotReady","Maillage en préparation");
+            const auto first=d.S().nextId;
+            ApplySmartMaterial(*v,stack);
+            v->renderer.Prepare(d,*ctx);
+            UpdateProjections(*v);
+            UpdateSmartMasks(*v);
+            std::set<Id> made;
+            for (auto& layer:d.S().layers) if (layer.material>=first) made.insert(layer.material);
+            for (auto id:made) plan["materials"].Push(id);
+            if (made.size()!=stack["layers"].Size()) return AiResult::Fail("NotReady","Création incomplète. Annulez le groupe et vérifiez les canaux disponibles.");
+            plan["baking"]=mapsBake.running;
+            return AiResult::Ok(plan);
+        }});
+
     bridge.Register({"shaderixel.paint3d_project_reference",
         "Projette une image PNG sur la première surface visible depuis une caméra perspective. L’alpha de la référence et un masque rouge facultatif limitent la peinture. Crée un calque couleur modifiable.",
         Schema({{"image",T("string")},{"mask",T("string")},{"name",T("string")},{"yaw",Range("number",-20,20)},
@@ -381,13 +633,15 @@ void App::RegisterMaterialInputs() {
 
     bridge.Register({"shaderixel.paint3d_finish",
         "Finition paramétrable. En raster, réfraction de l’environnement selon thicknessCm. En path tracing, absorption par trajet dans un volume fermé. unitToCm est le nombre de cm par unité source. La diffusion utilise thicknessCm ou le masque d’épaisseur du profil actif. La force d’auto-ombrage POM agit sur la lumière principale.",
-        Schema({{"preset",Enum({"standard","ice","frost","wax","resin","skin","organic","nacre","glass","amber"})},
+        Schema({{"preset",Enum({"standard","ice","frost","wax","resin","skin","layered_skin","organic","nacre","glass","amber"})},
                 {"coat",Range("number",0,1)},{"coatRoughness",Range("number",.03,1)},
                 {"anisotropy",Range("number",-.95,.95)},{"iridescence",Range("number",0,1)},
                 {"filmNm",Range("number",50,2000)},{"microRelief",Range("number",0,1)},
                 {"frost",Range("number",0,1)},{"selfShadow",Range("number",0,1)},{"depthOffset",T("boolean")},
                 {"transmission",Range("number",0,1)},{"ior",Range("number",1,2.8)},{"absorption",T("array")},
                 {"absorptionCm",Range("number",.001,1e6)},{"unitToCm",Range("number",.00001,1e5)},
+                {"epidermisCm",Range("number",.0001,10)},{"dermisCm",Range("number",.001,100)},
+                {"melanin",Range("number",0,1)},{"blood",Range("number",0,1)},
                 {"scatter",Range("number",0,1)},{"depthCm",Range("number",.001,100000)},{"thicknessCm",Range("number",0,1e6)},
                 {"tint",T("array")}}),true,{},[active](const Json& p,const std::string&) {
             auto* v=active();
@@ -396,30 +650,10 @@ void App::RegisterMaterialInputs() {
             const auto& inputs=d.S().inputs;
             Json f=inputs.sources["finish"];
             if (p.Has("preset")||!f.IsObject()) {
-                f=Json::Object();
-                auto preset=p["preset"].S("standard");
-                f["preset"]=preset;
-                f["coatRoughness"]=.14; f["filmNm"]=420; f["thicknessCm"]=1; f["depthCm"]=1;
-                auto medium=[&](double strength,double depth,double red,double green,double blue) {
-                    f["scatter"]=strength; f["depthCm"]=depth;
-                    f["tint"]=Json::Array();
-                    for (auto k:{red,green,blue}) f["tint"].Push(k);
-                };
-                if (preset=="glass" || preset=="amber") {
-                    f["transmission"]=1; f["ior"]=1.51; f["absorptionCm"]=10;
-                    f["absorption"]=Json::Array();
-                    for (auto k:preset=="glass" ? std::array<double,3>{.93,.99,.97} : std::array<double,3>{.98,.49,.09})
-                        f["absorption"].Push(k);
-                } else if (preset=="ice"||preset=="frost") {
-                    medium(.65,40,.28,.72,1);
-                    f["coat"]=.4;
-                    if (preset=="frost") { f["frost"]=.7; f["microRelief"]=.35; }
-                } else if (preset=="wax") medium(.78,1.8,1,.62,.27);
-                else if (preset=="resin") { medium(.42,3,1,.5,.18); f["coat"]=.8; }
-                else if (preset=="skin") { medium(.68,.35,1,.22,.11); f["microRelief"]=.12; }
-                else if (preset=="organic") medium(.6,1.2,.65,.95,.45);
-                else if (preset=="nacre") { f["iridescence"]=.72; f["coat"]=.65; f["anisotropy"]=.24; }
+                f=SurfaceFinish(p["preset"].S("standard"));
             }
+            if (f["preset"].S()!="layered_skin" && (p.Has("blood")||p.Has("melanin")||p.Has("epidermisCm")||p.Has("dermisCm")))
+                return Invalid("Sélectionnez le profil layered_skin pour les paramètres cutanés");
             if (p.Has("tint") && (!p["tint"].IsArray()||p["tint"].Size()!=3||
                 !std::ranges::all_of(p["tint"].Elements(),[](auto& n){return n.GetType()==Json::Type::Number&&n.Num()>=0&&n.Num()<=1;})))
                 return Invalid("tint attend trois composantes linéaires de 0 à 1");
@@ -439,8 +673,8 @@ void App::RegisterMaterialInputs() {
 
 
     for (bool transfer : {false,true}) {
-        Json schema=Schema({{"folder",T("string")},{"size",Range("integer",16,4096)}},{"folder"});
-        if (transfer) schema=Schema({{"folder",T("string")},{"sourceMesh",T("string")},{"cage",T("string")},
+        Json schema=Schema({{"beforeMesh",T("string","Modèle avant sculpture, même ordre de faces et mêmes UV")},{"folder",T("string")},{"size",Range("integer",16,4096)}},{"folder"});
+        if (transfer) schema=Schema({{"selectionMask",T("string","PNG rouge ≥ 128 pour autoriser les changements")},{"baselineFolder",T("string","Cartes initiales par rôle, format de sortie de reproject")},{"sourceFolder",T("string","Dossier des PNG slot-0.1001.baseColor.png, slot-1.1002.orm.png…")},{"emissive",T("string")},{"folder",T("string")},{"sourceMesh",T("string")},{"cage",T("string")},
             {"alignment",Enum({"file","center","fitBounds"})},{"sourceYaw",Range("number",-360,360)},
             {"shiftX",Range("number",-100,100)},{"shiftY",Range("number",-100,100)},{"shiftZ",Range("number",-100,100)},
             {"front",Range("number",0,10)},{"back",Range("number",0,10)},{"minDot",Range("number",-1,1)},
@@ -451,14 +685,14 @@ void App::RegisterMaterialInputs() {
         bridge.Register({transfer?"shaderixel.paint3d_reproject":"shaderixel.paint3d_analyze",
             transfer?"Transfère les PNG ou les textures GLB vers les UV actifs. front/back en unités normalisées du modèle cible. Cage optionnelle de même topologie. Contrôlez missed et overlaps avant import_maps avec maps."
                     :"Inspecte les UV du maillage actif à la résolution de cuisson. Écrit diagnostic.png et report.json dans un nouveau dossier.",
-            schema,true,{"folder","sourceMesh","cage","baseColor","normal","orm","height","masks","roughness","ao","metallic"},
+            schema,true,{"folder","beforeMesh","selectionMask","baselineFolder","sourceMesh","sourceFolder","emissive","cage","baseColor","normal","orm","height","masks","roughness","ao","metallic"},
             [active,transfer](const Json& p,const std::string&) {
                 auto* v=active();
                 if (!v) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
                 const auto& mesh=v->mesh->data;
-                if (transfer && (mesh.materials.size()>1 || !mesh.udims.empty() || !mesh.uvTiles.empty() || v->doc->Width()!=v->doc->Height()))
-                    return Invalid("Cible carrée à jeu de textures unique requise");
-                if (p.Has("normal")!=p.Has("normalConvention")) return Invalid("Indiquez normal et normalConvention ensemble");
+                if (p.Has("selectionMask")!=p.Has("baselineFolder")) return Invalid("Associez selectionMask et baselineFolder");
+                if (transfer && v->doc->Width()!=v->doc->Height()) return Invalid("Atlas de destination carré requis");
+                if (p.Has("normal")!=p.Has("normalConvention") && !p.Has("sourceFolder")) return Invalid("Indiquez normal et normalConvention ensemble");
                 if (p.Has("orm") && (p.Has("roughness") || p.Has("ao") || p.Has("metallic"))) return Invalid("ORM ou canaux séparés");
                 auto pack=std::make_shared<decalio::Package>(Utf8Path(p["folder"].S()));
                 if (!pack->Begin()) return AiResult::Fail(pack->code,pack->message);
@@ -480,34 +714,80 @@ void App::RegisterMaterialInputs() {
                         };
                         if (!read("sourceMesh",high) || (p.Has("cage")&&!read("cage",cage)))
                             return AiResult::Fail("FileError","Maillage ou cage invalide "+error);
-                        if (high.materials.size()>1 || !high.udims.empty() || !high.uvTiles.empty())
-                            return Invalid("Un seul jeu de textures source requis");
                         report["alignment"]=AlignSource(high,low,p);
-                        std::map<std::string,PngMap> files;
-                        bool split=p.Has("ao")||p.Has("roughness")||p.Has("metallic");
-                        if (p["embedded"].B(true)&&!high.materials.empty()) {
-                            auto& slot=high.materials.front();
-                            if (!slot.baseColorData.empty()) files["baseColor"]=std::make_shared<Bytes>(slot.baseColorData);
-                            if (slot.normalData) files["normal"]=slot.normalData;
-                            if (!split && slot.metalRoughData) files["orm"]=slot.metalRoughData;
+                        std::set<int> keys;
+                        for(u32 t=0;t<high.indices.size()/3;++t) {
+                            int key=MaterialTile(high,t);
+                            if (key<0) return Invalid("Les UV source doivent rester dans leur tuile. Dépliez les faces répétées.");
+                            keys.insert(key);
                         }
-                        for (auto key:{"baseColor","normal","orm","height","masks","roughness","ao","metallic"})
-                            if (p.Has(key)) files[key]=ReadSource(p[key].S());
-                        if (files.empty()) return Invalid("Fournissez un PNG ou une texture GLB embarquée");
-                        for (auto& [key,file]:files) {
-                            report["sources"][key]=p.Has(key)?p[key].S():"embedded";
-                            Image img;
-                            if (!img.Load(file)||((key=="normal"||key=="orm")&&img.channels<3))
-                                return Invalid("PNG absent ou invalide pour "+key);
-                            auto& rgba=maps.emplace_back(TransferMap{key,img.w,img.h,{}}).rgba;
-                            rgba.assign(img.rgba.get(),img.rgba.get()+img.w*img.h*4);
-                            if (key=="normal"&&p["normalConvention"].S("OpenGL")=="OpenGL")
-                                for (size_t j=1;j<rgba.size();j+=4) rgba[j]=255-rgba[j];
-                            if (key=="orm"&&!p.Has(key)&&!high.materials.front().packedOcclusion)
-                                for (size_t j=0;j<rgba.size();j+=4) rgba[j]=255;
+                        if (keys.empty() || keys.size()>128) return Invalid("De 1 à 128 jeux source requis");
+                        const bool tiled=keys.size()>1 || *keys.begin()!=0 || p.Has("sourceFolder");
+                        auto folder=Utf8Path(p["sourceFolder"].S());
+                        if (p.Has("sourceFolder") && (!folder.is_absolute() || !std::filesystem::is_directory(folder)))
+                            return Invalid("Dossier source absolu requis");
+                        std::map<std::string,size_t> byRole;
+                        size_t decoded=0;
+                        for (int tile:keys) {
+                            int index=tile/1000;
+                            auto prefix="slot-"+std::to_string(index)+"."+std::to_string(1001+tile%1000);
+                            auto* slot=size_t(index)<high.materials.size()?&high.materials[index]:nullptr;
+                            std::map<std::string,PngMap> files;
+                            std::set<std::string> external;
+                            if (p["embedded"].B(true) && slot) {
+                                if (!slot->baseColorData.empty()) files["baseColor"]=std::make_shared<Bytes>(slot->baseColorData);
+                                if (slot->normalData) files["normal"]=slot->normalData;
+                                if (slot->metalRoughData) files["orm"]=slot->metalRoughData;
+                            }
+                            for (auto role:{"baseColor","normal","orm","height","masks","roughness","ao","metallic","emissive"}) {
+                                auto file=folder/(prefix+"."+role+".png");
+                                if (p.Has("sourceFolder") && std::filesystem::is_regular_file(file)) {
+                                    files[role]=ReadSource(PathUtf8(file));external.insert(role);
+                                } else if (p.Has(role)) { files[role]=ReadSource(p[role].S());external.insert(role); }
+                            }
+                            if (external.count("normal") && !p.Has("normalConvention"))
+                                return Invalid("Précisez normalConvention pour la carte normale de "+prefix);
+                            if (files.count("ao") || files.count("roughness") || files.count("metallic")) {
+                                if (external.count("orm")) return Invalid("ORM et canaux séparés dans "+prefix);
+                                files.erase("orm");
+                            }
+                            if (files.empty()) return Invalid("Aucune carte dans "+prefix);
+                            for (auto& [key,file]:files) {
+                                if (tiled) report["sets"][prefix][key]=external.count(key)?"file":"embedded";
+                                else report["sources"][key]=p.Has(key)?p[key].S():"embedded";
+                                Image img;
+                                if (!img.Load(file)||((key=="normal"||key=="orm")&&img.channels<3))
+                                    return Invalid("PNG absent ou invalide pour "+prefix+" / "+key);
+                                decoded+=size_t(img.w)*img.h*4;
+                                if (decoded>1024ull*1024*1024) return Invalid("Cartes source décodées au-delà de 1 Gio. Réduisez la résolution.");
+                                if (!byRole.count(key)) {
+                                    byRole[key]=maps.size();
+                                    maps.emplace_back().role=key;
+                                }
+                                auto& base=maps.at(byRole.at(key));
+                                auto& src=tiled?*(base.tiles[tile]=std::make_shared<TransferMap>()):base;
+                                src.role=key;src.w=img.w;src.h=img.h;
+                                auto& rgba=src.rgba;
+                                rgba.assign(img.rgba.get(),img.rgba.get()+img.w*img.h*4);
+                                if (key=="normal" && (!external.count(key) || p["normalConvention"].S("OpenGL")=="OpenGL"))
+                                    for (size_t j=1;j<rgba.size();j+=4) rgba[j]=255-rgba[j];
+                                if (key=="orm" && !external.count(key) && slot && !slot->packedOcclusion)
+                                    for (size_t j=0;j<rgba.size();j+=4) rgba[j]=255;
+                            }
                         }
+                        if (tiled) for (auto& map:maps) for (int key:keys) if (!map.tiles.count(key))
+                            return Invalid(map.role+" absente pour slot "+std::to_string(key/1000)+", UDIM "+std::to_string(1001+key%1000));
+                        if (!low.udims.empty() || !low.uvTiles.empty() || low.materials.size()>1)
+                            report["maps"]["packedAtlas"]=true;
                     }
-                    auto result=TransferMaterial(low,transfer?&high:nullptr,p.Has("cage")?&cage:nullptr,maps,o);
+                    MeshData previous;
+                    auto settings=o;
+                    if (p.Has("beforeMesh")) {
+                        if (!Utf8Path(p["beforeMesh"].S()).is_absolute() || !LoadMesh(p["beforeMesh"].S(),previous,&error))
+                            return AiResult::Fail("FileError","Maillage avant sculpture illisible "+error);
+                        settings.previous=&previous;
+                    }
+                    auto result=TransferMaterial(low,transfer?&high:nullptr,p.Has("cage")?&cage:nullptr,maps,settings);
                     if (!result.error.empty()) return Invalid(result.error);
                     report["request"]=p;
                     report["front"]=o.front; report["back"]=o.back; report["minDot"]=o.minDot;
@@ -530,6 +810,75 @@ void App::RegisterMaterialInputs() {
                         return stbi_write_png_to_func(append,&encoded,o.size,o.size,4,pixels.data(),4*o.size)
                             && decalio::Write(pack->scratch/file,encoded.data(),encoded.size());
                     };
+                    if (settings.previous) {
+                        auto& stats=report["densityChange"];
+                        stats["map"]=PathUtf8(pack->dest/"density.png");
+                        stats["reference"]=p["beforeMesh"];
+                        stats["legend"]="Texels per file unit, after / before. Red = half, gray = same, blue = double. Magenta = degenerate.";
+                        int degenerate=0,reduced=0,increased=0,stretched=0;
+                        float least=INFINITY,most=0,peak=0;
+                        for (u32 t=0;t<result.densityRatio.size();++t) {
+                            float density=result.densityRatio[t],stretch=result.stretchRatio[t];
+                            if (density<=0) {++degenerate;continue;}
+                            if (density<least) {least=density;stats["minFace"]=t;}
+                            if (density>most) {most=density;stats["maxFace"]=t;}
+                            if (stretch>peak) {peak=stretch;stats["stretchFace"]=t;}
+                            if (stretch>1.25f) ++stretched;
+                            if (density<.8f) ++reduced;
+                            if (density>1.2f) ++increased;
+                        }
+                        if (!std::isfinite(least)) return Invalid("Comparaison sans face exploitable");
+                        stats["minRatio"]=least;stats["maxRatio"]=most;
+                        stats["maxAnisotropy"]=peak;stats["anisotropyAbove1_25"]=stretched;
+                        stats["below80Percent"]=reduced;stats["above120Percent"]=increased;
+                        stats["degenerateGeometry"]=degenerate;
+                        if (!save("density.png",result.density)) return AiResult::Fail("WriteFailed","density.png");
+                    }
+                    if (p.Has("selectionMask")) {
+                        Image selection;
+                        const auto folder=Utf8Path(p["baselineFolder"].S());
+                        if (!folder.is_absolute() || !selection.Load(ReadSource(p["selectionMask"].S())) ||
+                            selection.w!=o.size || selection.h!=o.size)
+                            return Invalid("Dossier de référence absolu et masque de sélection PNG de même résolution requis");
+                        auto& stats=report["local"];
+                        int selected=0,misses=0,overlaps=0,background=0;
+                        const int count=o.size*o.size;
+                        Bytes allowed(count);
+                        for (int i=0;i<count;++i) {
+                            if (selection.Pixel(i)[0]<128) continue;
+                            ++selected;
+                            auto diag=&result.diagnostic[i*4];
+                            if (diag[0]) ++misses;
+                            if (diag[2]) ++overlaps;
+                            if (!diag[0] && !diag[1]) ++background;
+                            allowed[i]=diag[1] && !diag[0] && !diag[2];
+                        }
+                        if (!selected) return Invalid("Sélection vide (rouge ≥ 128)");
+                        stats["selected"]=selected;stats["misses"]=misses;stats["overlaps"]=overlaps;
+                        stats["background"]=background;
+                        for (auto& map:result.maps) {
+                            Image base;
+                            auto path=PathUtf8(folder/(map.role+".png"));
+                            if (!base.Load(ReadSource(path)) || base.w!=o.size || base.h!=o.size)
+                                return Invalid("Carte initiale absente ou dimensions incorrectes "+path);
+                            int changed=0,protectedPixels=0,outside=0;
+                            for (int i=0;i<count;++i) {
+                                auto dest=&map.rgba[i*4];
+                                auto initial=base.Pixel(i);
+                                if (!allowed[i]) {
+                                    if (std::memcmp(dest,initial,4)) ++protectedPixels;
+                                    std::copy_n(initial,4,dest);
+                                }
+                                if (std::memcmp(dest,initial,4)) {
+                                    if (selection.Pixel(i)[0]<128) ++outside;
+                                    ++changed;
+                                }
+                            }
+                            auto& row=stats["maps"][map.role];
+                            row["changed"]=changed;row["preventedChanges"]=protectedPixels;row["changedOutsideSelection"]=outside;
+                            if (outside) return AiResult::Fail("ProtectedPixels","Modification hors sélection");
+                        }
+                    }
                     if (!save("diagnostic.png",result.diagnostic)) return AiResult::Fail("WriteFailed","Diagnostic PNG");
                     for (auto& map:result.maps) {
                         auto file=map.role+".png";
@@ -560,19 +909,20 @@ void App::RegisterMaterialInputs() {
     bridge.Register({"shaderixel.paint3d_import_maps",
         "Importe les PNG 8 bits à la résolution du projet, en une opération. embedded lit les cartes GLB du slot unique, "
         "un chemin explicite est prioritaire. ORM = AO/Rugosité/Métal. Hauteur réservée au POM sans l’activer.",
-        Schema({{"embedded", T("boolean")}, {"publishedFolder", T("string","Dossier final indiqué dans les métadonnées après publication du lot")}, {"slot", T("string")}, {"baseColor", T("string")}, {"normal", T("string")},
+        Schema({{"packedAtlas", T("boolean","PNG déjà dans les UV compactées du projet")},{"embedded", T("boolean")}, {"emissive", T("string")}, {"publishedFolder", T("string","Dossier final indiqué dans les métadonnées après publication du lot")}, {"slot", T("string")}, {"baseColor", T("string")}, {"normal", T("string")},
                 {"normalConvention", Enum({"DirectX", "OpenGL"})}, {"orm", T("string")}, {"roughness", T("string")},
                 {"ao", T("string")}, {"metallic", T("string")}, {"masks", T("string")}, {"height", T("string")}}),
-        true, {"baseColor", "normal", "orm", "roughness", "ao", "metallic", "masks", "height"},
+        true, {"baseColor", "normal", "orm", "roughness", "ao", "metallic", "masks", "height","emissive"},
         [this, active](const Json& p, const std::string&) {
             auto* v = active();
             if (!v) return AiResult::Fail("NoMesh", "Projet Paint 3D requis");
             auto& d = *v->doc;
             auto& s = d.S();
             const auto& mesh = v->mesh->data;
-            if (!mesh.udims.empty() || !mesh.uvTiles.empty() || mesh.materials.size() > 1)
-                return Invalid("Import global ambigu. Utilisez un seul jeu de textures sans tuilage automatique.");
-            const auto* slot = mesh.materials.empty() ? nullptr : &mesh.materials.front();
+            if ((!mesh.udims.empty() || !mesh.uvTiles.empty() || mesh.materials.size()>1) && !p["packedAtlas"].B())
+                return Invalid("Utilisez paint3d.reproject puis packedAtlas=true pour une cible multi-matériaux ou UDIM.");
+            if (p["packedAtlas"].B() && (p["embedded"].B() || p.Has("slot"))) return Invalid("Un atlas projeté utilise les PNG de la cible");
+            const auto* slot = mesh.materials.empty() || p["packedAtlas"].B() ? nullptr : &mesh.materials.front();
             if (p.Has("slot") && (!slot || p["slot"].S() != slot->name)) return Invalid("Slot de matériau inconnu");
             if (p.Has("normal") != p.Has("normalConvention")) return Invalid("Indiquez normal et normalConvention ensemble");
             if (p.Has("orm") && (p.Has("roughness") || p.Has("metallic") || p.Has("ao")))
@@ -587,8 +937,15 @@ void App::RegisterMaterialInputs() {
                     files[slot->packedOcclusion ? "orm" : "metalRough"] = slot->metalRoughData;
                 if (files.empty()) return Invalid("Aucune carte embarquée disponible");
             }
-            for (const auto* role : {"baseColor", "normal", "orm", "roughness", "ao", "metallic", "masks", "height"})
-                if (p.Has(role)) files[role] = ReadSource(p[role].S());
+            for (const auto* role : {"baseColor", "normal", "orm", "roughness", "ao", "metallic", "masks", "height","emissive"})
+                if (p.Has(role)) {
+                    const auto path=Utf8Path(p[role].S());
+                    std::error_code ec;
+                    if (path.is_absolute() && std::filesystem::file_size(path,ec)>32u*1024*1024 && !ec)
+                        return AiResult::Fail(std::string_view(role)=="masks"?"MaskPNGTooLarge":"PNGTooLarge",
+                                              p[role].S()+" dépasse la limite de 32 Mio");
+                    files[role]=ReadSource(p[role].S());
+                }
             if (files.empty()) return Invalid("Choisissez au moins une carte");
             std::map<Channel, gpu::TexturePtr> prepared;
             for (const auto& [role, file] : files) {
@@ -608,7 +965,7 @@ void App::RegisterMaterialInputs() {
                 }
                 meta["slot"] = slot ? slot->name : "";
                 meta["width"] = image.w; meta["height"] = image.h;
-                meta["colorSpace"] = role == "baseColor" ? "sRGB" : "linear";
+                meta["colorSpace"] = (role=="emissive" || role == "baseColor") ? "sRGB" : "linear";
                 const bool gl = role == "normal" && p["normalConvention"].S("OpenGL") == "OpenGL";
                 if (role == "normal") {
                     meta["input"] = gl ? "OpenGL" : "DirectX";
@@ -621,10 +978,12 @@ void App::RegisterMaterialInputs() {
                     return bool(prepared[channel]);
                 };
                 bool ok = true;
+                if (role!="masks") next.originals[role]=file;
                 if (role == "height") {
                     if (s.pom.heightMap) return Invalid("Une hauteur POM est déjà liée");
                 } else if (role == "masks") next.masks = file;
                 else if (role == "normal") ok = prepare(Channel::Normal, -1);
+                else if (role == "emissive") ok = prepare(Channel::Emissive, -1);
                 else if (role == "baseColor") ok = prepare(Channel::BaseColor, -1);
                 else if (role == "ao") ok = prepare(Channel::Occlusion, 0);
                 else if (role == "metallic") ok = prepare(Channel::Metallic, 0);
@@ -662,11 +1021,61 @@ void App::RegisterMaterialInputs() {
             return AiResult::Ok(DescribeInputs(s.inputs));
         }});
 
+    bridge.Register({"shaderixel.paint3d_ice_validate",
+        "Contrôle en lecture seule. Sans projet, vérifie le .cvmesh d’origine. project=true contrôle aussi la géométrie et les UV actifs. "
+        "size lance la projection sans modifier le projet. Les conflits donnent le pixel, les faces, les îlots et l’épaisseur. "
+        "Les indices du profil sont ceux du .cvmesh, avant les coutures. repairRoundoff simule la correction en mémoire.",
+        Schema({{"companion",T("string")},{"project",T("boolean")},{"repairRoundoff",T("boolean")},
+            {"size",Range("integer",16,4096)},{"Scale",Range("number",.001,10000)},{"spanCm",Range("number",.001,10000000)},
+            {"offset",Range("integer",0,16777215)},{"limit",Range("integer",1,48)},{"assetId",T("string")}}),
+        false,{"companion"},[active](const Json& p,const std::string&) {
+            const bool needs=p["project"].B() || p.Has("size") || !p.Has("companion");
+            auto* view=needs?active():nullptr;
+            if (needs && !view) return AiResult::Fail("NoMesh","Projet Paint 3D requis pour la projection");
+            const auto* mesh=view?&view->mesh->data:nullptr;
+            Json r=Json::Object();
+            r["valid"]=true;r["assetId"]=p["assetId"].S(mesh?mesh->name:"");
+            float span=p["spanCm"].F();
+            std::vector<float4> data;
+            if (p.Has("companion")) {
+                if (!iceqa::Companion(p["companion"].S(),mesh,data,span,r,p["repairRoundoff"].B()))
+                    return AiResult::Ok(r);
+                if (p.Has("spanCm") && std::abs(span-p["spanCm"].F())>.001f*span) {
+                    iceqa::Error(r,"SpanMismatch","spanCm ne correspond pas au compagnon");
+                    return AiResult::Ok(r);
+                }
+            } else {
+                if (mesh->colorComponents!=4 || mesh->color0.size()!=mesh->vertices.size())
+                    return AiResult::Fail("MissingMask","COLOR_0 RGBA absent. Indiquez un compagnon .cvmesh.");
+                data=mesh->color0;
+                r["indexBasis"]="COLOR_0"; r["spanCm"]=span;
+                if (!iceqa::Validate(data,r,p["repairRoundoff"].B())) return AiResult::Ok(r);
+            }
+            if (mesh && !iceqa::CheckUV(*mesh,r)) return AiResult::Ok(r);
+            if (span>0) {
+                for (auto k:{"min","max"}) {
+                    double a=std::clamp(r["channels"]["A"][k].Num(),0.,1.);
+                    r["vertexThicknessCm"][k]=a*a*span*p["Scale"].Num(1);
+                }
+                r["alphaHalfCm"]=span*.25*p["Scale"].Num(1);
+            }
+            if (p.Has("size")) {
+                if (!span) return Invalid("spanCm requis pour la projection de COLOR_0");
+                auto& projected=r["projection"];
+                projected["spanCm"]=span;
+                auto bytes=RasterData(*mesh,data,p["size"].I(),projected,true,&p);
+                if (!bytes) iceqa::Error(r,projected["code"].S().c_str(),projected["message"].S());
+                r["requiresFirstPolicy"]=projected["conflictingTexels"].I()>0;
+            }
+            return AiResult::Ok(r);
+        }});
+
     bridge.Register({"shaderixel.paint3d_ice",
         "Glace opaque qanga.ice.v1. Première utilisation : maskSource (COLOR_0, cvmesh ou masks RGBA), spanCm sauf pour cvmesh. "
         "Alpha = racine de l’épaisseur relative. Scale est uniforme. Les cartes de cuisson Paint 3D n’ont pas ce profil.",
         Schema({{"maskSource",Enum({"COLOR_0","cvmesh","masks"})},{"companion",T("string")},{"enabled",T("boolean")},
-                {"overlapPolicy",Enum({"reject","first"})},
+                {"overlapPolicy",Enum({"reject","first"})},{"repairRoundoff",T("boolean","Borne les seuls écarts de 1e-6 ou moins sur une copie en mémoire")},
+                {"diffusionSource",Enum({"auto","ice","finish"})},
                 {"spanCm",Range("number",.001,10000000)},{"Scale",Range("number",.001,10000)},{"assetId",T("string")},
                 {"ScatterStrength",Range("number",0,1)},{"DepthCm",Range("number",.01,100000)},
                 {"TransmissionTint",T("array","RGB linéaire 0..1")},{"mipBias",Range("integer",0,1)}}),
@@ -694,14 +1103,18 @@ void App::RegisterMaterialInputs() {
                 profile = Json::Object();
                 if (type != "masks") {
                     std::vector<float4> data;
+                    auto& validation=profile["validation"];
                     if (type == "COLOR_0") {
                         if (mesh.colorComponents!=4 || mesh.color0.size()!=mesh.vertices.size())
                             return AiResult::Fail("MissingMask","COLOR_0 RGBA absent ou incomplet. Indiquez un compagnon .cvmesh ou une carte masks RGBA.");
                         data = mesh.color0;
+                        validation["indexBasis"]="COLOR_0";
+                        if (!iceqa::Validate(data,validation,p["repairRoundoff"].B()))
+                            return AiResult::Fail(validation["code"].S(),validation["message"].S());
                     } else {
                         float measured = 0;
-                        if (!Companion(p["companion"].S(),mesh,data,measured))
-                            return AiResult::Fail("MeshMismatch","Compagnon illisible, sommets ambigus ou triangles différents");
+                        if (!iceqa::Companion(p["companion"].S(),&mesh,data,measured,validation,p["repairRoundoff"].B()))
+                            return AiResult::Fail(validation["code"].S(),validation["message"].S());
                         if (span && std::abs(span-measured)>.001f*measured) return Invalid("spanCm ne correspond pas au compagnon");
                         span = measured;
                     }
@@ -711,7 +1124,7 @@ void App::RegisterMaterialInputs() {
                     if (!next.masks && profile["conflictingTexels"].I() && p["overlapPolicy"].S()!="first")
                         return AiResult::Fail("UVConflict",std::to_string(profile["conflictingTexels"].I())+" texels en conflit sur "+
                             std::to_string(profile["coveredTexels"].I())+". Corrigez les UV ou choisissez overlapPolicy=first.");
-                    if (!next.masks) return Invalid("Données hors limites, UV invalides ou PNG supérieur à 32 Mio");
+                    if (!next.masks) return AiResult::Fail(profile["code"].S(),profile["message"].S());
                     next.sources["masks"]["source"] = p["companion"].S("COLOR_0");
                     next.sources["masks"]["colorSpace"] = "linear";
                 } else {
@@ -744,10 +1157,12 @@ void App::RegisterMaterialInputs() {
                 ice["enabled"] = true;
             } else if (!profile.IsObject() || !next.masks) return Invalid("Choisissez une source de masque explicite");
             else if (p.Has("spanCm") || p.Has("assetId")) return Invalid("Les dimensions et l’identifiant sont liés à la source");
-            for (auto k : {"ScatterStrength","DepthCm","Scale","TransmissionTint","enabled","mipBias"})
+            for (auto k : {"ScatterStrength","DepthCm","Scale","TransmissionTint","enabled","mipBias","diffusionSource"})
                 if (p.Has(k)) ice[k] = p[k];
             if (ice["enabled"].B() && (d.S().pom.enabled || (d.pbrChannels & (1u << int(Channel::Opacity)))))
                 return Invalid("Ce profil opaque requiert un projet sans découpe et sans POM actif");
+            if (std::as_const(ice)["diffusionSource"].S()=="finish" && !std::as_const(next.sources)["finish"].Has("scatter"))
+                return Invalid("La finition doit définir scatter avant de sélectionner finish");
             ice["sourceSize"] = d.Width();
             ice["targetSize"] = d.Width() >> ice["mipBias"].I();
             ice["allowedMips"] = int(std::log2(d.Width())) + 1 - ice["mipBias"].I();
@@ -757,24 +1172,31 @@ void App::RegisterMaterialInputs() {
             change.Commit();
             Json result = DescribeInputs(d.S().inputs);
             result["ice"] = d.S().inputs.ice;
+            result["effectiveDiffusion"]=iceqa::Effective(d.S().inputs);
             return AiResult::Ok(std::move(result));
         }});
 
     bridge.Register({"shaderixel.paint3d_mask",
-        "Correction de rugosité non destructive, dans l’ordre des masques. Chaque étape applique saturate(rugosité + delta × masque). "
+        "Corrections PBR réversibles par canal du masque. delta = rugosité. baseColorDelta et emissiveDelta = trois écarts sRGB. Les autres écarts sont linéaires. "
         "Source masks linéaire de paint3d.import_maps. Relire les identifiants dans paint3d.info.",
         Schema({{"action", Enum({"add","update","delete","move"})}, {"id", Range("integer",1,1073741823)},
                 {"name", T("string")}, {"channel", Enum({"r","g","b","a"})}, {"index", Range("integer",0,31)},
                 {"enabled", T("boolean")}, {"invert", T("boolean")}, {"low", Range("number",0,1)}, {"high", Range("number",0,1)},
-                {"opacity", Range("number",0,1)}, {"blur", Range("integer",0,64)}, {"delta", Range("number",-1,1)}}, {"action"}),
+                {"opacity", Range("number",0,1)}, {"blur", Range("integer",0,64)}, {"delta", Range("number",-1,1)},
+                {"baseColorDelta",T("array")},{"emissiveDelta",T("array")},{"normalStrength",Range("number",0,4)},
+                {"metallicDelta",Range("number",-1,1)},{"heightDelta",Range("number",-1,1)},{"aoDelta",Range("number",-1,1)},
+                {"coatDelta",Range("number",-1,1)},{"transmissionDelta",Range("number",-1,1)},{"scatterDelta",Range("number",-1,1)}}, {"action"}),
         true, {}, [this,active](const Json& p, const std::string&) {
             auto* v = active();
             if (!v) return AiResult::Fail("NoMesh", "Projet Paint 3D requis");
             auto& d = *v->doc;
             auto& inputs = d.S().inputs;
-            auto* layer = inputs.material ? MaterialChannelLayer(d, inputs.material, Channel::Roughness) : nullptr;
-            if (!layer || !layer->locked || !d.GetSurface(layer->surface) || !inputs.roughness || !inputs.masks)
-                return Invalid("Source de rugosité verrouillée et carte masks requises");
+            if (!inputs.masks || inputs.profile.IsObject()) return Invalid("Carte masks libre requise");
+            for (auto key:{"baseColorDelta","emissiveDelta"}) if (p.Has(key)) {
+                if (!p[key].IsArray() || p[key].Size()!=3) return Invalid("Trois écarts RGB requis");
+                for (auto& x:p[key].Elements()) if (x.GetType()!=Json::Type::Number || std::abs(x.F())>1)
+                    return Invalid("Écart RGB hors limites");
+            }
             auto masks = inputs.corrections;
             const auto action = p["action"].S();
             auto it = std::ranges::find_if(masks, [&](const Json& mask) { return mask["id"].U() == p["id"].U(); });
@@ -794,7 +1216,7 @@ void App::RegisterMaterialInputs() {
                 masks.erase(it);
                 masks.insert(masks.begin()+p["index"].I(), std::move(moved));
             } else {
-                for (auto key : {"name","enabled","channel","delta","opacity","low","high","blur","invert"})
+                for (auto key : {"name","enabled","channel","delta","opacity","low","high","blur","invert","baseColorDelta","emissiveDelta","normalStrength","metallicDelta","aoDelta","heightDelta","coatDelta","transmissionDelta","scatterDelta"})
                     if (p.Has(key)) (*it)[key] = p[key];
                 if ((*it)["name"].S().empty() || (*it)["low"].F() >= (*it)["high"].F(1))
                     return Invalid("Nom requis et seuil bas strictement inférieur au seuil haut");
@@ -802,62 +1224,169 @@ void App::RegisterMaterialInputs() {
             // Metadata-only changes (in particular the three initial neutral
             // corrections) must not duplicate a 4K GPU surface in history.
             auto activeStack = [](const auto& items) {
-                Json signature = Json::Array();
-                for (auto mask : items) if (mask["enabled"].B(true) && mask["delta"].F()) {
-                    mask.Erase("name");
-                    signature.Push(std::move(mask));
+                Json signature=Json::Array();
+                for (auto mask:items) if (mask["enabled"].B(true)) {
+                    bool edits=false;
+                    for (auto key:{"delta","metallicDelta","aoDelta","heightDelta","coatDelta","transmissionDelta","scatterDelta"})
+                        edits|=mask[key].F()!=0;
+                    for (auto key:{"baseColorDelta","emissiveDelta"}) for (auto& x:mask[key].Elements()) edits|=x.F()!=0;
+                    if (!edits && mask["normalStrength"].F(1)==1) continue;
+                    mask.Erase("name"); signature.Push(std::move(mask));
                 }
-                return signature.Dump(0);
+                return signature;
             };
-            const bool needsAlpha = std::ranges::any_of(masks,[](const Json& m) { return m["channel"].S()=="a"; });
-            if (!needsAlpha && activeStack(inputs.corrections) == activeStack(masks)) {
-                Edit change(d,v->history,"Masques de rugosité");
-                if (action=="add") d.NewId();
-                inputs.corrections = std::move(masks);
-                change.Commit();
-                return AiResult::Ok(DescribeInputs(inputs));
+            auto previous=activeStack(inputs.corrections), activeMasks=activeStack(masks);
+            auto changes=[&](const char* key) {
+                auto extract=[&](const Json& list) {
+                    Json sig=Json::Array();
+                    for (auto& m:list.Elements()) if (m.Has(key) && !m[key].IsNull() &&
+                        (m[key].IsArray() || m[key].F()!=(std::string_view(key)=="normalStrength"?1:0))) {
+                        Json item=Json::Object();
+                        for (auto k:{"channel","invert","low","high","blur","opacity",key}) if (m.Has(k)) item[k]=m[k];
+                        sig.Push(item);
+                    }
+                    return sig.Dump(0);
+                };
+                return extract(previous)!=extract(activeMasks);
+            };
+            Image source;
+            if (!source.Load(inputs.masks) || source.w!=int(d.Width()) || source.h!=int(d.Height()))
+                return Invalid("Source de masques absente ou dimensions modifiées");
+            for (auto& m:masks) if (m["channel"].S()=="a" && source.channels!=4 && source.channels!=2)
+                return Invalid("La source ne possède pas de canal alpha");
+            size_t count=size_t(source.w)*source.h;
+            auto encode=[&](const Bytes& data)->PngMap {
+                auto png=std::make_shared<Bytes>();
+                auto append=[](void* dst,void* src,int n) {
+                    auto& bytes=*static_cast<Bytes*>(dst);
+                    bytes.insert(bytes.end(),static_cast<u8*>(src),static_cast<u8*>(src)+n);
+                };
+                if (!stbi_write_png_to_func(append,png.get(),source.w,source.h,4,data.data(),source.w*4) ||
+                    png->size()>32u*1024*1024) return {};
+                return png;
+            };
+            std::map<Id,gpu::TexturePtr> prepared;
+            auto newHeight=d.S().pom.heightMap;
+            struct Target { const char *key,*role; Channel channel; int component; };
+            const Target targets[]={{"delta","roughness",Channel::Roughness,1},{"aoDelta","ao",Channel::Occlusion,0},
+                {"metallicDelta","metallic",Channel::Metallic,2},{"baseColorDelta","baseColor",Channel::BaseColor,-1},
+                {"emissiveDelta","emissive",Channel::Emissive,-1},{"normalStrength","normal",Channel::Normal,-1},
+                {"heightDelta","height",Channel::Height,0}};
+            for (auto [key,role,channel,component]:targets) {
+                if (!changes(key)) continue;
+                auto get=[&](const char* name)->PngMap {
+                    auto pos=inputs.originals.find(name);
+                    return pos==inputs.originals.end()?nullptr:pos->second;
+                };
+                auto original=get(role);
+                if (original) component=std::min(component,0);
+                else if (channel==Channel::Roughness) {
+                    original=inputs.roughness;
+                    if (inputs.sources.Has("roughness")) component=0;
+                } else if (channel==Channel::Occlusion || channel==Channel::Metallic) {
+                    original=get("orm");
+                    if (!original && channel==Channel::Metallic) original=get("metalRough");
+                }
+                Image image;
+                if (!image.Load(original) || image.w!=source.w || image.h!=source.h)
+                    return Invalid(std::string("Carte d’origine requise pour ")+role);
+                auto rgba=std::shared_ptr<u8>(new u8[count*4],std::default_delete<u8[]>());
+                std::memcpy(rgba.get(),image.rgba.get(),count*4);
+                const bool normal=channel==Channel::Normal, rgb=component<0 && !normal;
+                // Keep scalar stacks in float until the final rounding, just like legacy roughness.
+                std::vector<float> scalar(count,1);
+                if (!normal && !rgb) for (size_t i=0;i<count;++i) scalar[i]=image.Pixel(i)[component]/255.f;
+                for (auto& m:activeMasks.Elements()) {
+                    if (!m.Has(key) || m[key].IsNull()) continue;
+                    const auto weights=Weights(source,m);
+                    if (weights.size()!=count) return Invalid("Masque invalide");
+                    float delta=m[key].F();
+                    float offsets[3]{};
+                    if (rgb) for (int c=0;c<3;c++) offsets[c]=m[key].At(c).F();
+                    for (size_t i=0;i<count;i++) {
+                        if (rgb) {
+                            for (int c=0;c<3;c++) rgba.get()[4*i+c]=Quantize(rgba.get()[4*i+c]/255.f+weights[i]*offsets[c]);
+                        } else if (normal) scalar[i]*=1+(delta-1)*weights[i];
+                        else scalar[i]=std::clamp(scalar[i]+delta*weights[i],0.f,1.f);
+                    }
+                }
+                if (!rgb) for (size_t i=0;i<count;i++) {
+                    auto* dst=rgba.get()+4*i;
+                    if (normal) {
+                        if (scalar[i]==1) continue;
+                        const auto n=Normalize({(dst[0]-127.5f)*scalar[i],(dst[1]-127.5f)*scalar[i],dst[2]-127.5f});
+                        dst[0]=Quantize(.5f+.5f*n.x);dst[1]=Quantize(.5f+.5f*n.y);dst[2]=Quantize(.5f+.5f*n.z);
+                    } else dst[component]=Quantize(scalar[i]);
+                }
+                image.rgba=rgba;
+                if (channel==Channel::Height) {
+                    newHeight=encode(Bytes(rgba.get(),rgba.get()+count*4));
+                    if (!newHeight) return Invalid("Échec d’encodage de hauteur");
+                    continue;
+                }
+                auto* layer=MaterialChannelLayer(d,inputs.material,channel);
+                if (!layer || !layer->locked || !d.GetSurface(layer->surface)) return Invalid("Calque source verrouillé requis");
+                auto tex=UploadMap(d,*ctx,image,component,normal && std::as_const(inputs.sources)["normal"]["input"].S()=="OpenGL");
+                if (!tex) return AiResult::Fail("NotReady","Mémoire vidéo insuffisante");
+                prepared[layer->surface]=std::move(tex);
             }
-            Image rough, source;
-            if (!rough.Load(inputs.roughness) || !source.Load(inputs.masks) ||
-                rough.w != int(d.Width()) || rough.h != int(d.Height()) || source.w != rough.w || source.h != rough.h)
-                return Invalid("Source absente ou dimensions modifiées");
-            const int c = inputs.sources.Has("roughness") ? 0 : 1;
-            std::vector<float> result(size_t(rough.w)*rough.h);
-            for (size_t i = 0; i < result.size(); ++i) result[i] = rough.Pixel(i)[c]/255.f;
-            for (const auto& mask : masks) {
-                if (mask["channel"].S() == "a" && source.channels != 4 && source.channels != 2)
-                    return Invalid("La source ne possède pas de canal alpha");
-                if (!mask["enabled"].B(true) || !mask["delta"].F()) continue;
-                auto values = Weights(source, mask);
-                if (values.empty()) return Invalid("Réglages du masque invalides");
-                float delta = mask["delta"].F();
-                for (size_t i = 0; i < result.size(); ++i)
-                    result[i] = std::clamp(result[i]+delta*values[i], 0.f, 1.f);
+            auto optics=inputs.optics;
+            auto flags=inputs.opticsFlags;
+            if (changes("coatDelta") || changes("transmissionDelta") || changes("scatterDelta")) {
+                Bytes data(count*4,128);
+                flags=0;
+                int component=0;
+                for (auto key:{"coatDelta","transmissionDelta","scatterDelta"}) {
+                    std::vector<float> sum;
+                    for (auto& m:activeMasks.Elements()) if (m[key].F()!=0) {
+                        if (sum.empty()) sum.resize(count);
+                        const auto weights=Weights(source,m);
+                        if (weights.size()!=count) return Invalid("Masque optique invalide");
+                        float delta=m[key].F();
+                        for (size_t i=0;i<count;++i) sum[i]+=delta*weights[i];
+                    }
+                    if (!sum.empty()) {
+                        flags|=1u<<component;
+                        for (size_t i=0;i<count;++i) data[4*i+component]=u8(128+std::lround(127*std::clamp(sum[i],-1.f,1.f)));
+                    }
+                    ++component;
+                }
+                optics=flags?encode(data):nullptr;
+                if (flags && !optics) return Invalid("Échec d’encodage optique");
             }
-            Bytes gray(result.size());
-            std::transform(result.begin(), result.end(), gray.begin(), Quantize);
-            auto texture = UploadMap(d, *ctx, rough, c, false, &gray);
-            if (!texture) return AiResult::Fail("NotReady", "Mémoire vidéo insuffisante");
-            Edit change(d, v->history, "Correction de rugosité");
-            if (action == "add") d.NewId();
-            // The previous texture remains alive in the undo snapshot.
-            inputs.corrections = std::move(masks);
-            d.GetSurface(layer->surface)->tex = std::move(texture);
-            d.TouchSurface(layer->surface);
+            Edit change(d,v->history,"Corrections PBR");
+            if (action=="add") d.NewId();
+            inputs.corrections=std::move(masks);
+            inputs.optics=optics; inputs.opticsFlags=flags;
+            d.S().pom.heightMap=newHeight;
+            for (auto& [surface,tex]:prepared) {
+                d.GetSurface(surface)->tex=std::move(tex);
+                d.TouchSurface(surface);
+            }
             change.Commit();
             return AiResult::Ok(DescribeInputs(inputs));
         }});
 
     bridge.Register({"shaderixel.paint3d_smart_material",
-        "Bibliothèque de piles de remplissages et de masques. list donne aussi les sources indexées depuis zéro. apply ajoute les couches en une opération annulable. save enregistre les remplissages sans pixels peints.",
-        Schema({{"action",Enum({"list","apply","save"})},{"name",T("string")},{"description",T("string")}},{"action"}),
+        "Bibliothèque de piles de remplissages et de masques. list résume les références et les sources indexées depuis zéro. describe renvoie la pile complète par nom ou preset. apply ajoute les couches en une opération annulable. save enregistre les remplissages sans pixels peints. Morphologie avec seed et frequency. Sur living_rock, growth et moisture règlent la colonisation.",
+        Schema({{"action",Enum({"list","describe","apply","save"})},{"name",T("string")},{"description",T("string")},
+                {"seed",Range("integer",0,65535)},{"frequency",Range("number",.1,10)},
+                {"growth",Range("number",0,1)},{"moisture",Range("number",0,1)}},{"action"}),
         true,{},[this,active](const Json& p,const std::string&) {
             const auto action=p["action"].S(), name=p["name"].S();
             auto* v=active();
             Json out=Json::Object();
             if (action=="list") {
                 out["library"]=Json::Array();
-                for (auto& m:SmartMaterials()) out["library"].Push(m);
+                for (auto& m:SmartMaterials()) {
+                    if (m["external"].B()) out["library"].Push(m);
+                    else {
+                        Json item=Json::Object();
+                        for (auto k:{"name","preset","family","description"}) if (m.Has(k)) item[k]=m[k];
+                        item["layerCount"]=int(m["layers"].Size());
+                        out["library"].Push(item);
+                    }
+                }
                 if (v) {
                     const auto& mesh=v->mesh->data;
                     out["vertexChannels"]=mesh.colorComponents;
@@ -866,6 +1395,11 @@ void App::RegisterMaterialInputs() {
                     for (auto& m:mesh.materials) out["slots"].Push(m.name);
                 }
                 return AiResult::Ok(out);
+            }
+            if (action=="describe") {
+                for (auto& m:SmartMaterials()) if (!name.empty() && (m["name"].S()==name || m["preset"].S()==name))
+                    return AiResult::Ok(m);
+                return Invalid("Matériau inconnu");
             }
             if (!v || name.empty()) return Invalid("Projet 3D et nom requis");
             out["name"]=name;
@@ -878,9 +1412,22 @@ void App::RegisterMaterialInputs() {
                     !SaveSmartMaterial(*v,name,p["description"].S())) return Invalid("Impossible de créer ce matériau");
                 return AiResult::Ok(out);
             }
-            for (auto& m:SmartMaterials()) if (m["name"].S()==name) {
-                ApplySmartMaterial(*v,m);
-                out["layers"]=(int)m["layers"].Size();
+            for (auto& m:SmartMaterials()) if (m["name"].S()==name || m["preset"].S()==name) {
+                if (m["family"].S()=="morphology" && (v->doc->Width()>4096 || v->doc->Width()!=v->doc->Height()))
+                    return Invalid("Les masques morphologiques nécessitent un projet carré de 4096 px maximum");
+                auto stack=MorphologyStack(m,p);
+                auto& d=*v->doc;
+                if (!v->renderer.MeshPrepare(d,*ctx,*v->mesh)) return AiResult::Fail("NotReady","Maillage en préparation");
+                auto first=d.S().nextId;
+                ApplySmartMaterial(*v,stack);
+                v->renderer.Prepare(d,*ctx);
+                UpdateProjections(*v);
+                UpdateSmartMasks(*v);
+                std::set<Id> made;
+                for (auto& layer:d.S().layers) if (layer.material>=first) made.insert(layer.material);
+                for (auto id:made) out["materials"].Push(id);
+                out["baking"]=mapsBake.running;
+                out["layers"]=(int)made.size();
                 return AiResult::Ok(out);
             }
             return Invalid("Matériau intelligent inconnu");
@@ -888,14 +1435,17 @@ void App::RegisterMaterialInputs() {
 
     bridge.Register({"shaderixel.paint3d_generator",
         "Affecte un masque intelligent natif à un calque de remplissage. Les arêtes, creux, zones occultées et parties fines "
-        "nécessitent paint3d.bake avec kind=smart_masks. Abrasion prend widthCm et unitToCm. Pour vertex, part ou slot, voir les indices de smart_material list.",
+        "nécessitent paint3d.bake avec kind=smart_masks. Abrasion prend widthCm et unitToCm. Pour vertex, part ou slot, voir les indices de smart_material list. Les masques moss, lichen et fungi utilisent smart_masks, moisture et growth.",
         Schema({{"material", Range("integer",1,1073741823)},
-                {"type", Enum({"edge","cavity","dust","gradient","occlusion","noise","thin","full","anchor","streaks","vertex","part","slot","deposit","rust","corrosion","curvature","rain","abrasion"})},
+                {"type", Enum({"edge","cavity","dust","gradient","occlusion","noise","thin","full","anchor","streaks","vertex","part","slot","deposit","rust","corrosion","curvature","rain","abrasion","runoff","moisture","polish","flake","weld","joint","assembly","panels","technical","pores","scales","veins","tissue","fibers","moss","lichen","fungi","semantic","functional","hatch","hatch_seam","vent","vascular","roots","ribs","eco_moss","eco_lichen","eco_fungi","membrane","tendons","shell"})},
                 {"amount", Range("number",0,1)}, {"contrast", Range("number",.5,20)}, {"noise", Range("number",0,1)},
                 {"detailScale", Range("number",.01,2000)}, {"detailMix",Range("number",0,1)}, {"streakLength",Range("number",1,100)},
                 {"widthCm",Range("number",.0001,1e6)},{"unitToCm",Range("number",.00001,1e5)}, {"index",Range("integer",0,65535)},
                 {"source",Range("integer",1,1073741823)}, {"channel",Range("integer",-1,11)}, {"anchor",Range("integer",0,3)}, {"radius",Range("number",0,64)},
                 {"scale", Range("number",.01,1000)}, {"seed", Range("integer",0,65535)}, {"invert", T("boolean")},
+                {"growth",Range("number",0,1)},{"moisture",Range("number",0,1)},
+                {"role",T("string")},{"wearClass",Range("integer",1,5)},{"years",Range("number",0,120)},
+                {"light",Range("number",0,1)},{"temperature",Range("number",-40,70)},
                 {"direction", Enum({"+Y","-Y","+X","-X","+Z","-Z"})}}, {"material","type"}),
         true, {}, [this,active](const Json& p, const std::string&) {
             auto* v = active();
@@ -904,7 +1454,7 @@ void App::RegisterMaterialInputs() {
             Id id = p["material"].U();
             auto* layer = AnyMaterialLayer(d,id);
             if (!layer || !layer->mask || IsFolder3D(d,id) || IsPaintLayer3D(d,id)) return Invalid("Remplissage avec masque requis");
-            const char* types[] = {"edge","cavity","dust","gradient","occlusion","noise","thin","full","anchor","streaks","vertex","part","slot","deposit","rust","corrosion","curvature","rain","abrasion"};
+            const char* types[] = {"edge","cavity","dust","gradient","occlusion","noise","thin","full","anchor","streaks","vertex","part","slot","deposit","rust","corrosion","curvature","rain","abrasion","runoff","moisture","polish","flake","weld","joint","assembly","panels","technical","pores","scales","veins","tissue","fibers","moss","lichen","fungi","semantic","functional","hatch","hatch_seam","vent","vascular","roots","ribs","eco_moss","eco_lichen","eco_fungi","membrane","tendons","shell"};
             const char* directions[] = {"+Y","-Y","+X","-X","+Z","-Z"};
             int type = int(std::ranges::find(types,p["type"].S()) - types);
             if (type>=9) type+=4; // 9..12 are raw mesh maps.
@@ -925,14 +1475,20 @@ void App::RegisterMaterialInputs() {
                 if (!p.Has("widthCm") || !p.Has("unitToCm")) return Invalid("Abrasion : widthCm et unitToCm requis");
                 if (p["widthCm"].F()*mesh.data.srcScale/p["unitToCm"].F()>.25f) return Invalid("Bande trop large pour ce maillage");
             } else if (p.Has("widthCm") || p.Has("unitToCm")) return Invalid("Largeur physique réservée à abrasion");
+            if (type==40 && studio::Lookup(p["role"].S())<0) return Invalid("Rôle requis. Voir paint3d.semantics");
+            if (type<37 && (p.Has("growth")||p.Has("moisture"))) return Invalid("Croissance réservée à moss, lichen et fungi");
             if (type>=14 && d.Width()>4096) return Invalid("Résolution maximale de 4096 pour ce masque");
-            if ((type == 0 || type == 1 || type == 4 || type == 6 || (type>=18 && type<=20)) &&
+            if ((type == 0 || type == 1 || type == 4 || type == 6 || (type>=18 && type<=20) || type==25 || type==26 || (type>=37 && type<=39)) &&
                 (!mesh.maps || mesh.mapsForRevision != mesh.revision))
                 return AiResult::Fail("NotReady", "Cuisez d’abord les cartes smart_masks du modèle actif");
             if (!v->renderer.MeshPrepare(d,*ctx,mesh)) return AiResult::Fail("NotReady", "Maillage en préparation");
             Json g = p;
             g.Erase("material"); g.Erase("direction");
             g["type"] = type; g["dir"] = dir;
+            if (type==40 || type==41) {
+                const auto& saved=std::as_const(d.S()).inputs.sources["semantics"];
+                if (saved.IsObject()) for (auto k:{"fingerprint","planes","assignments","threshold"}) if (saved.Has(k)) g[k]=saved[k];
+            }
             if (type>=14 && !p.Has("noise")) g["noise"]=0;
             if (type==14 && !p.Has("contrast")) g["contrast"]=1;
             const auto text = g.Dump(0);

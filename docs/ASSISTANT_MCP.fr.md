@@ -72,13 +72,107 @@ Les opérations suivantes partagent les mêmes paramètres dans le MCP, les SDK 
 
 Le résultat donne `material` et `graph`. Renvoyez uniquement `material` pour le relire, ajoutez `pbr` pour modifier une finition ou renvoyez `nodes` pour remplacer le graphe. Jusqu’à 16 nœuds, 4096 px par axe et 134 217 728 pixels cumulés sur les nœuds. Les sorties sont la couleur de base, la rugosité, le métal, la normale DirectX, l’occlusion et la hauteur. Ces effets sont également disponibles dans l’éditeur de graphes 2D. `sx_distance` calcule un champ signé approximatif, centré sur 0,5. `sx_flood` propage les étiquettes par voisinage à quatre connexions en 16 passes. Vérifiez les îlots longs et sinueux. `sx_warp` et `sx_slope_blur` prennent la source puis la carte de déformation. `sx_height_pbr` convertit une hauteur en un canal.
 
+### Générer une matière sur le mesh actif
+
+Dans Calques 3D, ouvrez **Cartes PBR et masques → Génération de matière**. L’opération commune est `paint3d.generate`. Commencez par un essai sans écriture.
+
+```json
+{"materials":["painted_steel"],"environment":"marine","wear":0.22,"seed":427,"unitToCm":1,"dryRun":true}
+```
+
+Vérifiez `assignments`, `texelsPerCm`, `estimatedBCMiB` et `estimatedSurfaceMiB`, puis renvoyez la demande avec `dryRun=false`. Les estimations supposent quatre textures compressées avec mipmaps et des surfaces de travail RGBA16F. Elles excluent la mémoire du moteur et de l’historique. Le plan inclut la recette jusqu’à huit slots. La génération prend en charge les projets carrés jusqu’à 4096 px, 16 slots et 67 108 864 texels cumulés sur les slots.
+
+`paint3d.smart_material` avec `action=list` donne les identifiants. Demandez `action=describe` et `name` pour lire une pile complète. Donnez une matière commune, ou une par slot dans l’ordre du mesh. Sans liste, le générateur cherche l’identifiant dans le nom du slot puis choisit la première recette du style. Les styles sont `industrial_sci_fi`, `industrial`, `sci_fi`, `space`, `alien`, `nature` et `architecture`. `wear` prime sur `age`, converti sur vingt ans et plafonné à 1. Choisissez `dry`, `marine`, `interior`, `outdoor` ou `vacuum`. Sur une matière commune, la nacre, les matières organiques, la glace et le verre initialisent aussi la finition du projet. Les finitions globales restent modifiables par `paint3d.finish`.
+
+Cuisez `smart_masks` avant la génération ou attendez la fin de la cuisson avant le rendu. Les masques `runoff` et `moisture` suivent les pentes et l’exposition de la géométrie. Les masques `polish` et `flake` exploitent la courbure. Les UV partagés conservent les mêmes détails. `sx_surface` offre 16 structures. `sx_detile` varie les répétitions. `sx_height_mix` combine deux hauteurs et `pbr.heightRange` dose la hauteur autour de 0,5 indépendamment de la normale.
+
+Pour transférer plusieurs matériaux ou tuiles, donnez à `paint3d.reproject` un `sourceFolder` absolu contenant par exemple `slot-0.1001.baseColor.png`, `slot-0.1001.orm.png` et leurs équivalents pour chaque couple slot et UDIM. Les indices commencent à zéro. Utilisez les mêmes rôles pour toutes les tuiles et précisez `normalConvention` pour les normales PNG. Les triangles source doivent tenir dans une seule tuile. Contrôlez `missRate` et `overlaps`, puis transmettez l’objet `maps` complet à `paint3d.import_maps`.
+
+Sur les cartes importées, `paint3d.mask` accepte `delta` pour la rugosité, `baseColorDelta` et `emissiveDelta` pour les écarts RVB sRGB, `normalStrength` pour la normale, et `metallicDelta`, `aoDelta`, `heightDelta`, `coatDelta`, `transmissionDelta`, `scatterDelta` pour les autres réglages. Le projet conserve les sources. Le parent opaque Unreal laisse les corrections optiques locales dans le PNG Optics, décrit dans le manifeste pour un parent personnalisé.
+
+### Atelier de surfaces
+
+Ouvrez **Calques 3D → Cartes PBR et masques → Atelier de surfaces**. Utilisez un atlas carré de 4 096 px maximum. Les calques sont éditables. Une nouvelle application ajoute une pile. Pour comparer deux âges sans cumuler les couches, annulez la première pile ou repartez du projet source. Les UV superposés partagent leurs pixels, même si les pièces ont des fonctions différentes.
+
+#### Identifier les pièces
+
+**Pièces et vision locale → Identifier les pièces** propose des rôles d’après les noms français ou anglais, les proportions et les composants connectés. Si une porte et sa poignée appartiennent au même composant, essayez **Séparer par plans** puis vérifiez les régions. Plusieurs faces peuvent représenter une seule pièce. Les scores sont indicatifs. Relisez notamment les propositions déduites de la forme seule. Les objets préfixés `UCX_`, `UBX_`, `USP_` ou `UCP_` sont signalés comme volumes de collision. Les vues de reconnaissance les masquent et le rendu du projet conserve la géométrie importée.
+
+Pour activer l’analyse visuelle, lancez [Ollama](https://ollama.com/) sur la même machine. Choisissez une [variante de Qwen3-VL](https://ollama.com/library/qwen3-vl), puis **Vérifier Ollama → Télécharger Qwen3-VL**. Seule cette demande explicite déclenche le téléchargement. Ollama conserve les poids en dehors de Shaderixel. Aucun poids n’est fourni dans l’installateur. **Analyser quatre vues** envoie des PNG numérotés au service local. Avec **Reprendre les suggestions**, vérifiez et corrigez les rôles avant de simuler ou d’appliquer la pile. L’analyse native reste disponible sans modèle.
+
+**Reconnaissance hybride** est décochée par défaut. Activez-la, choisissez un contexte puis cliquez sur **Analyser les pièces et les détails**. Shaderixel mesure les formes, repère les répétitions compatibles et associe une vue de l’assemblage à un rendu rapproché de chaque représentant. **Détail des décisions** permet de comparer le rôle proposé par Qwen avec celui retenu après vérification. Vérifiez les ambiguïtés avant de reprendre les suggestions. Les matériaux génériques et les noms communs à tout un assemblage peuvent induire des erreurs.
+
+Pour le MCP ou le SDK, vérifiez `paint3dHybrid=1` puis appelez `paint3d.vision` avec `{"action":"classify","variant":"8b","hybrid":true,"context":"auto","limit":12}`. Le contexte peut être imposé avec `industrial`, `organic` ou `mixed`. Après `poll`, inspectez `groups`. Chaque groupe distingue le rôle de Qwen assisté par les indices (`visualRole`), la décision (`role`), le motif (`reason`), les copies estimées sur le mesh (`copies`) et les identifiants visibles concernés (`members`). Les scores sont indicatifs. Seules les propositions de cette page entrent dans `assignments`. Les corrections manuelles enregistrées sont exclues de l’analyse hybride. Les cas à revoir restent dans `uncertain`. En cas de réponse tronquée, réduisez `limit` et avancez avec `offset`.
+
+| Appel MCP ou CLI | Utilisation |
+| --- | --- |
+| `paint3d.semantics` | `planes` sélectionne le découpage. `offset` commence à 0, `limit` vaut 1 à 128, les identifiants de région commencent à 1. Conservez `fingerprint` et `planes`. |
+| `paint3d.vision` | `action` vaut `check`, `pull`, `classify`, `poll` ou `cancel`. Les variantes sont `2b`, `4b`, `8b` par défaut et `32b`. Une opération à la fois sur le service local, port 11434. Pendant `running`, demandez `poll`. La progression `completed/total` porte sur le fichier courant. |
+| `paint3d.semantic_views` | Avec `folder` absolu neuf, écrit quatre rendus sans étiquette, leurs identifiants RGB et `regions.json`. Voir le script facultatif `sdk/examples/semantic_segments.py`. |
+
+Pour une classification, gardez le même découpage et avancez par pages de 12 régions, au maximum 24 par requête. Seules les pièces suffisamment visibles peuvent recevoir un numéro. Les réponses incertaines ou omises figurent dans `uncertain`. Les identifiants inconnus ou dupliqués sont refusés. La classification ne modifie aucun matériau. Exemple de paramètres pour `paint3d.studio` après relecture des rôles et remplacement de l’empreinte par celle de l’analyse en cours.
+
+```json
+{
+  "mode": "semantic",
+  "planes": false,
+  "fingerprint": "empreinte du mesh",
+  "assignments": [{"id": 1, "role": "door"}, {"id": 2, "role": "handle"}],
+  "threshold": 0.6,
+  "functional": true,
+  "age": 9,
+  "dryRun": true
+}
+```
+
+#### Construire et vérifier les matériaux
+
+Examinez `recipe.layers` avec `dryRun=true`, puis appliquez avec `dryRun=false`. Si `baking` est vrai, attendez la fin de `paint3d.bake` avec `action=status`, `kind=smart_masks`. Les paramètres communs sont `seed`, `frequency`, `age` en années de 0 à 120, `moisture` et `light` de 0 à 1, et `temperature` de −40 à 70 °C. L’âge est un réglage artistique.
+
+| Mode de `paint3d.studio` | Effet et réglages |
+| --- | --- |
+| `semantic` | Matériaux par rôle et traces selon l’âge. Les poignées se polissent, les pistons et rails présentent des pistes de frottement, les pivots retiennent la graisse et les échappements se colorent sous la chaleur. `functional=false` conserve les matériaux seuls. |
+| `hatches` | Trappes, feuillures, grilles et verrous sur les plans. Active le POM sans modifier le mesh. Activez le canal Hauteur et désactivez la glace. Réglez `pomScale` entre 0,001 et 0,15. |
+| `vascular` | Choisissez `network` parmi `veins`, `roots`, `ribs`. Les branches rejoignent le réseau par les arêtes soudées. La densité du maillage limite la finesse de la ramification. |
+| `ecosystem` | La mousse, les lichens et les champignons occupent progressivement l’espace disponible selon le climat et l’orientation. À l’âge zéro, seul le substrat est visible. |
+| `biomech` | Alliage, membranes, tendons, carapace et excroissances. |
+| `collection` | Un graphe procédural éditable réutilise le profil sur plusieurs meshes. Le nom du mesh et la graine pilotent les variations. |
+
+En modes `collection`, `hatches` et `biomech`, l’âge module ensemble peinture dégradée, corrosion et dépôts. La colonisation dépend de l’humidité. Utilisez `colonize=false` pour la désactiver hors du mode `ecosystem`. Pour garder la même identité, réutilisez le même objet `profile`. `paint3d.reference` accepte `images`, une liste de 1 à 8 chemins absolus PNG ou JPEG, au maximum 8 192 px par côté et 64 Mo chacun. La palette linéaire, le grain, le motif et l’orientation dominante sont estimés. Ajustez `roughness` et `metallic`, fournis comme hypothèses. `detailCm` utilise une densité UV moyenne et `unitToCm` indique les centimètres par unité source, 100 par défaut. La fréquence finale est limitée à 128 répétitions.
+
+- `decal.scatter` accepte `sign` à la place de `path`. Choisissez `serial`, `warning`, `arrow` ou `code`. Le texte accepte A à Z, chiffres, espaces, tiret et point d’exclamation, dans la limite de 24 caractères suffixe inclus. Les matrices sont décoratives. Sans taille imposée, les marques peuvent rétrécir pour tenir sur les plans libres et éviter les grilles de la dernière pile de trappes.
+- `paint3d.growth` écrit `Growth.obj` et `Growth.mtl` dans un nouveau dossier absolu `folder`, dans le repère du mesh source. Choisissez `kind` parmi `roots`, `veins`, `ribs`, `crystals`, `coral`, `spines`, `nodules`, `filaments`. `size` est normalisée, `growth` varie de 0 à 1. Pour les réseaux, `count` demande des terminaisons et le résultat compte les segments. `dryRun=true` évite l’écriture.
+- `paint3d.review` signale les contrastes aux coutures UV, les répétitions par corrélation, les problèmes d’échelle, les décalques hors surface ou superposés et les métallisations suspectes. Les suggestions de `findings` sont à vérifier dans `paint3d.preview`. Le contrôle laisse le projet intact.
+
+### Morphologie et assemblages
+
+Dans **Calques 3D → Cartes PBR et masques → Morphologie et assemblages**, lancez l’analyse puis choisissez la matière à ajouter. Les piles restent éditables et s’annulent en une fois. Dans l’outil Décalque, choisissez une image, passez en mode projeté ou mesh et ouvrez **Placement automatique**.
+
+- `paint3d.features` analyse le mesh actif sans le modifier. `limit` borne les exemples par catégorie (0 à 128). Les comptes portent sur les segments, plusieurs segments peuvent représenter une seule soudure. `named` signale un indice dans le nom, `concave` un pli rentrant, `interface` une jonction et `nearContact` une proximité entre composants disjoints. Un pli ou un changement de slot peut donner un faux positif. Les surfaces sont regroupées par plan, pièce et slot.
+- `decal.scatter` reçoit le chemin absolu `path` d’une image ou d’un préréglage. Avec `dryRun=true`, contrôlez les positions, les normales et le nombre trouvé, puis rejouez la même demande avec `dryRun=false`. Les dimensions et la marge sont normalisées. Une seule dimension conserve les proportions de l’image. Par défaut les surfaces visibles sont prioritaires et les décalques sont répartis sur des plans distincts avant de réutiliser un plan. Avec `facing="view"`, filtrez les normales par la direction de la caméra. Pour viser la face supérieure, utilisez `facing="+Y"` et `minDot=0.9`. `part` est un indice à partir de zéro. Les empreintes doivent tenir dans le plan, éviter les trous et garder leurs distances avec les autres décalques. Le nombre demandé est un maximum.
+- `paint3d.generate` accepte une seule pile morphologique commune dans `materials`. `paint3d.smart_material` l’applique aussi avec `action="apply"` et `name`. Réglez `seed` et `frequency` (0,1 à 10). Les masques partagent les détails sur les UV superposés. Préférez un atlas sans recouvrement, carré et de 4 096 px maximum. Les canaux Hauteur et Rugosité permettent de conserver le relief et les variations de surface.
+
+| Pile | Masques modifiables par `paint3d.generator` |
+| --- | --- |
+| `adaptive_panels` | `panels`, `technical`, `joint`, `weld`, `assembly` |
+| `layered_skin` | `veins`, `tissue`, `pores` |
+| `dermal_scales` | `scales`, `fibers` |
+| `fibrous_tissue` | `tissue`, `fibers`, `veins` |
+| `living_rock` | `moss`, `lichen`, `fungi` |
+
+Les fibres suivent la direction où la normale varie le moins. Là où les courbures sont équivalentes, l’orientation se stabilise par projection d’un axe et lissage. Les trois masques de croissance utilisent l’occlusion, la pente et la courbure. Réglez `moisture` et `growth` de 0 à 1. Pour les masques isolés, cuisez `smart_masks` au préalable. Si une pile renvoie `baking=true`, attendez la fin avec `paint3d.bake`, `kind="smart_masks"`, `action="status"` avant l’export.
+
+`paint3d.fungi` génère aussi des champignons 3D indépendants de la texture. Testez `{"count":48,"size":0.065,"up":"+Y","growth":0.8,"moisture":0.7,"seed":42,"dryRun":true}`. Pour écrire, fournissez un nouveau dossier absolu `folder` et désactivez `dryRun`. Les fichiers OBJ et MTL reprennent le repère source, avec des matériaux pour le pied, les lamelles et le chapeau. La géométrie est séparée du projet. Les positions des pieds sont calculées sur les triangles et ne reproduisent pas chaque point du masque.
+
+`paint3d.finish` avec `preset="layered_skin"` expose `epidermisCm`, `dermisCm`, `melanin`, `blood` et la portée profonde `depthCm`. Le rendu GPU utilise une approximation de diffusion colorée. Le viewport emploie `thicknessCm` ou le masque d’épaisseur. Le path tracing mesure le trajet sur les volumes fermés avec la conversion `unitToCm`. Le manifeste Unreal contient `material.skinProfile`. Le parent livré utilise une diffusion simplifiée et signale les effets à reproduire dans un shader personnalisé.
+
 ### Finitions et éclairage
 
 `paint3d.finish` initialise les profils `standard`, `ice`, `frost`, `wax`, `resin`, `skin`, `organic`, `nacre`, `glass` ou `amber`. Un appel sans `preset` modifie seulement les paramètres fournis. La réfraction dépend de `transmission` et de `ior`. `absorption` donne les trois fractions de lumière transmise à la distance `absorptionCm`. Le raster réfracte l’environnement selon `thicknessCm`. Le path tracing mesure le trajet dans un volume fermé et applique la loi de Beer-Lambert. `unitToCm` vaut 100 par défaut pour une source en mètres. Utilisez 1 pour des centimètres. En raster, la diffusion utilise `thicknessCm` ou le masque d’épaisseur de `paint3d.ice` actif. Le profil de glace paramétrique QANGA reste indépendant du préréglage visuel. `selfShadow` règle l’auto-ombrage POM de la lumière principale en raster. `depthOffset` écrit la profondeur du relief dans le tampon de profondeur. Les silhouettes du maillage restent inchangées.
 
-`paint3d.preview` accepte `renderer=raster` et `renderer=pathtrace`. Le second utilise les canaux PBR du projet et accepte `samples`, `bounces`, `denoise` et `floor`. Le path tracing prend en charge le vernis, le film, le givre, une approximation du microrelief et la diffusion simple sur volumes fermés. L’anisotropie, le POM et les décalques restent propres au raster. `studio` accepte `scene`, `neutral`, `softbox`, `grazing` ou `rim`. En raster, `supersample` de 1 à 4 règle le nombre d’échantillons par axe. Le rendu interne est limité à 4096 px par axe. Pour comparer à cadrage constant, fixez la caméra, l’exposition, `lightYaw`, `lightPitch` et `lightIntensity`. Le résultat contient les réglages effectifs. En raster, `viewChannel` vaut 0 pour le rendu, 1 pour la couleur, 2 pour la rugosité, 3 pour le métal, 4 pour la normale et 8 à 11 pour les cartes de cuisson.
+`paint3d.preview` accepte `renderer=raster` et `renderer=pathtrace`. Le second utilise les canaux PBR du projet et accepte `samples`, `bounces`, `denoise` et `floor`. Le path tracing prend en charge le vernis, le film, le givre, une approximation du microrelief et la diffusion simple sur volumes fermés. Le path tracing GPU du projet applique le POM et jusqu’à 32 décalques mesh ou projetés. Réglez `parallax=false` pour comparer à caméra constante. L’anisotropie, l’écriture de profondeur et l’auto-ombrage directionnel du POM restent propres au raster. `studio` accepte `scene`, `neutral`, `softbox`, `grazing` ou `rim`. En raster, `supersample` de 1 à 4 règle le nombre d’échantillons par axe. Le rendu interne est limité à 4096 px par axe. Pour comparer à cadrage constant, fixez la caméra, l’exposition, `lightYaw`, `lightPitch` et `lightIntensity`. Le résultat contient les réglages effectifs. En raster, `viewChannel` vaut 0 pour le rendu, 1 pour la couleur, 2 pour la rugosité, 3 pour le métal, 4 pour la normale et 8 à 11 pour les cartes de cuisson.
 
-`paint3d.export_unreal` accepte `shareTextures`, `colorCompression`, `maxSize` et `mipBias`. Le champ `delivery` distingue les cartes précalculées, les paramètres dynamiques, les effets ignorés et les éléments à vérifier. Les parents Surface1 utilisent le modèle Clear Coat ou Subsurface selon le profil. Le film coloré est une approximation sur la couleur de base. Le POM des parents Surface1 applique une occlusion directionnelle à l’AO selon `POMLightDirectionWS`, réglable dans l’instance. Les parents existants restent inchangés. Le détail triplanaire est précalculé dans les textures.
+`paint3d.export_unreal` accepte `shareTextures`, `colorCompression`, `maxSize` et `mipBias`. Le champ `delivery` distingue les cartes précalculées, les paramètres dynamiques, les effets ignorés et les éléments à vérifier. Les parents Surface1 utilisent le modèle Clear Coat ou Subsurface selon le profil. Le film coloré est une approximation sur la couleur de base. Le POM des parents Surface1 applique une occlusion directionnelle à l’AO selon `POMLightDirectionWS`, réglable dans l’instance. Activez `detail=true` dans `paint3d.export_unreal` pour obtenir le parent Surface2 avec les contrôles `DetailScale`, `MicroRelief`, `Variation` et `VariationSeed`. Les parents existants restent inchangés. Le détail triplanaire est précalculé dans les textures.
 
 `paint3d.export_gltf` publie un atlas, un fichier binaire et `Model.gltf` dans un dossier neuf. Fournissez `unitToCm`. Les décalques, le POM et la diffusion nécessitent un traitement distinct dans le moteur cible.
 
@@ -97,6 +191,12 @@ Utilisez un seul sélecteur pour `paint3d.mask_preview`. Le résultat est un PNG
 
 Avec `channel`, ajoutez `x` et `y` en pixels depuis le coin supérieur gauche pour lire `settings.value`. Sur le canal alpha du profil de glace, `settings.thicknessCm` est calculé avec l’alpha réellement encodé et `settings.saturated` indique si la valeur a atteint 1.
 
+### Contrôler une sculpture et une reprise locale
+
+Pour deux meshes avec les mêmes UV par coin de triangle et dans le même ordre, lancez `paint3d.analyze` sur la nouvelle géométrie avec `beforeMesh` pointant sur l’ancienne. Utilisez les mêmes unités dans les deux fichiers. `densityChange` donne le rapport des densités linéaires après / avant et les faces extrêmes. Dans `density.png`, le gris marque une densité stable, le rouge une baisse de moitié et le bleu un doublement. Le magenta identifie une géométrie dégénérée. `maxAnisotropy` compare l’étirement maximal à l’étirement minimal sur une même face. Une déformation à aire constante peut donc rester visible dans cette mesure.
+
+Pour une retouche limitée, donnez à `paint3d.reproject` un `selectionMask` PNG et un `baselineFolder` contenant les cartes cibles actuelles nommées par rôle, par exemple `baseColor.png`, `normal.png` (DirectX) et `orm.png`. Les dimensions doivent correspondre à la sortie. Un rouge de 128 ou plus autorise la reprise sur les texels atteints sans recouvrement. Le masque, les zones manquées et les recouvrements sont contrôlés avant publication. Le résultat conserve les autres pixels de la référence et indique `local.maps.<rôle>.changedOutsideSelection`. Contrôlez `diagnostic.png` et les sorties avant d’importer. Le lot laisse ces reprises en attente sauf avec `apply=true`.
+
 ### Glace opaque
 
 Le profil `qanga.ice.v1` interprète R comme la courbure centrée sur 0,5, G comme l’orientation locale, B comme la hauteur et A comme une donnée d’épaisseur. La traversée en cm vaut `A × A × spanCm × Scale`, avec un facteur d’échelle uniforme. La cuisson standard Paint 3D conserve sa propre convention AO, convexité, concavité et épaisseur relative.
@@ -105,6 +205,29 @@ Le profil `qanga.ice.v1` interprète R comme la courbure centrée sur 0,5, G com
 - Pour `maskSource=cvmesh`, fournissez le chemin absolu `companion`. Les positions glTF en mètres, les doublons de couture et les triangles sont comparés aux données en centimètres du compagnon Z haut. La portée est mesurée. Les conflits UV sont refusés par défaut. Après examen du nombre de texels concernés, `overlapPolicy=first` conserve la première face et inscrit l’avertissement dans le manifeste.
 - Ajustez `ScatterStrength`, `DepthCm`, `TransmissionTint` (RVB linéaire), `Scale` et `mipBias` (0 ou 1). Comparez deux `paint3d.preview` à caméra fixe avec `scatter` faux puis vrai. Le rendu raster est une approximation. La taille cible et le nombre de mips autorisés sont des calculs, sans mesure de résidence GPU.
 - Le plugin ShaderixelLink correspondant crée le parent opaque partagé `M_ShaderixelIce` et une instance par sujet. Le profil de diffusion exclut le POM actif, la découpe et un parent personnalisé. Pour un matériau standard, conservez la glace désactivée.
+
+#### Prévalidation et inspection
+
+```python
+options = {"companion": "D:/Etude/C18.cvmesh", "assetId": "C18"}
+etat = call("paint3d.ice_validate", options)
+if etat["valid"]:
+    # Après ouverture du GLB correspondant, toujours sans modification.
+    mesure = call("paint3d.ice_validate", {**options, "size": 4096, "Scale": 1})
+    if mesure["valid"] and mesure["projection"]["conflicts"]:
+        paire = mesure["projection"]["conflicts"][0]["faces"]
+        vue = call("paint3d.preview", {"faces": [paire[0]["triangle"]], "islands": True, "viewChannel": 20})
+```
+
+Sans projet, le contrôle d’un `.cvmesh` renvoie `valid`, les empreintes des positions, de la topologie et des données, les minima et maxima par canal, les comptes et les premiers indices depuis zéro. `firstValue` conserve la valeur précise, y compris les valeurs non finies sous forme de texte. Le champ `assetId` est une étiquette de la recette. `project=true` vérifie la correspondance des sommets et triangles avec le mesh actif et la validité des UV. `size` déclenche aussi une projection de contrôle. Les erreurs de données sont dans `code` et `message`. Vérifiez `valid` même si l’appel MCP a réussi.
+
+La tolérance par défaut est nulle. `repairRoundoff=true` simule le bornage dans `paint3d.ice_validate` et l’applique sur la copie en mémoire dans `paint3d.ice`. La limite est 0,000001 autour de [0,1]. Le fichier reste intact. Les valeurs non finies et les écarts supérieurs restent bloquants. Les écarts réparés sont tracés dans `maskProfile.validation`.
+
+`projection.conflicts` contient les coordonnées, le point équivalent à 2K, les canaux dont les octets diffèrent de plus d’une unité et la première paire de faces en conflit. Les épaisseurs sont décodées depuis l’alpha quantifié. Utilisez `offset` avec `nextOffset` et `limit` pour parcourir les pages. `requiresFirstPolicy` indique si une décision est nécessaire pour l’import. `paint3d.analyze.overlaps` mesure les recouvrements géométriques des UV à sa propre résolution. Ces deux compteurs ont des sens différents.
+
+`paint3d.info.effectiveDiffusion` décrit le raster, le path tracing et les parents Unreal standards. `paint3d.ice` accepte `diffusionSource` avec `auto`, `ice` ou `finish`. Le mode automatique conserve la priorité historique de la finition si elle définit `scatter`. Sinon le raster et l’export utilisent le profil actif. `ice` impose sa profondeur, son intensité et sa teinte dans les trois modes. Le path tracing mesure le trajet dans la géométrie fermée. Il utilise la finition dans le mode automatique. Le raster et le parent masqué conservent le masque d’épaisseur de glace. `paint3d.preview` accepte les vues isolées 2 (rugosité), 17 (épaisseur linéaire entre zéro et `whiteCm`), 18 (givre), 19 (poids RVB de diffusion), 20 (damier UV). `faces` accepte les indices de triangles du projet. `islands=true` étend la sélection aux faces reliées par des arêtes indexées partagées. Le cadrage et la sélection sont temporaires.
+
+Après réouverture, `embedded` indique les cartes encore proposées par le slot GLB pour un nouvel import. Lisez `resources` pour vérifier la présence réelle des pixels dans les surfaces ou dans les PNG du document. `sources` conserve la provenance. Un compagnon manquant peut empêcher de refaire la cuisson sans bloquer la lecture du masque déjà stocké.
 
 ## Chat intégré
 

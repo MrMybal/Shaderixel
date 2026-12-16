@@ -30,6 +30,7 @@ struct PtMaterial {
     bool useProject = false;  // base color / roughness / metal / emissive / normal from its texture set
     int texSet = 0;           // runtime: atlas tile (0 = the open project, then imported .sx3d / model textures)
     bool projectFinish = false;
+    float4 skin{};  // epidermis and dermis depths in scene units, melanin, perfusion
     float4 absorption{}, scatter{}, finish{};  // extinction per normalized unit, tint + mean free path, film and frost
     bool backdrop = false;    // runtime: floor / backdrop (left out of the coverage mask pass)
 };
@@ -195,6 +196,12 @@ public:
     int Samples() const { return samples; }
     u32 Row() const { return row; }
     bool hasOpacity = false;
+    // Project-only texture bindings, kept alive across progressive bands.
+    gpu::TexturePtr heightMap, decalAtlas, decalFrames, opticsMap;
+    float4 relief;
+    u32 decalCount = 0, opticsFlags = 0;
+    bool heightLinear = false, repeatUV = false;
+    std::vector<float4> frames;
     gpu::TexturePtr accum, view, packed[4];  // packed: base, ORM, emission, normal
     gpu::TexturePtr guideA, guideN;          // first-hit albedo (a: hits) / normal + distance sums (denoiser guides, passes)
     // Render pass image (RGBA8) from the guides: 0 albedo, 1 normal (world), 2 depth (white near, black at `farDist`), 3 mask.

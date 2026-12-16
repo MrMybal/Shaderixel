@@ -2,6 +2,14 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.1.0-alpha.20261216 · Surface workshop and part recognition
+
+- Paint 3D identifies components and proposes materials, functional wear, markings and recessed hatches. Organic tools add branching networks, fibers, colonies and mesh growth.
+- Share palettes and detail scale across a collection with reference profiles. Quality checks flag seams, repetition and decal placement issues.
+- Hybrid recognition is optional and off by default. With local Ollama and Qwen3-VL, Shaderixel renders close-ups, groups repeated parts and checks suggestions against geometry, names and materials. Review roles before applying them. Model weights are downloaded separately.
+- MCP and SDK users can access the workshop, ice diagnostics and batch tools. Existing projects and native recognition remain usable without Ollama.
+- Relief and skin masks, reprojection and material transfer have been updated. Rebuild ShaderixelLink from the bundled sources for new Unreal parameters.
+
 ## 0.1.0-alpha.20261215 · Procedural materials and studio rendering
 
 - Paint 3D adds two smart materials, Acier de radoub and Cuivre de toiture. Set wear width in centimeters, select parts, material slots or vertex colors, and account for shelter when placing deposits.

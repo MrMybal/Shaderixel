@@ -249,6 +249,9 @@ Json SerializeDocument(const Document& doc) {
             m["ice"] = in.ice;
             store(m, "roughness", in.roughness);
             store(m, "masks", in.masks);
+            for (auto& [role, png] : in.originals) store(m["originals"],role.c_str(),png);
+            store(m,"optics",in.optics);
+            m["opticsFlags"]=in.opticsFlags;
             for (const auto& mask : in.corrections) m["corrections"].Push(mask);
         }
         for (const auto& decal : s.decals) {
@@ -708,6 +711,17 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
                 if (error) *error = "Cartes de matière invalides";
                 return nullptr;
             }
+            for (const char* role:{"baseColor","normal","orm","metalRough","roughness","ao","metallic","height","emissive"}) {
+                if (m["originals"].Has(role) && !restore(m["originals"],role,in.originals[role])) {
+                    if (error) *error="Source PBR invalide";
+                    return nullptr;
+                }
+            }
+            in.opticsFlags=m["opticsFlags"].U();
+            if (!restore(m,"optics",in.optics) || in.opticsFlags>7 || (in.opticsFlags && !in.optics)) {
+                if (error) *error="Masques optiques invalides";
+                return nullptr;
+            }
             in.material = m["material"].U();
             in.sources = m["sources"];
             in.profile = m["profile"];
@@ -721,7 +735,7 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
             for (const auto& mask : m["corrections"].Elements()) {
                 if (!mask.IsObject() || !mask["id"].U() || !ids.insert(mask["id"].U()).second ||
                     mask["channel"].S().size() != 1 || std::string("rgba").find(mask["channel"].S()) == std::string::npos ||
-                    !in.masks || !in.roughness) {
+                    !in.masks || (!in.roughness && mask["delta"].F()!=0)) {
                     if (error) *error = "Masque de matière invalide";
                     return nullptr;
                 }

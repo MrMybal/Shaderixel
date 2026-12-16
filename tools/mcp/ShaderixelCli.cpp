@@ -253,6 +253,11 @@ int Run(int argc, char** argv) {
 #ifdef _WIN32
         reply["paint3dBatch"] = 1;
         reply["paint3dRecipes"] = 1;
+        reply["paint3dGenerate"] = 1;
+        reply["paint3dMorphology"] = 1;
+        reply["paint3dStudio"] = 1;
+        reply["paint3dHybrid"] = 1;
+        reply["paint3dIceValidation"] = 1;
 #endif
     } else if (command == "instances" && count == 0) {
         reply = Json::array();

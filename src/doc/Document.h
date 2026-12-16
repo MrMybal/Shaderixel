@@ -422,6 +422,11 @@ struct MaterialInputs {
     Id material = 0;
     Json sources = Json::Object(), profile, ice;
     PngMap roughness, masks;
+    // Original maps survive edits, undo and save/reopen. Optical controls are
+    // packed as coat, transmission and scattering with a per-channel flag.
+    std::map<std::string, PngMap> originals;
+    PngMap optics;
+    u32 opticsFlags = 0;
     std::vector<Json> corrections;
 };
 

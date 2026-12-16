@@ -2,6 +2,8 @@
 #include "ui/AiSchema.h"
 #include "ui/DecalPackage.h"
 #include "render/MeshPaint.h"
+#include "mesh/SurfaceAnalysis.h"
+#include "mesh/SurfaceStudio.h"
 #include "ui/Lang.h"
 
 #include <imgui_stdlib.h>
@@ -265,6 +267,103 @@ void App::RegisterDecalApi() {
                 return AiResult::Ok(Describe(d));
             }, Schema({{"id", T("integer")}, {"mode", T("string")}, {"name", T("string")}}, {"id", "mode", "name"})});
     }
+    bridge.Register({"shaderixel.decal_scatter",
+        "Place des décalques sur des zones planes contiguës, en évitant les bords, trous et autres décalques. Dimensions normalisées. Les faces proches de la vue sont prioritaires. facing filtre par normale. dryRun prévisualise sans poser.",
+        Schema({{"path",T("string")},{"mode",Enum({"mesh","projected"})},{"count",Range("integer",1,32)},
+                {"sign",Enum({"serial","warning","arrow","code"})},{"text",T("string")},{"seed",Range("integer",0,65535)},
+                {"part",Range("integer",0,2147483647)},{"facing",Enum({"view","+X","-X","+Y","-Y","+Z","-Z"})},
+                {"minDot",Range("number",0,1)},{"margin",Range("number",0,.5)},{"width",Range("number",.0001,10)},
+                {"height",Range("number",.0001,10)},{"depth",Range("number",.0001,2)},{"dryRun",T("boolean")}}),
+        true,{"path"},[this,active](const Json& p,const std::string&) {
+            auto* view=active();
+            if (!view) return AiResult::Fail("WrongMode","Projet Paint 3D requis");
+            auto& doc=*view->doc;
+            auto& list=doc.S().decals;
+            if (list.size()>=kMaxDecals) return AiResult::Fail("Limit","Pile de décalques pleine");
+            auto& m=view->mesh->data;
+            if (p.Has("part") && p["part"].U()>=m.partNames.size()) return AiResult::Fail("InvalidParameters","Pièce absente");
+            if (p.Has("minDot") && !p.Has("facing")) return AiResult::Fail("InvalidParameters","facing requis pour minDot");
+            auto& scene=*view->mesh;
+            const float cp=std::cos(scene.pitch);
+            float3 facing{cp*std::sin(scene.yaw),std::sin(scene.pitch),-cp*std::cos(scene.yaw)};
+            if (p.Has("facing") && p["facing"].S()!="view") {
+                auto k=p["facing"].S();
+                float s=k[0]=='-'?-1.f:1.f;
+                facing={k[1]=='X'?s:0,k[1]=='Y'?s:0,k[1]=='Z'?s:0};
+            }
+            SurfaceDecal d;
+            d.mesh=p["mode"].S("mesh")=="mesh";
+            d.height=p["height"].F(.15f);
+            if (p.Has("path")==p.Has("sign")) return AiResult::Fail("InvalidParameters","Choisissez path ou sign");
+            auto sign=p["sign"].S();
+            auto generate=[&](u32 index) {
+                u32 seed=p["seed"].U(42)+index;
+                auto label=p["text"].S();
+                if (label.empty()) label=sign=="warning"?"CAUTION":sign=="arrow"?"ACCESS":sign=="serial"?"SX":"ID";
+                if (sign=="serial" || sign=="code") label+="-"+std::to_string(100000+seed%900000);
+                if (label.size()>24 || label.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- !")!=std::string::npos) return false;
+                auto b=studio::Sign(sign,label,seed);
+                auto png=std::make_shared<Bytes>();
+                auto append=[](void* context,void* data,int bytes) {
+                    auto& target=*static_cast<Bytes*>(context);
+                    target.insert(target.end(),static_cast<u8*>(data),static_cast<u8*>(data)+bytes);
+                };
+                if (!stbi_write_png_to_func(append,png.get(),b.w,b.h,4,b.rgba.data(),b.w*4)) return false;
+                d.image=png;d.name=label;
+                return true;
+            };
+            if (!sign.empty()) {
+                if (!generate(0)) return AiResult::Fail("InvalidParameters","Marquage ASCII en capitales, 24 caractères avec suffixe maximum");
+                d.width=d.height*3;
+            } else if (!Utf8Path(p["path"].S()).is_absolute() || !SetImage(d,p["path"].S(),list,true))
+                return AiResult::Fail("FileError","Image ou préréglage illisible");
+            if (p.Has("width")) {
+                if (!p.Has("height")) d.height*=p["width"].F()/d.width;
+                d.width=p["width"].F();
+            }
+            d.depth=p["depth"].F(std::clamp(std::min(d.width,d.height)*.12f,.004f,.02f));
+            std::vector<form::Site> taken;
+            for (auto& old:list) taken.push_back({old.center,old.normal,old.up,.5f*std::hypot(old.width,old.height),~0u});
+            const auto& sources=doc.S().inputs.sources;
+            const auto& studioSettings=sources["studio"];
+            const float pitch=sign.empty()?0.f:studioSettings["hatchPitch"].F();
+            auto fit=[&](){return form::Place(m,view->mesh->Forms(),d.width,d.height,p["margin"].F(.015f),
+                std::min(p["count"].I(4),int(kMaxDecals-list.size())),p["part"].I(-1),facing,p.Has("facing")?p["minDot"].F(.75f):-1.f,taken,scene.target+facing*scene.distance,!p.Has("facing") || p["facing"].S()=="view",pitch,studioSettings["seed"].U());};
+            auto sites=fit();
+            if (!sign.empty() && !p.Has("width") && !p.Has("height")) {
+                for (int i=0;i<5 && sites.size()<p["count"].U(4);++i) {
+                    auto previous=d;
+                    d.height*=.72f;d.width*=.72f;
+                    auto smaller=fit();
+                    if (sites.empty() || smaller.size()>sites.size()) sites=std::move(smaller);
+                    else {d=previous;break;}
+                }
+            }
+            Json r=Json::Object();
+            r["dryRun"]=p["dryRun"].B(); r["count"]=u32(sites.size()); r["items"]=Json::Array();
+            auto place=[&](bool commit) {
+                u32 index=0;
+                for (auto& site:sites) {
+                    if (index && (sign=="serial" || sign=="code")) generate(index);
+                    ++index;
+                    d.center=site.pos; d.normal=site.normal; d.up=site.up;
+                    if (commit) {
+                        d.id=doc.NewId();
+                        list.push_back(d);
+                        decalSelected=d.id;
+                    }
+                    Json desc=Describe(d); desc["patch"]=site.patch;
+                    r["items"].Push(desc);
+                }
+            };
+            if (p["dryRun"].B()) place(false);
+            else if (!sites.empty()) {
+                Edit edit(doc,view->history,"Placement géométrique des décalques");
+                place(true);
+                edit.Commit();
+            }
+            return AiResult::Ok(r);
+        }});
     bridge.Register({"shaderixel.decal_delete", "Retire un décalque de la pile. Annulable.",
         Schema({{"id", T("integer")}}, {"id"}), true, {}, [active](const Json& args, const std::string&) {
             auto* v = active();
@@ -348,6 +447,7 @@ void App::RegisterDecalApi() {
         "onConflict=newRevision choisit un dossier voisin libre (_2, _3...). Retourne les chemins réellement publiés.",
         Schema({{"folder", T("string", "Dossier absolu absent ou vide, hors racine")},
                 {"onConflict", Enum({"fail", "newRevision"})},
+                {"detail",T("boolean")},{"detailScale",Range("number",1,2048)},{"variation",Range("number",0,1)},{"variationSeed",Range("integer",0,65535)},
                 {"shareTextures",T("boolean")},{"mipBias",Range("integer",0,6)},{"maxSize",Range("integer",64,8192)},
                 {"colorCompression",Enum({"Default","BC7"})},{"materialOnly", T("boolean", "Textures et instance seules, sans OBJ ni décalques")}}, {"folder"}), true, {"folder"},
         [this, active](const Json& p, const std::string&) {
@@ -358,7 +458,7 @@ void App::RegisterDecalApi() {
             auto settings=UnrealSettings(*v->doc);
             if (p.Has("maxSize") && (p["maxSize"].U() & (p["maxSize"].U()-1)))
                 return AiResult::Fail("InvalidParameters","maxSize doit être une puissance de deux");
-            for (auto key:{"mipBias","maxSize","colorCompression","shareTextures"}) if (p.Has(key)) settings[key]=p[key];
+            for (auto key:{"mipBias","maxSize","colorCompression","shareTextures","detail","detailScale","variation","variationSeed"}) if (p.Has(key)) settings[key]=p[key];
             std::string file;
             {
                 struct Restore { Document& d; std::string text; ~Restore(){ d.unrealSettings=std::move(text); } } restore{*v->doc,v->doc->unrealSettings};
@@ -476,6 +576,20 @@ void App::PrepareDecals(DocView& view) {
     const auto& list = view.doc->S().decals;
     const auto& pom = view.doc->S().pom;
     const auto& inputs = view.doc->S().inputs;
+    if (s.opticsSource != inputs.optics) {
+        s.opticsSource.reset();
+        s.opticsMap.reset();
+        Bytes pixels;
+        int w=0,h=0;
+        if (inputs.optics && Decode(*inputs.optics,pixels,w,h)) {
+            s.opticsMap=gpu::Dev().CreateTexture(w,h,gpu::Format::RGBA8,"Optical controls");
+            if (s.opticsMap) {
+                ctx->Upload(s.opticsMap.get(),pixels.data(),w*4);
+                s.opticsSource=inputs.optics;
+            }
+        }
+    }
+    s.opticsFlags=s.opticsMap?inputs.opticsFlags:0;
     const auto masks = inputs.ice["enabled"].B() ? inputs.masks : nullptr;
     if (s.iceSource != masks) {
         s.iceSource.reset();

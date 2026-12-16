@@ -4,6 +4,7 @@ Set SX_BATCH to the batch output directory. Set SX_VERIFY_REOPEN=1 for pass 2.
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import unreal as ue
 
@@ -73,7 +74,41 @@ def verify(root,reopen):
         if not reopen:
             require(library.save_loaded_asset(parent,False),asset+' parent')
             require(library.save_loaded_asset(instance,False),asset)
-        assets.append(dict(asset=asset,parent=parent.get_path_name(),textures=paths,scalars=actual))
+        placements=src.parent.parent/'placements.json'
+        variants={}
+        if placements.is_file():
+            require(config.get('surfaceVersion')==2,'Detail parent required')
+            plan=json.loads(placements.read_text('utf-8'))
+            seen=set()
+            for row in plan:
+                ident=row['id']
+                require(re.fullmatch('[a-zA-Z0-9_-]{1,80}',ident) and ident.lower() not in seen,'Invalid placement')
+                seen.add(ident.lower())
+                key='MI_Place_'+ident
+                target=folder+'/'+key
+                if reopen:
+                    child=library.load_asset(target)
+                else:
+                    require(not library.does_asset_exist(target),'Use an empty QA folder for '+target)
+                    child=ue.AssetToolsHelpers.get_asset_tools().create_asset(
+                        key,folder,ue.MaterialInstanceConstant,ue.MaterialInstanceConstantFactoryNew())
+                    require(child,target)
+                    materials.set_material_instance_parent(child,instance)
+                    for param in ('Variation','VariationSeed'):
+                        materials.set_material_instance_scalar_parameter_value(child,param,float(row[param]))
+                    materials.update_material_instance(child)
+                require(child and child.get_editor_property('parent')==instance,target+' parent')
+                for param in ('Variation','VariationSeed'):
+                    value=materials.get_material_instance_scalar_parameter_value(child,param)
+                    require(abs(value-row[param])<.0001,target+' '+param)
+                for param,path in paths.items():
+                    tex=materials.get_material_instance_texture_parameter_value(child,param)
+                    require(tex and tex.get_path_name()==path,target+' '+param)
+                if not reopen:
+                    require(library.save_loaded_asset(child,False),target)
+                variants[ident]=dict(asset=target,variation=row['Variation'],seed=row['VariationSeed'])
+            print('SX_VARIANTS_PASS',len(variants))
+        assets.append(dict(asset=asset,parent=parent.get_path_name(),textures=paths,scalars=actual,variants=variants))
         print('SX_VALIDATED',asset)
     return dict(reopened=reopen,uniqueSharedTextures=len(shared),instances=assets)
 

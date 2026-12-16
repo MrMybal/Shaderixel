@@ -5,6 +5,7 @@
 // HDRI per bounce) with multiple importance sampling, Russian roulette.
 // Each pass adds one sample per pixel of a band of rows into the accumulation.
 #include "common.slang"
+#include "mesh_skin.slang"
 
 cbuffer Root : register(b0)
 {
@@ -32,7 +33,7 @@ cbuffer Scene : register(b1)
     float4 gEnvInfo;     // luminance total, indirect clamp
     float4 gMat[768];    // 192 materials (kMaxMaterials in PathTracerGpu.cpp): (base, roughness) (emission, metallic) (transmission, ior, project, 0) (coat, coat roughness, 0, 0)
     float4 gLight[64];   // 16 lights: (pos, type) (dir, size) (radiance, cos outer) (cos inner, 0, 0, 0)
-    float4 gAbsorption, gScatter, gFinish;
+    float4 gAbsorption, gScatter, gFinish, gRayRelief, gControls, gSkin;
 };
 
 Texture2D<float4> gGeo : register(t0);
@@ -42,6 +43,17 @@ Texture2D<float4> gBase : register(t3);    // straight linear base color, a = co
 Texture2D<float4> gOrm : register(t4);     // roughness, metallic (visual), occlusion
 Texture2D<float4> gEmis : register(t5);    // linear emission
 Texture2D<float4> gNrm : register(t6);     // tangent-space normal * 0.5 + 0.5
+Texture2D<float4> gHeight : register(t7);
+Texture2D<float4> gDecalAtlas : register(t8);
+Texture2D<float4> gDecalFrames : register(t9);
+Texture2D<float4> gOpticalMask : register(t10);
+float4 RayFrame(uint index) { return gDecalFrames.Load(int3(index,0,0)); }
+float3 Data(Texture2D<float4> t,float2 uv,float3 def) {
+    float4 c=t.SampleLevel(sLinearWrap,uv,0);
+    return lerp(def,LinearToSrgb(saturate(Unpremultiply(c).rgb)),saturate(c.a));
+}
+#define SX_RAY_HIT 1
+#include "mesh_relief.slang"
 RWTexture2D<float4> gAccum : register(u0);
 RWTexture2D<float4> gGuideA : register(u1);  // sum of the first-hit albedo (denoiser guide)
 RWTexture2D<float4> gGuideN : register(u2);  // sum of the first-hit normal, w: hit distance
@@ -396,10 +408,28 @@ float3 Radiance(float3 o, float3 d, inout uint rng)
         su.emission = m1.rgb;
         su.transmission = m2.x;
         su.ior = m2.y;
+        float3 localScatter=gScatter.rgb;
         su.coat = m3.x;
         su.coatRough = clamp(m3.y, 0.02, 1.0);
         if (m2.z > 0.5 && (gFlags & 4))
         {
+            float3 e1=T1.xyz-T0.xyz,e2=T2.xyz-T0.xyz;
+            float2 d1=uv1-uv0,d2=uv2-uv0;
+            float det=d1.x*d2.y-d1.y*d2.x;
+            float3 geom=su.n;
+            // Triangles provide the hit-point Jacobian. Scale its UV and
+            // position columns together to estimate the ray footprint.
+            float footprint=max(1e-6,h.t*2*length(gCamUp.xyz)/float(gSize.y));
+            float fx=footprint/max(length(e1),1e-6),fy=footprint/max(length(e2),1e-6);
+            float vis,travel;
+            if (m3.w>0 && gRayRelief.x>0 && abs(det)>1e-12)
+                uv=PomUV(uv,-d,d1*fx,d2*fy,e1*fx,e2*fy,gRayRelief,1,0,1,vis,travel);
+            if (m3.w>0 && gControls.y>0) {
+                float3 adj=(gOpticalMask.SampleLevel(sLinearWrap,uv,0).rgb*255-128)/127;
+                su.coat=saturate(su.coat+adj.r);
+                su.transmission=saturate(su.transmission+adj.g);
+                localScatter=saturate(localScatter+adj.b);
+            }
             float4 b = gBase.SampleLevel(sLinearWrap, uv, 0);
             if (b.a > 1e-4) su.base = b.rgb;
             float4 orm = gOrm.SampleLevel(sLinearWrap, uv, 0);
@@ -407,7 +437,6 @@ float3 Radiance(float3 o, float3 d, inout uint rng)
             su.metal = orm.g;
             su.emission += gEmis.SampleLevel(sLinearWrap, uv, 0).rgb;
             float3 tn = gNrm.SampleLevel(sLinearWrap, uv, 0).rgb * 2.0 - 1.0;
-            float3 e1 = T1.xyz - T0.xyz, e2 = T2.xyz - T0.xyz;
             float du1 = uv1.x - uv0.x, dv1 = uv1.y - uv0.y, du2 = uv2.x - uv0.x, dv2 = uv2.y - uv0.y;
             float r = du1 * dv2 - du2 * dv1;
             if (abs(r) > 1e-12)
@@ -417,9 +446,37 @@ float3 Radiance(float3 o, float3 d, inout uint rng)
                 B = normalize(B - su.n * dot(su.n, B) - T * dot(T, B));
                 su.n = normalize(T * tn.x + B * tn.y + su.n * tn.z);
             }
+            [loop] for (uint j=0;j<(m3.w>0?uint(gControls.x)*7:0);j+=7) {
+                float4 center=RayFrame(j),axis=RayFrame(j+1);
+                float3 delta=su.p-center.xyz;
+                if (abs(dot(delta,axis.xyz))>center.w || dot(geom,axis.xyz)<=.001) continue;
+                float4 u=RayFrame(j+2),v=RayFrame(j+3);
+                float2 local=float2(dot(delta,u.xyz),dot(delta,v.xyz))+.5;
+                if (any(local<0) || any(local>1)) continue;
+                float4 props=RayFrame(j+4),tiles=RayFrame(j+5),relief=RayFrame(j+6);
+                float2 dx=float2(dot(e1,u.xyz),dot(e1,v.xyz))*fx;
+                float2 dy=float2(dot(e2,u.xyz),dot(e2,v.xyz))*fy;
+                float lod=log2(max(1.0,max(length(dx),length(dy))*v.w));
+                if (relief.x>0 && relief.w>=0)
+                    local=PomUV(local,-d,dx,dy,e1*fx,e2*fy,relief,tiles.w,props.zw,v.w,vis,travel);
+                float4 px=DecalMap(u.w,tiles.w,local,props.zw,v.w,lod);
+                float weight=px.a*axis.w;
+                if (weight<=0) continue;
+                su.base=lerp(su.base,SrgbToLinear(px.rgb),weight);
+                float2 rm=tiles.y<0?props.xy:DecalMap(tiles.y,tiles.w,local,props.zw,v.w,lod).gb;
+                su.rough=lerp(su.rough,rm.x,weight);
+                su.metal=lerp(su.metal,rm.y,weight);
+                if (tiles.z>=0) su.emission+=weight*SrgbToLinear(DecalMap(tiles.z,tiles.w,local,props.zw,v.w,lod).rgb);
+                if (tiles.x>=0) {
+                    float3 nd=DecalMap(tiles.x,tiles.w,local,props.zw,v.w,lod).rgb*2-1;
+                    float3 t=normalize(u.xyz-geom*dot(geom,u.xyz));
+                    su.n=normalize(lerp(su.n,t*nd.x+cross(t,geom)*nd.y+geom*nd.z,weight));
+                }
+            }
         }
         bool projectFinish=m2.w>0;
         if (projectFinish) {
+            if (gSkin.x>0) su.base*=lerp(1.0,SkinTint(gSkin),1-su.metal);
             su.rough=lerp(su.rough,.84,gFinish.z);
             su.base=lerp(su.base,float3(.82,.89,.98),.65*gFinish.z);
             su.metal*=1-gFinish.z;
@@ -471,12 +528,14 @@ float3 Radiance(float3 o, float3 d, inout uint rng)
             specularBounce = true;
             continue;
         }
-        if (projectFinish && entering && any(gScatter.xyz>0) && su.metal<1) {
+        if (projectFinish && entering && any(localScatter>0) && su.metal<1) {
             // Single scattering approximation using the actual chord through the mesh.
             float3 inside=su.p-su.ng*2e-4;
             Hit exitHit=Trace(inside,-su.ng,kFar,false);
             if (exitHit.tri>=0 && uint(Geo(max(0,exitHit.tri)*8).w)==mi) {
-                float3 tr=gScatter.rgb*exp(-exitHit.t/max(gScatter.w,.00001))*(1-su.metal);
+                float3 transport=exp(-exitHit.t/max(gScatter.w,.00001));
+                if (gSkin.x>0) transport=SkinDiffusion(gSkin,exitHit.t,gScatter.w);
+                float3 tr=localScatter*transport*(1-su.metal);
                 float3 back=EnvLookup(-su.ng)*.35;
                 for (uint j=0;j<gNumLights;j++) if (LightType(j)==3) {
                     float3 wi=-LightDir(j);

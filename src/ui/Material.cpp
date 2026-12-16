@@ -6,6 +6,7 @@
 // color group the whole document is the base color. Painting in 3D targets the
 // active layer, so selecting a layer inside "Rugosité" paints roughness.
 #include "ui/App.h"
+#include "ui/IceInspection.h"
 #include "render/MeshPaint.h"
 
 #include <cstdio>
@@ -85,7 +86,9 @@ MeshMaterial App::GatherMaterial(DocView& v) {
         m.iceParams = {ice["ScatterStrength"].F(),ice["DepthCm"].F(),inputs.profile["spanCm"].F(),ice["Scale"].F(1)};
         m.iceTint = Float4FromJson(ice["TransmissionTint"],{.28f,.72f,1.f,1.f});
     }
-    if (finish.Has("scatter")) {
+    if (iceqa::UseFinish(materialInputs) || (!m.iceMask && (materialInputs.opticsFlags & 4))) {
+        if (finish["preset"].S()=="layered_skin")
+            m.skin={finish["epidermisCm"].F(),finish["dermisCm"].F(),finish["melanin"].F(),finish["blood"].F()};
         m.iceParams.x=finish["scatter"].F();
         m.iceParams.y=finish["depthCm"].F(1);
         m.iceTint=Float4FromJson(finish["tint"],{1,1,1,1});

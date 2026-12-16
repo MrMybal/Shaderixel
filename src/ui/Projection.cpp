@@ -271,7 +271,7 @@ bool App::GenerateProcedural(DocView& v,const Json& graph,Id material) {
 void App::RegisterStudioMaterials() {
     using namespace ai;
     bridge.Register({"shaderixel.paint3d_procedural",
-        "Crée, relit ou modifie une pile procédurale UV. nodes contient des objets {id,effect ou code,params,inputs} ordonnés. height désigne la sortie. pbr règle low, high, roughness, metallic, intensity, cavity et wrap. Sans nodes ni material, génère un exemple.",
+        "Crée, relit ou modifie une pile procédurale UV. nodes contient des objets {id,effect ou code,params,inputs} ordonnés. height désigne la sortie. pbr règle low, high, roughness, metallic, intensity, heightRange, cavity et wrap. Sans nodes ni material, génère un exemple.",
         Schema({{"name",T("string")},{"nodes",T("array")},{"height",T("string")},{"pbr",T("object")},
             {"material",Range("integer",1,1073741823)}}),true,{},[this](const Json& p,const std::string&) {
             auto* v=Active();
