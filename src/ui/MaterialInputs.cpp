@@ -14,6 +14,7 @@
 #include <utility>
 #include "ui/AiSchema.h"
 #include "render/MeshPaint.h"
+#include "io/ImageWrite.h"
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <filesystem>
@@ -52,11 +53,13 @@ Json SurfaceFinish(const std::string& preset) {
     return f;
 }
 
-PngMap ReadSource(const std::string& path) {
+constexpr std::streamoff kSourceLimit = 32*1024*1024;
+
+PngMap ReadSource(const std::string& path, std::streamoff limit = kSourceLimit) {
     auto file = Utf8Path(path);
     if (!file.is_absolute() || !std::filesystem::is_regular_file(file)) return {};
     std::ifstream input(file, std::ios::binary | std::ios::ate);
-    if (!input || input.tellg() < 24 || input.tellg() > 32*1024*1024) return {};
+    if (!input || input.tellg() < 24 || input.tellg() > limit) return {};
     auto bytes = std::make_shared<Bytes>(size_t(input.tellg()));
     if (!input.seekg(0).read(reinterpret_cast<char*>(bytes->data()), bytes->size())) return {};
     return bytes;
@@ -75,6 +78,70 @@ struct Image {
     }
     const u8* Pixel(size_t i) const { return rgba.get() + 4*i; }
 };
+
+// A source as the project stores it: 8-bit PNG at the size of the project.
+struct SourceMap { PngMap png; std::string note, error; };
+
+bool StoredAsIs(const PngMap& data, int width, int height) {
+    int w = 0, h = 0, c = 0;
+    return data && data->size() >= 25 && data->size() <= size_t(kSourceLimit) && !std::memcmp(data->data(), "\x89PNG\r\n\x1a\n", 8) &&
+        data->at(24) != 16 && stbi_info_from_memory(data->data(), int(data->size()), &w, &h, &c) && w == width && h == height;
+}
+
+// PNG 8 or 16 bits, JPG, TGA, BMP of any size. Colors are averaged as light, data as they are, normals keep their length.
+SourceMap AdaptSource(const PngMap& data, const std::string& role, int width, int height) {
+    if (StoredAsIs(data, width, height)) return {data, {}, {}};
+    int w = 0, h = 0, channels = 0;
+    if (!data || data->size() > size_t(INT_MAX) || !stbi_info_from_memory(data->data(), int(data->size()), &w, &h, &channels))
+        return {{}, {}, "fichier absent ou format non reconnu (PNG, JPG, TGA, BMP)"};
+    if (w > 16384 || h > 16384) return {{}, {}, "image de plus de 16384 px"};
+    const bool color = role == "baseColor" || role == "emissive", normal = role == "normal";
+    const bool deep = stbi_is_16_bit_from_memory(data->data(), int(data->size())) != 0;
+    std::vector<u8> pixels;
+    if (deep) {
+        std::unique_ptr<u16, void (*)(void*)> source(stbi_load_16_from_memory(data->data(), int(data->size()), &w, &h, &channels, 4), stbi_image_free);
+        if (!source) return {{}, {}, "image illisible"};
+        if (color) {
+            Bytes low(size_t(w)*h*4);
+            for (size_t i = 0; i < low.size(); ++i) low[i] = u8((source.get()[i]*255u + 32767u)/65535u);
+            pixels = ResizeRgba8(low.data(), w, h, width, height, true);
+        } else {
+            const auto resized = ResizeRgba16(source.get(), w, h, width, height);
+            pixels.resize(resized.size());
+            for (size_t i = 0; i < resized.size(); ++i) pixels[i] = u8((resized[i]*255u + 32767u)/65535u);
+        }
+    } else {
+        std::unique_ptr<u8, void (*)(void*)> source(stbi_load_from_memory(data->data(), int(data->size()), &w, &h, &channels, 4), stbi_image_free);
+        if (!source) return {{}, {}, "image illisible"};
+        pixels = ResizeRgba8(source.get(), w, h, width, height, color);
+    }
+    const size_t count = size_t(width)*height;
+    if (pixels.size() != count*4) return {{}, {}, "mémoire insuffisante"};
+    if (normal && (w != width || h != height)) for (size_t i = 0; i < count; ++i) {
+        u8* p = &pixels[4*i];
+        const float x = p[0]-127.5f, y = p[1]-127.5f, z = p[2]-127.5f, length = std::sqrt(x*x + y*y + z*z);
+        if (length < 1) continue;
+        p[0] = u8(std::clamp(127.5f + 127.5f*x/length + .5f, 0.f, 255.f));
+        p[1] = u8(std::clamp(127.5f + 127.5f*y/length + .5f, 0.f, 255.f));
+        p[2] = u8(std::clamp(127.5f + 127.5f*z/length + .5f, 0.f, 255.f));
+    }
+    // The channels of the file are kept: a gray image must not pass for a normal, nor an opaque mask for one with alpha.
+    const int kept = std::clamp(channels, 1, 4);
+    Bytes packed(count*kept);
+    for (size_t i = 0; i < count; ++i) for (int c = 0; c < kept; ++c) packed[i*kept+c] = pixels[4*i+(kept == 2 && c == 1 ? 3 : c)];
+    auto png = std::make_shared<Bytes>();
+    const auto append = [](void* dst, void* src, int n) {
+        auto& bytes = *static_cast<Bytes*>(dst);
+        bytes.insert(bytes.end(), static_cast<u8*>(src), static_cast<u8*>(src)+n);
+    };
+    if (!stbi_write_png_to_func(append, png.get(), width, height, kept, packed.data(), width*kept)) return {{}, {}, "échec de l’encodage PNG"};
+    if (png->size() > size_t(kSourceLimit)) return {{}, {}, "plus de 32 Mio une fois ramené à la taille du projet"};
+    std::string note;
+    if (w != width || h != height) note = std::to_string(w) + "x" + std::to_string(h) + " ramené à " + std::to_string(width) + "x" + std::to_string(height);
+    if (deep) note += std::string(note.empty() ? "" : ", ") + "16 bits ramenés à 8";
+    if (note.empty()) note = "converti en PNG";
+    return {png, note, {}};
+}
 
 u8 Quantize(float x) { return u8(std::clamp(x, 0.f, 1.f)*255.f + .5f); }
 
@@ -582,7 +649,7 @@ void App::RegisterMaterialInputs() {
             ApplySmartMaterial(*v,stack);
             v->renderer.Prepare(d,*ctx);
             UpdateProjections(*v);
-            UpdateSmartMasks(*v);
+            UpdateSmartMasks(*v,true);
             std::set<Id> made;
             for (auto& layer:d.S().layers) if (layer.material>=first) made.insert(layer.material);
             for (auto id:made) plan["materials"].Push(id);
@@ -944,10 +1011,12 @@ void App::RegisterMaterialInputs() {
             }});
     }
     bridge.Register({"shaderixel.paint3d_import_maps",
-        "Importe les PNG 8 bits à la résolution du projet, en une opération. embedded lit les cartes GLB du slot unique, "
+        "Importe des cartes en une opération : PNG 8 ou 16 bits, JPG, TGA ou BMP, ramenés à la résolution du projet (notes dans la réponse). "
+        "replace=true remplace une carte déjà liée et réapplique les corrections. embedded lit les cartes GLB du slot unique, "
         "un chemin explicite est prioritaire. ORM = AO/Rugosité/Métal. Hauteur réservée au POM sans l’activer.",
         Schema({{"characterPack",T("string","Dossier du pack 4 tuiles, 1024 ou 2048 px par tuile")},
                 {"characterMask",Enum({"SSS","Regions0","Regions1"})},
+                {"replace", T("boolean","Remplace les cartes déjà liées par celles données ici")},
                 {"packedAtlas", T("boolean","PNG déjà dans les UV compactées du projet")},{"embedded", T("boolean")}, {"emissive", T("string")}, {"publishedFolder", T("string","Dossier final indiqué dans les métadonnées après publication du lot")}, {"slot", T("string")}, {"baseColor", T("string")}, {"normal", T("string")},
                 {"normalConvention", Enum({"DirectX", "OpenGL"})}, {"orm", T("string")}, {"roughness", T("string")},
                 {"ao", T("string")}, {"metallic", T("string")}, {"masks", T("string")}, {"height", T("string")}}),
@@ -960,7 +1029,7 @@ void App::RegisterMaterialInputs() {
             const auto& mesh = v->mesh->data;
             const bool characterPack=p.Has("characterPack");
             if (characterPack && (!CharacterAtlas(mesh) || !Utf8Path(p["characterPack"].S()).is_absolute()
-                || p.Size()>(p.Has("characterMask")?2u:1u)))
+                || p.Size()>1u+p.Has("characterMask")+p.Has("replace")))
                 return Invalid("characterPack exige un atlas canonique et un chemin absolu, sans autres cartes");
             if (!characterPack && p.Has("characterMask")) return Invalid("characterPack requis");
             if ((!mesh.udims.empty() || !mesh.uvTiles.empty() || mesh.materials.size()>1) && !p["packedAtlas"].B() && !characterPack)
@@ -971,7 +1040,6 @@ void App::RegisterMaterialInputs() {
             if (p.Has("normal") != p.Has("normalConvention")) return Invalid("Indiquez normal et normalConvention ensemble");
             if (p.Has("orm") && (p.Has("roughness") || p.Has("metallic") || p.Has("ao")))
                 return Invalid("ORM et ses canaux séparés sont exclusifs");
-            MaterialInputs next = s.inputs;
             std::map<std::string, PngMap> files;
             if (characterPack) {
                 auto dir=Utf8Path(p["characterPack"].S());
@@ -988,22 +1056,51 @@ void App::RegisterMaterialInputs() {
                 if (slot->normalData) files["normal"] = slot->normalData;
                 if (slot->metalRoughData && !p.Has("orm") && !p.Has("roughness") && !p.Has("metallic") && !p.Has("ao"))
                     files[slot->packedOcclusion ? "orm" : "metalRough"] = slot->metalRoughData;
+                // Separate glTF maps, when the project has the channel to receive them.
+                if (slot->occlusionData && !p.Has("orm") && !p.Has("ao") && FindChannelGroup(d, Channel::Occlusion)) files["ao"] = slot->occlusionData;
+                if (slot->emissiveData && FindChannelGroup(d, Channel::Emissive)) files["emissive"] = slot->emissiveData;
                 if (files.empty()) return Invalid("Aucune carte embarquée disponible");
             }
             for (const auto* role : {"baseColor", "normal", "orm", "roughness", "ao", "metallic", "masks", "height","emissive"})
                 if (p.Has(role)) {
                     const auto path=Utf8Path(p[role].S());
                     std::error_code ec;
-                    if (path.is_absolute() && std::filesystem::file_size(path,ec)>32u*1024*1024 && !ec)
-                        return AiResult::Fail(std::string_view(role)=="masks"?"MaskPNGTooLarge":"PNGTooLarge",
-                                              p[role].S()+" dépasse la limite de 32 Mio");
-                    files[role]=ReadSource(p[role].S());
+                    const bool mask=std::string_view(role)=="masks";
+                    const std::streamoff limit=mask ? kSourceLimit : 8*kSourceLimit;  // reduced to the project's size below
+                    if (path.is_absolute() && std::filesystem::file_size(path,ec)>u64(limit) && !ec)
+                        return AiResult::Fail(mask?"MaskPNGTooLarge":"PNGTooLarge",
+                                              p[role].S()+" dépasse la limite de "+std::to_string(limit>>20)+" Mio");
+                    files[role]=ReadSource(p[role].S(),limit);
+                    if (!files[role]) return AiResult::Fail("FileError", std::string(role) + " : fichier absent ou illisible");
                 }
             if (files.empty()) return Invalid("Choisissez au moins une carte");
+            if (!p["replace"].B()) for (const auto& [role, file] : files)
+                if (std::as_const(s.inputs.sources).Has(role))
+                    return Invalid(role + " déjà lié. Ajoutez replace=true pour remplacer cette carte.");
+            const std::string slotName = slot ? slot->name : "";
+            const auto apply = [this, active, p, characterPack, slotName, uid = v->uid](const std::map<std::string, PngMap>& files, const Json& notes) {
+            auto* v = active();
+            if (!v || v->uid != uid) return AiResult::Fail("NoDocument", "Le projet a été fermé ou un autre onglet est devenu actif pendant la conversion");
+            auto& d = *v->doc;
+            auto& s = d.S();
+            const bool replace = p["replace"].B();
+            MaterialInputs next = s.inputs;
+            // A new packed map also provides what separate maps gave before; the reverse keeps the packed map for its other channels.
+            if (replace) for (const char* packed : {"orm", "metalRough"}) if (files.count(packed)) {
+                const bool orm = std::string_view(packed) == "orm";
+                if (!orm && next.originals.count("orm") && !next.originals.count("ao")) {  // its occlusion stays in use
+                    next.originals["ao"] = next.originals["orm"];
+                    const Json previous = next.sources["orm"];
+                    next.sources["ao"] = previous;
+                }
+                for (const char* role : {"roughness", "metallic", orm ? "metalRough" : "orm"}) { next.sources.Erase(role); next.originals.erase(role); }
+                if (orm) { next.sources.Erase("ao"); next.originals.erase("ao"); }
+            }
+            bool replaced = false;
             std::map<Channel, gpu::TexturePtr> prepared;
             for (const auto& [role, file] : files) {
                 Image image;
-                if (next.sources.Has(role)) return Invalid(role + " déjà lié. Import annulé pour préserver la source.");
+                replaced |= std::as_const(s.inputs.sources).Has(role);
                 if (!image.Load(file)) return AiResult::Fail("FileError", role + " : PNG 8 bits invalide ou absent (4096 px, 32 Mio max)");
                 if (image.w != int(d.Width()) || image.h != int(d.Height()))
                     return Invalid(role + " : résolution différente du projet");
@@ -1017,7 +1114,8 @@ void App::RegisterMaterialInputs() {
                     if (!final.is_absolute()) return Invalid("Dossier publié absolu requis");
                     meta["source"]=PathUtf8(final/Utf8Path(p[role].S()).filename());
                 }
-                meta["slot"] = slot ? slot->name : "";
+                meta["slot"] = slotName;
+                if (notes.Has(role)) meta["note"] = notes[role]; else meta.Erase("note");
                 meta["width"] = image.w; meta["height"] = image.h;
                 meta["colorSpace"] = (role=="emissive" || role == "baseColor") ? "sRGB" : "linear";
                 const bool gl = role == "normal" && !characterPack && p["normalConvention"].S("OpenGL") == "OpenGL";
@@ -1026,7 +1124,10 @@ void App::RegisterMaterialInputs() {
                     meta["output"] = "DirectX";
                 }
                 auto prepare = [&](Channel channel, int component) {
-                    if (next.material && MaterialChannelLayer(d, next.material, channel)) return false;
+                    if (const auto* bound = next.material ? MaterialChannelLayer(d, next.material, channel) : nullptr) {
+                        if (!replace || !bound->locked || !d.GetSurface(bound->surface)) return false;
+                        replaced = true;
+                    }
                     if (!FindChannelGroup(d, channel)) return false;
                     prepared[channel] = UploadMap(d, *ctx, image, component, gl);
                     return bool(prepared[channel]);
@@ -1034,7 +1135,8 @@ void App::RegisterMaterialInputs() {
                 bool ok = true;
                 if (role!="masks") next.originals[role]=file;
                 if (role == "height") {
-                    if (s.pom.heightMap) return Invalid("Une hauteur POM est déjà liée");
+                    if (s.pom.heightMap && !replace) return Invalid("Une hauteur POM est déjà liée. Ajoutez replace=true pour la remplacer.");
+                    replaced |= bool(s.pom.heightMap);
                 } else if (role == "masks") next.masks = file;
                 else if (role == "normal") ok = prepare(Channel::Normal, -1);
                 else if (role == "emissive") ok = prepare(Channel::Emissive, -1);
@@ -1049,9 +1151,28 @@ void App::RegisterMaterialInputs() {
                 }
                 if (!ok) return Invalid(role + " : canal absent, déjà lié ou mémoire insuffisante");
             }
+            // The corrections were computed on the previous maps: switched off here, then on again from the new ones.
+            std::vector<Id> corrections;
+            if (replaced && !next.profile.IsObject()) {
+                for (auto& mask : next.corrections) if (mask["enabled"].B(true)) {
+                    corrections.push_back(mask["id"].U());
+                    mask["enabled"] = false;
+                }
+                next.optics = nullptr;
+                next.opticsFlags = 0;
+                // Maps kept with corrections baked in their layer come back to their original first (paint3d.mask below).
+            }
+            v->history.BeginGroup();
+            struct Group { History& h; ~Group() { h.EndGroup(); } } group{v->history};
             Edit change(d, v->history, "Importer des cartes PBR");
             if (!next.material && !prepared.empty()) next.material = d.NewId();
             for (auto& [channel, texture] : prepared) {
+                if (const auto* bound = MaterialChannelLayer(d, next.material, channel)) {
+                    d.GetSurface(bound->surface)->tex = std::move(texture);
+                    d.CancelPendingClear(bound->surface);
+                    d.TouchSurface(bound->surface);
+                    continue;
+                }
                 Layer layer;
                 layer.id = d.NewId();
                 layer.kind = LayerKind::Pixel;
@@ -1072,7 +1193,43 @@ void App::RegisterMaterialInputs() {
             s.inputs = std::move(next);
             d.SyncGraph();
             change.Commit();
-            return AiResult::Ok(DescribeInputs(s.inputs));
+            std::string warning;
+            for (Id id : corrections) {
+                Json enable = Json::Object();
+                enable["action"] = "update"; enable["id"] = id; enable["enabled"] = true;
+                const auto applied = bridge.Invoke("shaderixel.paint3d_mask", enable, {}, true);
+                if (!applied.errorCode.empty()) warning = "Correction " + std::to_string(id) + " désactivée : " + applied.errorMessage;
+            }
+            auto reply = DescribeInputs(d.S().inputs);
+            if (notes.Size()) reply["notes"] = notes;
+            if (!warning.empty()) reply["warning"] = warning;
+            return AiResult::Ok(std::move(reply));
+            };
+            const int width = int(d.Width()), height = int(d.Height());
+            if (std::ranges::all_of(files, [&](const auto& item) { return StoredAsIs(item.second, width, height); }))
+                return apply(files, Json::Object());
+            // Decoding, resizing and encoding 4K maps takes seconds: not on the interface thread.
+            using Adapted = std::map<std::string, SourceMap>;
+            auto task = std::make_shared<std::future<Adapted>>(std::async(std::launch::async, [files, width, height] {
+                Adapted out;
+                for (const auto& [role, file] : files) out[role] = AdaptSource(file, role, width, height);
+                return out;
+            }));
+            AiResult job;
+            job.done = false;
+            job.poll = [task, apply](AiResult& out) {
+                if (task->wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+                std::map<std::string, PngMap> ready;
+                Json notes = Json::Object();
+                for (auto& [role, map] : task->get()) {
+                    if (!map.error.empty()) { out = AiResult::Fail("FileError", role + " : " + map.error); return true; }
+                    if (!map.note.empty()) notes[role] = map.note;
+                    ready[role] = map.png;
+                }
+                out = apply(ready, notes);
+                return true;
+            };
+            return job;
         }});
 
     bridge.Register({"shaderixel.paint3d_ice_validate",
@@ -1487,7 +1644,7 @@ void App::RegisterMaterialInputs() {
                 ApplySmartMaterial(*v,stack);
                 v->renderer.Prepare(d,*ctx);
                 UpdateProjections(*v);
-                UpdateSmartMasks(*v);
+                UpdateSmartMasks(*v,true);
                 std::set<Id> made;
                 for (auto& layer:d.S().layers) if (layer.material>=first) made.insert(layer.material);
                 for (auto id:made) out["materials"].Push(id);
@@ -1560,7 +1717,7 @@ void App::RegisterMaterialInputs() {
             Edit edit(d,v->history,"Masque intelligent");
             for (auto& l : d.S().layers) if (l.material == id) l.generator = text;
             v->renderer.Prepare(d,*ctx);
-            UpdateSmartMasks(*v);
+            UpdateSmartMasks(*v,true);
             edit.Commit();
             Json result = p;
             result["generator"] = g;

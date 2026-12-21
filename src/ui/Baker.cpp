@@ -115,6 +115,7 @@ void App::StartBake(DocView& v) {
     B.running = true;
     B.startTime = ImGui::GetTime();
     BakeOptions o = B.opt;
+    o.maps = o.ao || o.thickness;  // without them the rays, most of the bake, are not needed
     static const int sizes[] = {512, 1024, 2048, 4096};
     o.size = sizes[std::clamp(B.sizeIndex, 0, 3)];
     auto progress = B.progress;
@@ -143,8 +144,8 @@ void App::PollBake() {
     MeshScene& s = *v.mesh;
     const double secs = ImGui::GetTime() - B.startTime;
     // Smart masks follow the baked detail.
-    s.maps = gpu::Dev().CreateTexture((u32)r.size, (u32)r.size, gpu::Format::RGBA32F, "MeshMaps");
-    if (s.maps) {
+    if (!r.maps.empty()) s.maps = gpu::Dev().CreateTexture((u32)r.size, (u32)r.size, gpu::Format::RGBA32F, "MeshMaps");
+    if (s.maps && !r.maps.empty()) {
         ctx->Upload(s.maps.get(), r.maps.data(), (u32)r.size * 16);
         s.mapsForRevision = B.revision;
         ++s.mapsRev;
@@ -182,9 +183,15 @@ void App::PollBake() {
             if (img.empty()) return;
             std::vector<u8> px((size_t)r.size * r.size * 4, 255);
             for (size_t i = 0; i < (size_t)r.size * r.size; ++i)
-                for (int k = 0; k < 3; ++k) px[i * 4 + k] = (u8)std::lround(std::clamp(img[i * ch + std::min(k, ch - 1)], 0.0f, 1.0f) * 255);
-            std::string f = B.exportDir + "/" + stem + suffix;
-            if (stbi_write_png(f.c_str(), r.size, r.size, 4, px.data(), r.size * 4)) ++files;
+                for (int k = 0; k < 3; ++k) px[i * 4 + k] = (u8)(std::clamp(img[i * ch + std::min(k, ch - 1)], 0.0f, 1.0f) * 255 + 0.5f);
+            // Encoded with the other exports, off this thread; a failure shows in the status bar.
+            auto image = std::make_shared<gpu::Readback>();
+            image->width = image->height = (u32)r.size;
+            image->format = gpu::Format::RGBA8;
+            image->data = std::move(px);
+            image->ready = true;
+            exports.push_back({B.exportDir + "/" + stem + suffix, std::move(image), {}});
+            ++files;
         };
         write(r.normal, 3, "_Normal.png");
         write(r.ao, 1, "_AO.png");

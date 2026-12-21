@@ -215,6 +215,12 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
         m["opticalAdjustments"]["encoding"]="RGB coat/transmission/scatter, linear (byte - 128) / 127";
         report["ignored"].Push("Local optical corrections supplied separately for custom parents");
     }
+    gpu::Texture* opacity = d.pbrChannels & (1u << int(PbrChannel::Opacity)) ? ChannelTexture(v, PbrChannel::Opacity) : nullptr;
+    if (opacity) {
+        m["opacity"]["file"] = "T_" + name + "_Opacity.png";
+        m["opacity"]["encoding"] = "R, linear, 1 = opaque";
+        report["ignored"].Push("Opacity supplied separately: the standard parents are opaque. Connect it in a masked or translucent parent.");
+    }
     add("Normal", false, "Normalmap", "Normal");
     add("ORM", false, "Masks", "ORM");
     if (emissive) add("Emissive", true, "Default", "Emissive");
@@ -261,6 +267,11 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
             if (!rb) { Status("Canal Hauteur indisponible"); return ""; }
             exports.push_back({path, rb, {}});
         }
+    }
+    if (opacity) {
+        auto rb = v.renderer.ExportRGBA8(*ctx, opacity);
+        if (!rb) { Status("Canal Opacité indisponible"); return ""; }
+        exports.push_back({folder + "/T_" + name + "_Opacity.png", rb, {}});
     }
     // Queue GPU work only after synchronous validation and writes succeeded.
     const int keep = d.exportTemplate;
@@ -324,7 +335,9 @@ void App::DrawUnrealExportDialog() {
     if (ImGui::Button("Exporter...", ImVec2(140 * dpi, 0))) {
         std::string f = platform::SaveFileDialog(hwnd, L"Description de matériau Shaderixel (*.sxmat.json)\0*.sxmat.json\0", L"sxmat.json");
         if (!f.empty()) {
-            ExportForUnreal(*v, PathUtf8(Utf8Path(f).parent_path()), materialOnly);
+            WhenMaterialsReady(*v, "unreal", [this, folder = PathUtf8(Utf8Path(f).parent_path()), materialOnly](DocView& view) {
+                ExportForUnreal(view, folder, materialOnly);
+            });
             unrealDialog = false;
         }
     }

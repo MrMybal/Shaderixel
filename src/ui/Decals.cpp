@@ -451,8 +451,10 @@ void App::RegisterDecalApi() {
                 {"shareTextures",T("boolean")},{"mipBias",Range("integer",0,6)},{"maxSize",Range("integer",64,8192)},
                 {"colorCompression",Enum({"Default","BC7"})},{"materialOnly", T("boolean", "Textures et instance seules, sans OBJ ni décalques")}}, {"folder"}), true, {"folder"},
         [this, active](const Json& p, const std::string&) {
-            auto* v = active();
-            if (!v) return AiResult::Fail("WrongMode", "Projet Paint 3D requis");
+            auto* current = active();
+            if (!current) return AiResult::Fail("WrongMode", "Projet Paint 3D requis");
+            return WhenMaterialsReady(*current, [this, p](DocView& view) -> AiResult {
+            auto* v = &view;
             auto pack = std::make_shared<decalio::Package>(Utf8Path(p["folder"].S()));
             if (!pack->Begin(true, p["onConflict"].S() == "newRevision")) return AiResult::Fail(pack->code, pack->message);
             auto settings=UnrealSettings(*v->doc);
@@ -505,6 +507,7 @@ void App::RegisterDecalApi() {
                 return true;
             };
             return result;
+            });
         }, Schema({{"manifest", T("string")}, {"decals", T("string")}, {"folder", T("string")},
                    {"materialOnly", T("boolean")}, {"expectedParent", T("string")}, {"normalConvention", T("string")},
                    {"uv", T("object")}, {"delivery",T("object")}, {"warnings", T("array")}}, {"manifest", "folder", "materialOnly", "uv"}), true});

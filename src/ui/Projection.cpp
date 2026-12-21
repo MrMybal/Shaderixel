@@ -47,15 +47,31 @@ Json DefaultProjection(const std::string& source) {
 
 }  // namespace
 
-gpu::Texture* App::ProjectionImage(const std::string& source) {
-    auto it = projImages.find(source);
-    if (it != projImages.end()) return it->second.get();
+gpu::Texture* App::ProjectionImage(const std::string& source, bool fresh) {
+    const bool pattern = source.rfind("pattern:", 0) == 0;
+    const bool known = projImages.count(source) != 0;
+    auto& entry = projImages[source];
+    const double now = ImGui::GetTime();
+    if (known && ((!fresh && now - entry.checked < 1) || (pattern && entry.texture))) return entry.texture.get();
+    entry.checked = now;
+    std::filesystem::file_time_type time{};
+    u64 size = 0;
+    if (!pattern) {
+        std::error_code ec;
+        const auto file = Utf8Path(source);
+        time = std::filesystem::last_write_time(file, ec);
+        size = ec ? 0 : (u64)std::filesystem::file_size(file, ec);
+        if (ec) { time = {}; size = 0; }
+        // Demos put textures here without a file.
+        if (known && ((time == entry.time && size == entry.size) || !size)) return entry.texture.get();
+    }
     gpu::TexturePtr tex;
-    if (source.rfind("pattern:", 0) == 0) {
+    if (pattern) {
         // A pattern of the library (Motifs panel).
         const std::string name = source.substr(8);
+        if (!patternsScanned) ScanPatterns();
         for (auto& p : patterns)
-            if (p.name == name && !p.rgba.empty()) {
+            if (p.name == name && LoadPattern(p)) {
                 tex = gpu::Dev().CreateTexture((u32)p.w, (u32)p.h, gpu::Format::RGBA8, "ProjectionImage");
                 if (tex) ctx->Upload(tex.get(), p.rgba.data(), (u32)p.w * 4);
             }
@@ -73,8 +89,14 @@ gpu::Texture* App::ProjectionImage(const std::string& source) {
             stbi_image_free(px);
         }
     }
-    projImages[source] = tex;  // null too: not retried every frame
-    return tex.get();
+    // A file being written can fail to decode: the previous image stays, and the next check tries again.
+    if (!tex && entry.texture) return entry.texture.get();
+    if (known && tex)  // read again: what was projected with it is projected again (procedural recipes use no image)
+        std::erase_if(projectionDone, [](const auto& done) { return done.second.find("\"procedural\"") == std::string::npos; });
+    entry.time = tex ? time : std::filesystem::file_time_type{};
+    entry.size = tex ? size : 0;
+    entry.texture = std::move(tex);
+    return entry.texture.get();
 }
 
 Id App::AddProjectedMaterial(DocView& v, const std::string& source, const std::string& name) {
@@ -319,6 +341,11 @@ void App::UpdateProjections(DocView& v) {
     if (!v.mesh || v.doc->kind != 1 || !v.mesh->posMap) return;
     MeshScene& s = *v.mesh;
     Document& d = *v.doc;
+    if (!projImages.empty()) {  // files saved again by another program (once a second each)
+        std::vector<std::string> sources;
+        for (const auto& [source, image] : projImages) sources.push_back(source);
+        for (const auto& source : sources) ProjectionImage(source);
+    }
     for (auto& l : d.S().layers) {
         if (l.projection.empty() || !l.surface || l.kind != LayerKind::Pixel) continue;
         // Surface ids are reused (after an undo, in other documents): the key mixes in the document and the
@@ -345,7 +372,8 @@ void App::UpdateProjections(DocView& v) {
         if (!Json::Parse(l.projection, p)) continue;
         if (p.Has("procedural")) {
             if (!generated.count(l.material)) generated[l.material]=GenerateProcedural(v,p["procedural"],l.material);
-            if (generated[l.material]) projectionDone[key]=sig;
+            // Recorded even when it failed: the same recipe would fail again on every frame.
+            projectionDone[key]=sig;
             continue;
         }
         const std::string separate = p["sources"][PbrChannelSuffix(ch)].S();
@@ -436,7 +464,7 @@ void App::RegisterProjections() {
                      {"roughness",C::Roughness},{"metallic",C::Metallic},{"height",C::Height},{"ao",C::Occlusion}}) {
                 if (!p.Has(key)) continue;
                 auto file=p[key].S();
-                if (!Utf8Path(file).is_absolute() || !std::filesystem::is_regular_file(Utf8Path(file)) || !ProjectionImage(file))
+                if (!Utf8Path(file).is_absolute() || !std::filesystem::is_regular_file(Utf8Path(file)) || !ProjectionImage(file, true))
                     return fail(std::string("Image illisible pour ")+key);
                 if (c==C::BaseColor) { config["source"]=file; config["sources"].Erase(PbrChannelSuffix(c)); }
                 else config["sources"][PbrChannelSuffix(c)]=file;

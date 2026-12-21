@@ -381,9 +381,7 @@ void App::DrawView3D() {
         }
     }
 
-    MeshPrepare3D(*v);
-    UpdateProjections(*v);
-    UpdateSmartMasks(*v);
+    RefreshMaterials(*v, false);
     s.UpdateCamera((float)w / h);
     bool refreshedDepth = false;
     auto refreshDepth = [&] {

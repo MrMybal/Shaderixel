@@ -4,6 +4,7 @@
 #include "ui/EffectExport.h"
 #include "doc/GraphTypes.h"
 #include "doc/HlslImport.h"
+#include "io/ImageWrite.h"
 #include "doc/EffectGraph.h"
 #include "gpu/ShaderSystem.h"
 
@@ -212,6 +213,7 @@ void App::RegisterAiOps() {
                          Document& d = *v->doc;
                          Json j = Json::Object();
                          j["name"] = d.Name();
+                         j["document"] = v->uid;
                          j["width"] = d.Width();
                          j["height"] = d.Height();
                          j["mode"] = d.Mode() == DocMode::Layers ? "layers" : "nodes";
@@ -271,26 +273,41 @@ void App::RegisterAiOps() {
                      Schema({{"file", T("string", "nom du fichier (défaut render.png)")}}), false, {},
                      [this, need](const Json& p, const std::string& workspace) {
                          AiResult e;
-                         DocView* v = need(e);
-                         if (!v) return e;
-                         gpu::Texture* img = v->renderer.EvaluateComplete(*v->doc, *ctx);
-                         if (!img) return AiResult::Fail("NotReady", "Le rendu n'est pas encore prêt, réessayez");
-                         auto rb = v->renderer.ExportRGBA8(*ctx, img);
-                         if (!rb) return AiResult::Fail("NotReady", "Lecture du rendu indisponible");
+                         DocView* current = need(e);
+                         if (!current) return e;
+                         return WhenMaterialsReady(*current, [this, p, workspace](DocView& view) -> AiResult {
+                         // While an effect still compiles the image would lack it: wait for the complete one.
+                         auto render = [this](DocView& v) -> gpu::ReadbackPtr {
+                             gpu::Texture* img = v.renderer.EvaluateComplete(*v.doc, *ctx);
+                             return img && !v.renderer.AnyPending() ? v.renderer.ExportRGBA8(*ctx, img) : nullptr;
+                         };
+                         auto started = std::make_shared<gpu::ReadbackPtr>(render(view));
                          std::string name = p["file"].S("render.png");
                          if (name.find_first_of("/\\:") != std::string::npos) name = "render.png";
                          std::string dir = workspace.empty() ? PathUtf8(fs::temp_directory_path()) : workspace;
                          std::string path = PathUtf8((Utf8Path(dir) / Utf8Path(name)));
                          AiResult r;
                          r.done = false;
-                         r.poll = [rb, path](AiResult& out) {
+                         auto writing = std::make_shared<std::future<std::string>>();
+                         const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                         r.poll = [this, uid = view.uid, render, started, limit, path, writing](AiResult& out) {
+                             if (!*started) {
+                                 DocView* v = nullptr;
+                                 for (auto& d : docs) if (d->uid == uid) v = d.get();
+                                 if (!v) { out = AiResult::Fail("NoDocument", "Le document a été fermé pendant le rendu"); return true; }
+                                 *started = render(*v);
+                                 if (!*started && std::chrono::steady_clock::now() > limit) {
+                                     out = AiResult::Fail("NotReady", "Un effet ne finit pas de se compiler, réessayez");
+                                     return true;
+                                 }
+                                 return false;
+                             }
+                             const gpu::ReadbackPtr rb = *started;
                              if (!rb->ready) return false;
-                             std::ofstream png(Utf8Path(path), std::ios::binary | std::ios::trunc);
-                             const auto write = [](void* stream, void* data, int size) {
-                                 static_cast<std::ostream*>(stream)->write(static_cast<const char*>(data), size);
-                             };
-                             if (!png || !stbi_write_png_to_func(write, static_cast<std::ostream*>(&png), rb->width, rb->height, 4,
-                                                                rb->data.data(), rb->width * 4) || !(png.flush())) {
+                             if (!writing->valid())
+                                 *writing = std::async(std::launch::async, [rb, path] { return WritePngFile(path, rb->data, rb->width, rb->height); });
+                             if (writing->wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+                             if (!writing->get().empty()) {
                                  out.errorCode = "WriteFailed";
                                  out.errorMessage = "écriture impossible : " + path;
                                  return true;
@@ -303,6 +320,7 @@ void App::RegisterAiOps() {
                              return true;
                          };
                          return r;
+                         });
                      }});
 
     bridge.Register({"shaderixel.document_new", "Crée un nouveau document.",
@@ -317,6 +335,7 @@ void App::RegisterAiOps() {
                          Json j = Json::Object();
                          j["width"] = w;
                          j["height"] = h;
+                         if (DocView* v = Active()) j["document"] = v->uid;
                          return AiResult::Ok(j);
                      }});
 
@@ -624,16 +643,18 @@ void App::RegisterAiOps() {
                      }});
 
     bridge.Register({"shaderixel.history_group",
-                     "Regroupe les modifications suivantes en une seule étape d'annulation : action = begin, puis les opérations, puis end.",
+                     "Regroupe les modifications suivantes en une seule étape d'annulation : action = begin, puis les opérations, puis end. Un groupe oublié se referme après deux minutes sans appel.",
                      Schema({{"action", T("string")}}, {"action"}), true, {}, [this, need](const Json& p, const std::string&) {
                          AiResult e;
                          DocView* v = need(e);
                          if (!v) return e;
                          const std::string a = p["action"].S("");
-                         if (a == "begin") v->history.BeginGroup();
-                         else if (a == "end") v->history.EndGroup();
-                         else return AiResult::Fail("InvalidParameters", "action : begin ou end");
-                         return AiResult::Ok(Json::Object());
+                         Json j = Json::Object();
+                         if (a == "begin") v->history.BeginExternalGroup();
+                         else if (a == "end") {
+                             if (!v->history.EndExternalGroup()) j["warning"] = "Aucun groupe ouvert (déjà fermé, ou refermé après deux minutes sans appel)";
+                         } else return AiResult::Fail("InvalidParameters", "action : begin ou end");
+                         return AiResult::Ok(j);
                      }});
 
     bridge.Register({"shaderixel.document_save", "Enregistre le document (.sxl, .sx3d) ou exporte une image (.png, .jpg) au chemin donné.",

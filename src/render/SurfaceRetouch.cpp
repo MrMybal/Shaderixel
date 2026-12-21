@@ -118,7 +118,7 @@ bool Renderer::RetouchSurface(Document& doc, gpu::CommandContext& ctx, MeshScene
         wrote = true;
     }
     if (wrote) {
-        strokeRect.Merge(extent);
+        strokeRect.Merge(extent); otherDabs = true;
         TrackMeshStrokeCoverage();
     }
     return wrote;

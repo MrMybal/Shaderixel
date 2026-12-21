@@ -10,7 +10,14 @@ constexpr size_t kMaxEntries = 300;
 constexpr size_t kKeepOnGpu = 2;           // the latest steps always stay on the GPU (instant undo)
 
 u64 TextureBytes(const gpu::TexturePtr& t) {
-    return t ? (u64)t->Width() * t->Height() * gpu::BytesPerPixel(t->GetFormat()) : 0;
+    if (!t) return 0;
+    return t->Sparse() ? t->MappedBytes() : (u64)t->Width() * t->Height() * gpu::BytesPerPixel(t->GetFormat());
+}
+
+// Compressions of steps dropped before the end: waiting for them here would freeze the interface.
+std::vector<std::future<std::pair<History::CpuPixels, History::CpuPixels>>>& Retired() {
+    static std::vector<std::future<std::pair<History::CpuPixels, History::CpuPixels>>> list;
+    return list;
 }
 
 // Pixels grouped by byte position (all first bytes, all second bytes...): half floats compress far better.
@@ -30,6 +37,57 @@ std::vector<u8> Unshuffle(const std::vector<u8>& in, u32 bpp) {
     return out;
 }
 }  // namespace
+
+u64 (*History::Gesture)() = nullptr;
+bool (*History::UserActing)() = nullptr;
+
+void History::BeginGroup() {
+    if (groupDepth++ != externalDepth) return;
+    if (externalDepth && !(UserActing && UserActing())) return;  // part of the assistant's group
+    // The same drag continues: its steps stay one.
+    const u64 gesture = Gesture ? Gesture() : 0;
+    if (gesture && cursor == entries.size() && cursor && entries.back().gesture == gesture && entries.back().group) {
+        currentGroup = entries.back().group;
+        return;
+    }
+    currentGroup = ++groupCounter;
+}
+
+void History::EndGroup() {
+    if (groupDepth <= externalDepth) return;  // no matching BeginGroup
+    if (--groupDepth == externalDepth) currentGroup = externalDepth ? externalGroup : 0;
+}
+
+void History::BeginExternalGroup() {
+    if (groupDepth != externalDepth) return;
+    if (!externalDepth) externalGroup = ++groupCounter;
+    ++externalDepth;
+    ++groupDepth;
+    currentGroup = externalGroup;
+}
+
+bool History::EndExternalGroup() {
+    if (!externalDepth) return false;
+    --externalDepth;
+    --groupDepth;
+    if (!externalDepth && !groupDepth) currentGroup = 0;
+    return true;
+}
+
+void History::Retire(Entry& e) {
+    if (e.packing.valid()) Retired().push_back(std::move(e.packing));
+}
+
+// Textures a step brings in (new surfaces, or new pixels under an existing id: resize, crop, snapshot
+// restore) are owned (memory-wise) by it.
+u64 History::StateBytes(const Entry& e) {
+    u64 bytes = 0;
+    for (auto& [id, s] : e.after.surfaces) {
+        auto it = e.before.surfaces.find(id);
+        if (it == e.before.surfaces.end() || it->second.tex != s.tex) bytes += TextureBytes(s.tex);
+    }
+    return bytes;
+}
 
 HistoryLimits& History::Limits() {
     static HistoryLimits limits;
@@ -74,16 +132,31 @@ gpu::TexturePtr History::Unpack(const CpuPixels& c, gpu::CommandContext& ctx) {
     if (out != raw.size()) return nullptr;
     raw = Unshuffle(raw, gpu::BytesPerPixel(c.format));
     auto t = gpu::Dev().CreateTexture(c.w, c.h, c.format, "UndoPixels");
+    if (!t) return nullptr;
     ctx.Upload(t.get(), raw.data(), c.w * gpu::BytesPerPixel(c.format));
     return t;
 }
 
 void History::Push(Entry&& e) {
-    e.group = currentGroup;
+    e.group = externalDepth && groupDepth == externalDepth && UserActing && UserActing() ? 0 : currentGroup;
+    if (Gesture) e.gesture = Gesture();
+    ++revision;
     // Drop the redo branch.
     while (entries.size() > cursor) {
         Account(entries.back(), -1);
+        Retire(entries.back());
         entries.pop_back();
+    }
+    const auto isState = [](const Entry& x) { return !x.paint && !x.color && !x.custom; };
+    if (e.gesture && !entries.empty() && isState(e)) {
+        Entry& last = entries.back();
+        if (isState(last) && last.gesture == e.gesture && last.group == e.group && last.label == e.label) {
+            Account(last, -1);
+            last.after = std::move(e.after);
+            last.bytes = StateBytes(last);
+            Account(last, 1);
+            return;
+        }
     }
     Account(e, 1);
     entries.push_back(std::move(e));
@@ -94,6 +167,7 @@ void History::Push(Entry&& e) {
         if (g && g == currentGroup) break;  // never the start of the group being recorded (one step for every layer)
         do {
             Account(entries.front(), -1);
+            Retire(entries.front());
             entries.erase(entries.begin());
         } while (g && entries.size() > 1 && entries.front().group == g);
     }
@@ -116,12 +190,7 @@ void History::PushState(const std::string& label, const DocState& before, const 
     e.label = label;
     e.before = before;
     e.after = after;
-    // Textures this step brings in (new surfaces, or new pixels under an existing id: resize, crop, snapshot
-    // restore) are owned (memory-wise) by it.
-    for (auto& [id, s] : after.surfaces) {
-        auto it = before.surfaces.find(id);
-        if (it == before.surfaces.end() || it->second.tex != s.tex) e.bytes += TextureBytes(s.tex);
-    }
+    e.bytes = StateBytes(e);
     Push(std::move(e));
 }
 
@@ -195,6 +264,15 @@ void History::CompactTiles(Entry& e, gpu::CommandContext& ctx) {
 }
 
 void History::Maintain(gpu::CommandContext& ctx) {
+    std::erase_if(Retired(), [](auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    if (!entries.empty()) {
+        Entry& e = entries[refresh++ % entries.size()];
+        if (!e.paint && !e.color && !e.custom) {
+            Account(e, -1);
+            e.bytes = StateBytes(e);
+            Account(e, 1);
+        }
+    }
     for (Entry& e : entries)
         if (e.tiles && e.tiles->ready) CompactTiles(e, ctx);
     // Older paint steps beyond the GPU budget: read back, compressed in the background, then their GPU copies freed.
@@ -297,6 +375,7 @@ void History::RedoOne(Document& doc, gpu::CommandContext& ctx) {
 
 void History::Undo(Document& doc, gpu::CommandContext& ctx) {
     if (!CanUndo()) return;
+    ++revision;
     u32 g = entries[cursor - 1].group;
     UndoOne(doc, ctx);
     while (g && cursor > 0 && entries[cursor - 1].group == g) UndoOne(doc, ctx);
@@ -305,6 +384,7 @@ void History::Undo(Document& doc, gpu::CommandContext& ctx) {
 
 void History::Redo(Document& doc, gpu::CommandContext& ctx) {
     if (!CanRedo()) return;
+    ++revision;
     u32 g = entries[cursor].group;
     RedoOne(doc, ctx);
     while (g && cursor < entries.size() && entries[cursor].group == g) RedoOne(doc, ctx);

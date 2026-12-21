@@ -479,12 +479,15 @@ bool App::StartAction(DocView& v, int index, std::function<void(bool)> done) {
 }
 
 void App::WriteImageAs(DocView& v, const std::string& out, const std::string& fmt, int quality) {
-    std::filesystem::create_directories(Utf8Path(out).parent_path());
-    if (fmt == "sxl") SaveDocument(v, out, true);
-    else if (fmt == "psd") ExportPsd(out, 8, &v);
+    imageWriteError.clear();
+    const auto written = [this](const std::string& error) { if (imageWriteError.empty()) imageWriteError = error; };
+    std::error_code ec;
+    std::filesystem::create_directories(Utf8Path(out).parent_path(), ec);  // a failure is reported by the writer
+    if (fmt == "sxl") SaveDocument(v, out, true, written);
+    else if (fmt == "psd") ExportPsd(out, 8, &v, written);
     else {
         exportQuality = std::clamp(quality, 1, 100);
-        ExportImage(out, &v);
+        ExportImage(out, &v, written);
         exportQuality = 92;
     }
 }
@@ -646,6 +649,7 @@ int App::ExecActionStep(DocView& v, const ActionStep& s) {
         }
         if (!exports.empty() || !saves.empty() || psdExport) return 1;
         R.exporting = false;
+        if (!imageWriteError.empty()) { R.error = imageWriteError; return 2; }
         return 0;
     }
     if (s.cmd == "photo_raw") return PhotoRawStep(v, p, R.error, R.retries);
@@ -939,7 +943,14 @@ void App::UpdateBatch() {
     }
     if (B.stage == 3) {
         if (!exports.empty() || !saves.empty() || psdExport) return;
-        if (!B.log.empty() && B.log.back().state == 0) ++B.done;
+        if (!B.log.empty() && B.log.back().state == 0) {
+            if (imageWriteError.empty()) ++B.done;
+            else {
+                B.errors.push_back(file + " : " + imageWriteError);
+                B.log.back() = {file, B.log.back().out, imageWriteError, 2};
+                imageWriteError.clear();
+            }
+        }
         next();
         return;
     }

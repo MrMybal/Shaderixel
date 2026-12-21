@@ -163,7 +163,11 @@ void App::PollMeshMapsBake() {
     bool alive = false;
     for (auto& d : docs) alive |= d.get() == B.view;
     if (!alive || !B.view->mesh) return;
-    if (!r.ok) { Status("Cartes du maillage : " + r.error); return; }
+    if (!r.ok) {
+        B.view->mesh->mapsFailed = B.revision;
+        Status("Cartes du maillage : " + r.error);
+        return;
+    }
     MeshScene& s = *B.view->mesh;
     s.maps = gpu::Dev().CreateTexture((u32)r.size, (u32)r.size, gpu::Format::RGBA32F, "MeshMaps");
     if (!s.maps) return;
@@ -173,8 +177,58 @@ void App::PollMeshMapsBake() {
     Status("Cartes du maillage cuites (" + std::to_string(r.size) + " px) : les masques intelligents sont à jour");
 }
 
-void App::UpdateSmartMasks(DocView& v) {
+bool App::MeshMapsPending(DocView& v) {
+    if (!v.mesh || v.doc->kind != 1 || v.mesh->maps || v.mesh->mapsFailed == v.mesh->revision) return false;
+    for (const auto& j : meshMapJobs) if (j.view == &v && NeedsMaps(j.type)) return true;
+    for (const auto& l : std::as_const(*v.doc).S().layers) {
+        Json g;
+        if (l.material && l.mask && !l.generator.empty() && Json::Parse(l.generator, g) && NeedsMaps(GenFromJson(g).type)) return true;
+    }
+    return false;
+}
+
+bool App::RefreshMaterials(DocView& v, bool wait) {
+    if (!v.mesh || v.doc->kind != 1) return true;
+    Document& d = *v.doc;
+    const bool clean = !d.dirty;
+    v.renderer.Prepare(d, *ctx);
+    MeshPrepare3D(v);
+    UpdateProjections(v);
+    UpdateSmartMasks(v, wait);
+    if (clean) d.dirty = false;  // derived pixels: the document says the same thing
+    v.materialsFrame = frameCounter;
+    return !MeshMapsPending(v);
+}
+
+void App::WhenMaterialsReady(DocView& v, const std::string& tag, std::function<void(DocView&)> run) {
+    std::erase_if(waitingExports, [&](const auto& w) { return w.uid == v.uid && w.tag == tag; });
+    if (RefreshMaterials(v, true)) { run(v); return; }
+    waitingExports.push_back({v.uid, tag, std::move(run)});
+    Status("Cuisson des cartes du maillage : l'export suivra");
+}
+
+AiResult App::WhenMaterialsReady(DocView& v, std::function<AiResult(DocView&)> run) {
+    if (RefreshMaterials(v, true)) return run(v);
+    AiResult waiting;
+    waiting.done = false;
+    auto started = std::make_shared<std::function<bool(AiResult&)>>();
+    waiting.poll = [this, uid = v.uid, run = std::move(run), started](AiResult& out) {
+        if (*started) return (*started)(out);
+        DocView* view = nullptr;
+        for (auto& d : docs) if (d->uid == uid) view = d.get();
+        if (!view) { out = AiResult::Fail("NoDocument", "Le document a été fermé pendant la cuisson"); return true; }
+        if (!RefreshMaterials(*view, true)) return false;
+        AiResult r = run(*view);
+        if (r.done || !r.poll) { out = std::move(r); return true; }
+        *started = std::move(r.poll);
+        return false;
+    };
+    return waiting;
+}
+
+void App::UpdateSmartMasks(DocView& v, bool wait) {
     if (!v.mesh || v.doc->kind != 1) return;
+    wait |= Automated();
     MeshScene& s = *v.mesh;
     if (!s.posMap) return;
     if (s.maps && s.mapsForRevision != s.revision) s.maps.reset();  // the geometry or the UVs changed
@@ -185,7 +239,7 @@ void App::UpdateSmartMasks(DocView& v) {
         if (j.view != &v) { ++i; continue; }
         if (!d.GetSurface(j.surface)) { meshMapJobs.erase(meshMapJobs.begin() + i); continue; }
         if (NeedsMaps(j.type) && !s.maps) {
-            if (!mapsBake.running) StartMeshMapsBake(v);
+            if (!mapsBake.running && s.mapsFailed != s.revision) StartMeshMapsBake(v);
             ++i;
             continue;
         }
@@ -199,6 +253,48 @@ void App::UpdateSmartMasks(DocView& v) {
         Log("[meshmap] type %d generated", j.type);
         meshMapJobs.erase(meshMapJobs.begin() + i);
     }
+    // A mask computed from the shape by the CPU (null: not ready yet, the previous mask stays).
+    auto store = [&](const std::string& key, u32 size, const std::vector<u8>& pixels) {
+        gpu::TexturePtr tex;
+        if (pixels.size() == size_t(size) * size * 4 && (tex = gpu::Dev().CreateTexture(size, size, gpu::Format::RGBA8, "Shape mask")))
+            ctx->Upload(tex.get(), pixels.data(), size * 4);
+        else Log("Shape mask unavailable (%s)", key.c_str());
+        if (s.maskOrder.size() >= 8) {
+            s.maskSources.erase(s.maskOrder.front());
+            s.maskOrder.erase(s.maskOrder.begin());
+        }
+        s.maskSources[key] = std::move(tex);
+        std::erase(s.maskOrder, key);
+        s.maskOrder.push_back(key);
+    };
+    auto shapeMask = [&](const std::string& key, u32 size, std::function<std::vector<u8>(const MeshData&)> compute) -> gpu::Texture* {
+        if (auto it = s.maskSources.find(key); it != s.maskSources.end()) {
+            std::erase(s.maskOrder, key);
+            s.maskOrder.push_back(key);
+            return it->second.get();
+        }
+        auto& job = s.maskBake;
+        if (job.pixels.valid() && ((wait && job.key == key) || job.pixels.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+            std::vector<u8> pixels;
+            try { pixels = job.pixels.get(); } catch (const std::exception& e) { Log("Shape mask: %s", e.what()); }
+            store(job.key, job.size, pixels);
+        }
+        if (!s.maskSources.count(key)) {
+            if (wait) store(key, size, compute(s.data));
+            else {
+                if (job.pixels.valid()) return nullptr;  // another one first: the last settings are used when it ends
+                if (!s.snapshot || s.snapshotRevision != s.revision) {
+                    s.snapshot = std::make_shared<const MeshData>(s.data);
+                    s.snapshotRevision = s.revision;
+                }
+                job.key = key;
+                job.size = size;
+                job.pixels = std::async(std::launch::async, [mesh = s.snapshot, compute = std::move(compute)] { return compute(*mesh); });
+                return nullptr;
+            }
+        }
+        return s.maskSources.at(key).get();
+    };
     std::set<Id> seen;
     for (auto& l : d.S().layers) {
         if (!l.material || l.generator.empty() || !l.mask || seen.count(l.material)) continue;
@@ -210,7 +306,7 @@ void App::UpdateSmartMasks(DocView& v) {
         // here, outside history (the smart mask editor and smart materials create it with the setting).
         if (!l.maskEdit) EnsureMaskEdit(d, l.material);
         if (NeedsMaps(p.type) && !s.maps) {
-            if (!mapsBake.running) StartMeshMapsBake(v);
+            if (!mapsBake.running && s.mapsFailed != s.revision) StartMeshMapsBake(v);
             continue;
         }
         std::string sig = l.generator + "|" + std::to_string(s.mapsRev) + "|" + std::to_string(s.revision) + "|" + std::to_string(s.posMap->Width());
@@ -260,16 +356,14 @@ void App::UpdateSmartMasks(DocView& v) {
             if (group==40) key+="/"+std::to_string(g["threshold"].F())+"/"+g["fingerprint"].S()+"/"+std::to_string(g["planes"].B())+"/"+std::to_string(std::hash<std::string>{}(g["assignments"].Dump(0)));
             if (group==48) for (auto k:{"moisture","light","temperature","years","seed"}) key+="/"+g[k].Dump(0);
             if (group==30 || (group>=42 && group<=47)) key+="/"+std::to_string(p.noiseScale)+"/"+std::to_string(p.seed);
-            if (!s.maskSources.count(key)) {
-                if (size>4096) { Status("Masques morphologiques limités à 4096 px"); continue; }
-                auto bytes=group>=40?studio::Bake(s.data,s.Forms(),size,group,g):form::Bake(s.data,s.Forms(),size,group,p.noiseScale,g["seed"].U());
-                auto tex=gpu::Dev().CreateTexture(size,size,gpu::Format::RGBA8,"Surface features");
-                if (!tex || bytes.empty()) continue;
-                ctx->Upload(tex.get(),bytes.data(),size*4);
-                if (s.maskSources.size()>=4) s.maskSources.clear();
-                s.maskSources.emplace(key,std::move(tex));
-            }
-            p.source=s.maskSources.at(key).get();
+            if (size>4096) { Status("Masques morphologiques limités à 4096 px"); continue; }
+            s.Forms();
+            p.source=shapeMask(key,size,[forms=s.forms,size,group,text=g.Dump(0),scale=p.noiseScale,seed=g["seed"].U()](const MeshData& mesh) {
+                Json config;
+                Json::Parse(text,config);
+                return group>=40?studio::Bake(mesh,*forms,size,group,config):form::Bake(mesh,*forms,size,group,scale,seed);
+            });
+            if (!p.source) continue;
         }
         if ((p.type>=14 && p.type<=17) || (p.type>=21 && p.type<=24)) {
             const u32 size=s.posMap->Width();
@@ -280,16 +374,9 @@ void App::UpdateSmartMasks(DocView& v) {
                 std::max(g["unitToCm"].F(100),1e-5f),1e-8f,.25f) : 0;
             const auto key=std::to_string(s.revision)+"/"+std::to_string(size)+"/"+
                 std::to_string(rain?17:p.type)+"/"+std::to_string(rain || p.type>=23 ?g["dir"].I():index)+"/"+std::to_string(std::hash<float>{}(radius));
-            if (!s.maskSources.count(key)) {
-                if (size>4096) { Status("Masque de sélection limité à 4096 px"); continue; }
-                auto bytes=BakeSelection(s.data,size,p.type,index,dir,radius);
-                auto tex=gpu::Dev().CreateTexture(size,size,gpu::Format::RGBA8,"Smart selection");
-                if (!tex || bytes.empty()) continue;
-                ctx->Upload(tex.get(),bytes.data(),size*4);
-                if (s.maskSources.size()>=4) s.maskSources.clear();
-                s.maskSources.emplace(key,std::move(tex));
-            }
-            p.source=s.maskSources.at(key).get();
+            if (size>4096) { Status("Masque de sélection limité à 4096 px"); continue; }
+            p.source=shapeMask(key,size,[=,type=p.type](const MeshData& mesh) { return BakeSelection(mesh,size,type,index,dir,radius); });
+            if (!p.source) continue;
         }
         if (v.renderer.MeshGenerate(d, *ctx, s, l.mask, p)) smartMaskDone[l.mask] = sig;
     }

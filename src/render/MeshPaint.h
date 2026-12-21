@@ -2,6 +2,7 @@
 // 3D painting scene attached to a document: mesh buffers, UV-space position
 // and normal maps, orbit camera and the viewport render targets.
 
+#include <future>
 #include <unordered_map>
 #include "mesh/MeshBake.h"
 #include "mesh/Decal.h"
@@ -48,7 +49,12 @@ struct MeshScene {
     std::shared_ptr<form::Analysis> forms;
     u32 formsRevision = ~0u;
     const form::Analysis& Forms();
+    // Masks computed on the CPU, least recently used first in the order; at most one is being computed.
     std::unordered_map<std::string, gpu::TexturePtr> maskSources;
+    std::vector<std::string> maskOrder;
+    struct { std::string key; u32 size = 0; std::future<std::vector<u8>> pixels; } maskBake;
+    std::shared_ptr<const MeshData> snapshot;  // copy of `data` for the workers
+    u32 snapshotRevision = ~0u;
     PngMap iceSource;
     PngMap opticsSource;
     gpu::TexturePtr opticsMap;
@@ -119,6 +125,7 @@ struct MeshScene {
     gpu::TexturePtr maps;
     u32 mapsRev = 0;              // bumped at each bake (smart masks regenerate)
     u32 mapsForRevision = ~0u;    // geometry revision the maps belong to
+    u32 mapsFailed = ~0u;         // geometry revision whose bake failed: not started again
     void UpdateCamera(float aspect);
     void SetStudio(const std::string& studio);
     float3 KeyLightDir() const;                    // toward the light

@@ -476,9 +476,11 @@ void App::RegisterAiTextureExport() {
             selected.depth = format == "png16" ? 1 : format == "tga" ? 2 : 0;
             selected.normal = normal == "opengl" ? 1 : normal == "directx" ? 0 : -1;
             selected.padding = std::clamp(p["padding"].I(8), 0, 64);
+            return WhenMaterialsReady(*v, [this, p, selected](DocView& view) -> AiResult {
+            auto* v = &view;
             auto finished = std::make_shared<std::optional<TexExportResult>>();
             const auto previous = texExport;
-            texExport = std::move(selected);
+            texExport = selected;
             try { StartTextureExport(*v, [finished](TexExportResult result) { *finished = std::move(result); }, p["overwrite"].B()); }
             catch (...) { texExport = previous; throw; }
             texExport = previous;
@@ -496,6 +498,7 @@ void App::RegisterAiTextureExport() {
                 return true;
             };
             return result;
+            });
         }, Schema({{"files", T("array")}, {"message", T("string")}}, {"files", "message"})});
 }
 
@@ -612,7 +615,13 @@ void App::DrawTextureExportDialog() {
     ImGui::PopItemWidth();
     ImGui::Separator();
     ImGui::BeginDisabled(E.folder.empty() || !texExportJobs.empty() || exportPresetEditing != -2);
-    if (ImGui::Button(texExportJobs.empty() ? "Exporter" : "Export en cours...", ImVec2(160 * dpi, 0))) StartTextureExport(*v);
+    if (ImGui::Button(texExportJobs.empty() ? "Exporter" : "Export en cours...", ImVec2(160 * dpi, 0)))
+        WhenMaterialsReady(*v, "textures", [this, options = E](DocView& view) {
+            const auto shown = texExport;
+            texExport = options;
+            StartTextureExport(view);
+            texExport = shown;
+        });
     ImGui::EndDisabled();
     ImGui::End();
 }

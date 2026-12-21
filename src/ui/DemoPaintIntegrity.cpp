@@ -86,7 +86,7 @@ void App::DemoPaintIntegrity() {
         auto image=gpu::Dev().CreateTexture(1,1,gpu::Format::RGBA8,"ProjectionFixture");
         const u8 red[]={255,0,0,255};
         ctx->Upload(image.get(),red,4);
-        projImages["fixture-red"]=image;
+        projImages["fixture-red"].texture=image;
         projected=AddProjectedMaterial(v,"fixture-red","Projected");
         CreateFolder3D(v,projected);
         for (auto& l:d.S().layers) if (l.material==projected) {

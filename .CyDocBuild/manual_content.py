@@ -92,7 +92,8 @@ def pages(language='en'):
                 raise ValueError(f'Invalid parameter in {path.name}: {val}')
             ident, typ = args[:2]
             tail = args[2:]
-            label = tr(tail[-1]) if tail and not re.fullmatch(r'[-+\d.eE]+',tail[-1]) else ident
+            unnamed = typ == 'enum' and len(tail) == 2  # default and choices only
+            label = tr(tail[-1]) if tail and not unnamed and not re.fullmatch(r'[-+\d.eE]+',tail[-1]) else ident
             values = tail[:-1] if label != ident or (tail and '"' in val) else tail
             n = {'float':1,'int':1,'bool':1,'float2':2,'float3':3,'float4':4,'color':4}.get(typ)
             if typ == 'enum' and len(values) >= 2:

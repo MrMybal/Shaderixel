@@ -8,9 +8,11 @@
 #include "core/Json.h"
 #include "ai/Net.h"  // Base64
 
+#include <algorithm>
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <map>
 
 namespace sx {
 
@@ -70,19 +72,69 @@ struct Gltf {
     std::vector<std::vector<u8>> buffers;
     std::string error;
 
+    static int ComponentSize(int type) { return type == 5126 || type == 5125 ? 4 : type == 5123 || type == 5122 ? 2 : 1; }
+    // Bytes [offset, offset + size) of a buffer view, null when they are not in the file.
+    const u8* Bytes(int view, double offset, u64 size) const {
+        if (view < 0 || (size_t)view >= doc["bufferViews"].Size()) return nullptr;
+        const Json& bv = doc["bufferViews"].At(view);
+        const int buf = bv["buffer"].I(-1);
+        const double base = bv["byteOffset"].Num(0) + offset;
+        if (buf < 0 || (size_t)buf >= buffers.size() || !(base >= 0) || base > (double)buffers[buf].size() ||
+            size > buffers[buf].size() - (u64)base) return nullptr;
+        return buffers[buf].data() + (u64)base;
+    }
+    // Sparse accessor: replaces the listed elements.
+    bool ApplySparse(const Json& acc, int comps, int want, std::vector<float>* f, std::vector<u32>* u) {
+        const Json& sp = acc["sparse"];
+        const int n = sp["count"].I(0), type = acc["componentType"].I(), itype = sp["indices"]["componentType"].I();
+        const int csize = ComponentSize(type), isize = ComponentSize(itype);
+        const u8* ids = n > 0 ? Bytes(sp["indices"]["bufferView"].I(-1), sp["indices"]["byteOffset"].Num(0), (u64)n * isize) : nullptr;
+        const u8* values = n > 0 ? Bytes(sp["values"]["bufferView"].I(-1), sp["values"]["byteOffset"].Num(0), (u64)n * comps * csize) : nullptr;
+        if (!ids || !values) { error = "accesseur creux invalide"; return false; }
+        const size_t total = f ? f->size() / want : u->size();
+        for (int i = 0; i < n; ++i) {
+            u32 at = 0;
+            memcpy(&at, ids + (size_t)i * isize, isize);
+            if (at >= total) { error = "accesseur creux invalide"; return false; }
+            for (int c = 0; c < (f ? want : 1); ++c) {
+                double v = 0;
+                if (!Component(values + ((size_t)i * comps + c) * csize, type, acc["normalized"].B(false), v)) return false;
+                if (f) (*f)[(size_t)at * want + c] = (float)v;
+                else (*u)[at] = (u32)v;
+            }
+        }
+        return true;
+    }
+    bool Component(const u8* q, int ctype, bool normalized, double& v) {
+        switch (ctype) {
+            case 5126: { float x; memcpy(&x, q, 4); v = x; break; }
+            case 5125: { u32 x; memcpy(&x, q, 4); v = x; break; }
+            case 5123: { u16 x; memcpy(&x, q, 2); v = normalized ? x / 65535.0 : x; break; }
+            case 5122: { i16 x; memcpy(&x, q, 2); v = normalized ? std::max(x / 32767.0, -1.0) : x; break; }
+            case 5121: { v = normalized ? q[0] / 255.0 : q[0]; break; }
+            case 5120: { i8 x = (i8)q[0]; v = normalized ? std::max(x / 127.0, -1.0) : x; break; }
+            default: error = "type de composante inconnu"; return false;
+        }
+        return true;
+    }
+
     // Reads accessor `index` as floats (normalized ints mapped to 0..1) or as u32 indices.
     bool Read(int index, int wantComponents, std::vector<float>* f, std::vector<u32>* u) {
+        if (index < 0 || (size_t)index >= doc["accessors"].Size()) { error = "accesseur manquant"; return false; }
         const Json& acc = doc["accessors"].At(index);
         int count = acc["count"].I();
         int ctype = acc["componentType"].I();
+        if (count < 0 || count > 400'000'000) { error = "nombre d'éléments invalide"; return false; }
         std::string type = acc["type"].S("SCALAR");
         int comps = type == "SCALAR" ? 1 : type == "VEC2" ? 2 : type == "VEC3" ? 3 : type == "VEC4" ? 4 : 0;
         if (!comps || comps < wantComponents) { error = "accesseur de type inattendu"; return false; }
-        int csize = ctype == 5126 || ctype == 5125 ? 4 : ctype == 5123 || ctype == 5122 ? 2 : 1;
-        if (!acc.Has("bufferView")) {  // all zeros (sparse accessors are not supported)
+        int csize = ComponentSize(ctype);
+        if (!acc.Has("bufferView")) {
+            // Without a sparse part, no data at all: a compressed file (Draco...) must not become a flat mesh.
+            if (!acc.Has("sparse")) { error = "données de géométrie absentes (maillage compressé ?)"; return false; }
             if (f) f->assign((size_t)count * wantComponents, 0.0f);
             if (u) u->assign(count, 0);
-            return true;
+            return ApplySparse(acc, comps, wantComponents, f, u);
         }
         const Json& bv = doc["bufferViews"].At(acc["bufferView"].I());
         int buf = bv["buffer"].I();
@@ -92,34 +144,48 @@ struct Gltf {
         const std::vector<u8>& b = buffers[buf];
         if (count > 0 && base + stride * (count - 1) + (size_t)comps * csize > b.size()) { error = "accesseur hors du tampon"; return false; }
         bool normalized = acc["normalized"].B(false);
+        if (f) f->reserve((size_t)count * wantComponents);
+        else u->reserve(count);
         for (int i = 0; i < count; ++i) {
             const u8* p = &b[base + stride * i];
             for (int c = 0; c < (f ? wantComponents : 1); ++c) {
                 const u8* q = p + (size_t)c * csize;
                 double v = 0;
-                switch (ctype) {
-                    case 5126: { float x; memcpy(&x, q, 4); v = x; break; }
-                    case 5125: { u32 x; memcpy(&x, q, 4); v = x; break; }
-                    case 5123: { u16 x; memcpy(&x, q, 2); v = normalized ? x / 65535.0 : x; break; }
-                    case 5122: { i16 x; memcpy(&x, q, 2); v = normalized ? std::max(x / 32767.0, -1.0) : x; break; }
-                    case 5121: { v = normalized ? q[0] / 255.0 : q[0]; break; }
-                    case 5120: { i8 x = (i8)q[0]; v = normalized ? std::max(x / 127.0, -1.0) : x; break; }
-                    default: error = "type de composante inconnu"; return false;
-                }
+                if (!Component(q, ctype, normalized, v)) return false;
                 if (f) f->push_back((float)v);
                 else u->push_back((u32)v);
             }
         }
-        return true;
+        return !acc.Has("sparse") || ApplySparse(acc, comps, wantComponents, f, u);
     }
 };
+
+bool ReadWhole(const std::filesystem::path& path, std::vector<u8>& out) {
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    const auto size = f ? (std::streamoff)f.tellg() : -1;
+    if (size < 0) return false;
+    out.resize((size_t)size);
+    return !size || (bool)f.seekg(0).read((char*)out.data(), size);
+}
+
+// File URIs are percent-encoded ("My%20Mesh.bin").
+std::string DecodeUri(const std::string& uri) {
+    auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    std::string out;
+    for (size_t i = 0; i < uri.size(); ++i) {
+        if (uri[i] == '%' && i + 2 < uri.size() && hex(uri[i + 1]) >= 0 && hex(uri[i + 2]) >= 0) {
+            out.push_back((char)(hex(uri[i + 1]) * 16 + hex(uri[i + 2])));
+            i += 2;
+        } else out.push_back(uri[i]);
+    }
+    return out;
+}
 }  // namespace
 
 bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     auto fail = [&](const std::string& e) { if (error) *error = e; return false; };
-    std::ifstream f(Utf8Path(path), std::ios::binary);
-    if (!f) return fail("fichier introuvable");
-    std::vector<u8> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<u8> bytes;
+    if (!ReadWhole(Utf8Path(path), bytes)) return fail("fichier introuvable");
     Gltf g;
     std::string jsonText;
     std::vector<u8> glbBin;
@@ -137,24 +203,37 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     } else {
         jsonText.assign(bytes.begin(), bytes.end());
     }
+    std::vector<u8>().swap(bytes);
     std::string perr;
     if (!Json::Parse(jsonText, g.doc, &perr)) return fail("JSON glTF invalide : " + perr);
+    std::vector<std::string> notes;
+    auto note = [&](const std::string& text) {
+        if (notes.size() < 24 && std::find(notes.begin(), notes.end(), text) == notes.end()) notes.push_back(text);
+    };
+    for (const auto& ext : g.doc["extensionsRequired"].Elements()) {
+        const std::string name = ext.S();
+        if (name == "KHR_draco_mesh_compression" || name == "EXT_meshopt_compression" || name == "KHR_meshopt_compression")
+            return fail("maillage compressé (" + name + ") : réexportez-le sans compression");
+        if (name != "KHR_texture_transform" && name != "KHR_mesh_quantization" && !name.starts_with("KHR_materials_"))
+            note("extension requise non prise en charge : " + name);
+    }
     auto dir = Utf8Path(path).parent_path();
     for (auto& b : g.doc["buffers"].Elements()) {
         std::string uri = b["uri"].S("");
-        if (uri.empty()) { g.buffers.push_back(glbBin); continue; }
+        if (uri.empty()) { g.buffers.push_back(std::move(glbBin)); glbBin.clear(); continue; }
         if (uri.rfind("data:", 0) == 0) {
             size_t comma = uri.find(',');
             g.buffers.push_back(net::Base64Decode(comma == std::string::npos ? "" : uri.substr(comma + 1)));
             continue;
         }
-        std::ifstream bf(dir / Utf8Path(uri), std::ios::binary);
-        if (!bf) return fail("tampon introuvable : " + uri);
-        g.buffers.emplace_back((std::istreambuf_iterator<char>(bf)), std::istreambuf_iterator<char>());
+        std::vector<u8> file;
+        if (!ReadWhole(dir / Utf8Path(DecodeUri(uri)), file) && !ReadWhole(dir / Utf8Path(uri), file)) return fail("tampon introuvable : " + uri);
+        g.buffers.push_back(std::move(file));
     }
 
     out = MeshData{};
     out.name = PathUtf8(Utf8Path(path).stem());
+    std::map<int, std::shared_ptr<const std::vector<u8>>> images;  // several slots often share one file
     for (auto& m : g.doc["materials"].Elements()) {
         MeshMaterialInfo info;
         info.name = m["name"].S("");
@@ -164,37 +243,64 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
         info.roughness = pbr["roughnessFactor"].F(1.0f);
         info.metallic = pbr["metallicFactor"].F(1.0f);
         if (m["emissiveFactor"].Size() == 3) info.emissive = {m["emissiveFactor"].At(0).F(), m["emissiveFactor"].At(1).F(), m["emissiveFactor"].At(2).F()};
-        auto embedded = [&](const Json& texture, std::vector<u8>& bytes, std::string* path) {
+        const Json& strength = m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"];
+        if (!strength.IsNull()) info.emissive = info.emissive * std::max(0.f, strength.F(1));
+        const std::string slotName = info.name.empty() ? "matériau " + std::to_string(out.materials.size() + 1) : info.name;
+        // The maps are read on the first UV set, without tiling: a map meant otherwise would land in the wrong place.
+        auto usable = [&](const Json& texture, const char* role) {
+            if (texture["index"].I(-1) < 0) return false;
+            const Json& tr = texture["extensions"]["KHR_texture_transform"];
+            const int uv = tr["texCoord"].I(texture["texCoord"].I(0));
+            if (uv != 0) { note(slotName + " : carte " + role + " ignorée (jeu d’UV " + std::to_string(uv) + ")"); return false; }
+            if (tr["rotation"].F(0) != 0 || (tr.Has("scale") && (tr["scale"].At(0).F(1) != 1 || tr["scale"].At(1).F(1) != 1)) ||
+                (tr.Has("offset") && (tr["offset"].At(0).F(0) != 0 || tr["offset"].At(1).F(0) != 0))) {
+                note(slotName + " : carte " + role + " ignorée (répétition ou décalage de texture)");
+                return false;
+            }
+            return true;
+        };
+        auto embedded = [&](const Json& texture, std::string* path) -> std::shared_ptr<const std::vector<u8>> {
             int ti = texture["index"].I(-1);
             int si = ti >= 0 && (size_t)ti < g.doc["textures"].Size() ? g.doc["textures"].At(ti)["source"].I(-1) : -1;
             if (si >= 0 && (size_t)si < g.doc["images"].Size()) {
                 const Json& img = g.doc["images"].At(si);
                 std::string uri = img["uri"].S("");
+                if (path && !uri.empty() && uri.rfind("data:", 0) != 0) *path = PathUtf8(dir / Utf8Path(DecodeUri(uri)));
+                if (auto it = images.find(si); it != images.end()) return it->second;
+                std::vector<u8> bytes;
                 if (uri.rfind("data:", 0) == 0) {
                     size_t comma = uri.find(',');
                     bytes = net::Base64Decode(comma == std::string::npos ? "" : uri.substr(comma + 1));
                 } else if (!uri.empty()) {
-                    if (path) *path = PathUtf8(dir / Utf8Path(uri));
+                    if (!ReadWhole(dir / Utf8Path(DecodeUri(uri)), bytes) && !ReadWhole(dir / Utf8Path(uri), bytes)) note("image introuvable : " + uri);
                 } else if (img.Has("bufferView")) {
                     const Json& bv = g.doc["bufferViews"].At(img["bufferView"].I());
                     size_t b = (size_t)bv["buffer"].I(), off = (size_t)bv["byteOffset"].I(0), len = (size_t)bv["byteLength"].I(0);
                     if (b < g.buffers.size() && off <= g.buffers[b].size() && len <= g.buffers[b].size() - off)
                         bytes.assign(g.buffers[b].begin() + off, g.buffers[b].begin() + off + len);
                 }
+                if (!bytes.empty()) return images[si] = std::make_shared<const std::vector<u8>>(std::move(bytes));
+                note(slotName + " : image illisible ou absente");
             }
+            return nullptr;
         };
-        embedded(pbr["baseColorTexture"], info.baseColorData, &info.baseColorPath);
-        auto read = [&](const Json& texture) {
-            auto data = std::make_shared<std::vector<u8>>();
-            embedded(texture, *data, nullptr);
-            return data->empty() ? nullptr : data;
-        };
-        info.normalData = read(m["normalTexture"]);
-        info.metalRoughData = read(pbr["metallicRoughnessTexture"]);
-        info.packedOcclusion = m["occlusionTexture"]["index"].I(-1) >= 0 &&
+        auto read = [&](const Json& texture, const char* role) { return usable(texture, role) ? embedded(texture, nullptr) : nullptr; };
+        if (usable(pbr["baseColorTexture"], "couleur"))
+            if (auto data = embedded(pbr["baseColorTexture"], &info.baseColorPath)) info.baseColorData = *data;
+        info.normalData = read(m["normalTexture"], "normale");
+        info.metalRoughData = read(pbr["metallicRoughnessTexture"], "métal/rugosité");
+        info.packedOcclusion = info.metalRoughData && m["occlusionTexture"]["index"].I(-1) >= 0 &&
             m["occlusionTexture"]["index"].I() == pbr["metallicRoughnessTexture"]["index"].I(-1);
+        if (!info.packedOcclusion) info.occlusionData = read(m["occlusionTexture"], "occlusion");
+        info.emissiveData = read(m["emissiveTexture"], "émissive");
+        if (m["normalTexture"]["scale"].F(1) != 1) note(slotName + " : intensité de normale non reprise");
+        if (m["occlusionTexture"]["strength"].F(1) != 1) note(slotName + " : intensité d’occlusion non reprise");
+        if (m["alphaMode"].S("OPAQUE") != "OPAQUE") note(slotName + " : transparence non reprise");
+        for (auto& [ext, value] : m["extensions"].Items())
+            if (ext != "KHR_materials_emissive_strength") note(slotName + " : " + ext + " non repris");
         out.materials.push_back(std::move(info));
     }
+    const size_t fileMaterials = out.materials.size();
     std::vector<u8> missingUvs;
     std::function<void(int, const M4&, int)> visit = [&](int ni, const M4& parent, int depth) {
         if (depth > 64) return;  // malformed file with a cycle in the node hierarchy
@@ -247,7 +353,18 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
                     if (!T.empty()) v.uv = {T[i * 2], T[i * 2 + 1]};
                     out.vertices.push_back(v);
                 }
-                const int mat = std::clamp(prim["material"].I(0), 0, std::max((int)out.materials.size() - 1, 0));
+                int mat = prim["material"].I(-1);
+                if (mat < 0 || (size_t)mat >= fileMaterials) {
+                    mat = 0;
+                    if (fileMaterials) {  // faces without a material keep their own slot
+                        if (out.materials.size() == fileMaterials) {
+                            MeshMaterialInfo info;
+                            info.name = "Default";
+                            out.materials.push_back(std::move(info));
+                        }
+                        mat = (int)fileMaterials;
+                    }
+                }
                 // Reversed with the z flip, unless a mirrored node transform reversed it already.
                 const size_t o1 = mirrored ? 1 : 2, o2 = mirrored ? 2 : 1;
                 for (size_t i = 0; i + 2 < I.size(); i += 3) {
@@ -287,15 +404,22 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     out.hasUvs = RepairPartialUvs(out, missingUvs);
     if (out.materials.empty()) out.triMaterial.clear();
     NormalizeMesh(out);
+    out.importNotes = std::move(notes);
+    for (const auto& text : out.importNotes) Log("[glTF] %s: %s", out.name.c_str(), text.c_str());
     return true;
 }
 
-bool LoadMesh(const std::string& path, MeshData& out, std::string* error) {
+// A damaged file reports an error: the callers draw the interface and have no handler of their own.
+bool LoadMesh(const std::string& path, MeshData& out, std::string* error) try {
     std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
     if (ext == ".gltf" || ext == ".glb") return LoadGltf(path, out, error);
     if (ext == ".fbx") return LoadFbx(path, out, error);
     return LoadObj(path, out, error);
+} catch (const std::exception& e) {
+    out = MeshData{};
+    if (error) *error = std::string("fichier endommagé (") + e.what() + ")";
+    return false;
 }
 
 }  // namespace sx

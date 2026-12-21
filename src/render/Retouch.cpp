@@ -55,7 +55,7 @@ void Renderer::RetouchDabs(Document& doc, gpu::CommandContext& ctx, const std::v
         }
         r = r.Clipped(W, H);
         if (r.Empty()) continue;
-        strokeRect.Merge(r);
+        strokeRect.Merge(r), otherDabs = true;
         touched.Merge(r);
         gpu::DispatchDesc d;
         d.pipeline = k;
@@ -96,7 +96,7 @@ void Renderer::SmudgeDabs(Document& doc, gpu::CommandContext& ctx, const std::ve
         float reach = dab.radius + Length(delta) + 2;
         Rect r = Rect{(int)std::floor(c.x - reach), (int)std::floor(c.y - reach), (int)std::ceil(c.x + reach), (int)std::ceil(c.y + reach)}.Clipped(W, H);
         if (r.Empty()) continue;
-        strokeRect.Merge(r);
+        strokeRect.Merge(r), otherDabs = true;
         touched.Merge(r);
         ctx.CopyRegion(smudgeSnap.get(), r.x0, r.y0, s->tex.get(), r);
         gpu::DispatchDesc d;
@@ -155,7 +155,7 @@ void Renderer::MixerDabs(Document& doc, gpu::CommandContext& ctx, const std::vec
         const float reach = dab.radius + 2;
         const Rect r = Rect{(int)std::floor(c.x - reach), (int)std::floor(c.y - reach), (int)std::ceil(c.x + reach), (int)std::ceil(c.y + reach)}.Clipped(W, H);
         if (r.Empty()) continue;
-        strokeRect.Merge(r);
+        strokeRect.Merge(r), otherDabs = true;
         touched.Merge(r);
         // The canvas under the dab before it (laid from, then picked up).
         ctx.CopyRegion(smudgeSnap.get(), r.x0, r.y0, s->tex.get(), r);
@@ -221,7 +221,7 @@ void Renderer::LiquifyDabs(Document& doc, gpu::CommandContext& ctx, const std::v
             liqSnap = gpu::Dev().CreateTexture(sw, sh, gpu::Format::RGBA32F, "LiquifySnap");
         }
         ctx.CopyRegion(liqSnap.get(), 0, 0, liqDisp.get(), r);
-        strokeRect.Merge(r);
+        strokeRect.Merge(r), otherDabs = true;
         touched.Merge(r);
         gpu::DispatchDesc d;
         d.pipeline = k;

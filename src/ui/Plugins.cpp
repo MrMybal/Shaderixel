@@ -560,10 +560,10 @@ void App::UpdatePlugins() {
         DocView* v = Active();
         if ((const void*)v != pluginLastDoc) {
             pluginLastDoc = v;
-            pluginLastEdit = v ? v->doc->ContentVersion() * 31 + v->history.Count() : 0;
+            pluginLastEdit = v ? v->doc->ContentVersion() * 31 + v->history.Revision() * 7 : 0;
             if (!pluginListeners.empty()) PluginEvent(SX_EVENT_DOCUMENT_ACTIVATED, v ? v->doc->Name() : "");
         } else if (v) {
-            const u64 k = v->doc->ContentVersion() * 31 + v->history.Count() * 7 + v->history.Cursor();
+            const u64 k = v->doc->ContentVersion() * 31 + v->history.Revision() * 7;
             if (k != pluginLastEdit) {
                 pluginLastEdit = k;
                 if (!pluginListeners.empty()) PluginEvent(SX_EVENT_DOCUMENT_EDITED, "");

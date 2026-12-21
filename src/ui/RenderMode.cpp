@@ -522,7 +522,7 @@ gpu::Texture* App::UpdateViewRayTrace(DocView& v, u32 w, u32 h) {
     s.aperture = m.dofAperture;
     s.focusDistance = m.dofFocus;
     // Paint changes: the textures are packed again.
-    const u64 key = v.doc->ContentVersion() * 1315423911ull ^ (u64)v.history.Count() * 2654435761ull ^ (u64)v.history.Cursor();
+    const u64 key = v.doc->ContentVersion() * 1315423911ull ^ v.history.Revision() * 2654435761ull ^ (u64)v.history.Cursor();
     if (key != r.paintKey) {
         r.paintKey = key;
         r.texDirty = true;

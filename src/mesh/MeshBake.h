@@ -42,6 +42,7 @@ struct BakeOptions {
     // High poly projection: rays start `front` above the low surface and search down to `back` below it.
     float front = 0.05f, back = 0.05f;
     bool normal = true, ao = true, curvature = true, thickness = true, height = true, position = false, worldNormal = false;
+    bool maps = true;  // smart mask maps (they need the rays of the occlusion and the thickness)
     int id = -1;  // color ID map: -1 none, 0 mesh parts, 1 materials of the model, 2 UV islands (of the detail model)
     bool matchByName = false;
     int padding = 16;  // texels painted past the UV islands (dilation)

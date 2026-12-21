@@ -1,7 +1,7 @@
 {
   "sources": {
-    "src/doc/EffectGraph.cpp": "c471b76be7dadb515d8ef2bc433b9b17fc2189e82bfefe84aa79f30fbaa3d131",
-    "src/doc/EffectGraph.h": "7909ac36df8f5b57643d5efa537a645ae99e78968d3c8a0490bb63646b56e25e",
+    "src/doc/EffectGraph.cpp": "3ecf6c06d8a1e5921a97a2364b571e45246a1c1414310fee6e1eca7fcd112680",
+    "src/doc/EffectGraph.h": "2bfae0e6b09ec67a02e63b123f5d6b96e912dada5b253637141bdd70cf8d3d59",
     "src/doc/GraphTypes.cpp": "3d2df5a027e07cfba37dc49130115e811a045d76bcd418f92f6c0de45296e305",
     "src/doc/GraphTypes.h": "ffe42956a9c8955f2f3fbe4d8a00967a8f5fd4ff6a8d9895d1e3ea5dcd4b5f61",
     "src/doc/Document.h": "79ce738db1e82889b79be5d02e1e050456c5777c69063f9000c98074c142d5ee",

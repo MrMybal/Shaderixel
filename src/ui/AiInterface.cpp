@@ -1,6 +1,7 @@
 #include "ui/App.h"
 #include "ui/AiSchema.h"
 #include "ui/Search.h"
+#include "io/ImageWrite.h"
 #include "ui/Lang.h"
 
 #include <imgui_internal.h>
@@ -153,19 +154,18 @@ AiResult App::CapturePng(const gpu::ReadbackPtr& pixels, const std::string& work
     const auto path = Utf8Path(workspace) / L"render.png";
     AiResult pending;
     pending.done = false;
-    pending.poll = [pixels, path, settings = std::move(settings)](AiResult& out) {
+    auto writing = std::make_shared<std::future<std::string>>();
+    pending.poll = [pixels, path, writing, settings = std::move(settings)](AiResult& out) {
         if (!pixels->ready) return false;
         auto& data = pixels->data;
         if (!pixels->width || !pixels->height || data.size() != static_cast<size_t>(pixels->width) * pixels->height * 4) {
             out = AiResult::Fail("CaptureFailed", "Capture GPU incomplète");
             return true;
         }
-        for (size_t i = 3; i < data.size(); i += 4) data[i] = 255;
-        std::ofstream png(path, std::ios::binary | std::ios::trunc);
-        auto write = [](void* stream, void* bytes, int count) {
-            static_cast<std::ofstream*>(stream)->write(static_cast<char*>(bytes), count);
-        };
-        if (!png || !stbi_write_png_to_func(write, &png, pixels->width, pixels->height, 4, data.data(), pixels->width * 4) || !png.flush()) {
+        if (!writing->valid())
+            *writing = std::async(std::launch::async, [pixels, file = PathUtf8(path)] { return WritePngFile(file, pixels->data, pixels->width, pixels->height, true); });
+        if (writing->wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        if (!writing->get().empty()) {
             out = AiResult::Fail("WriteFailed", "Impossible d’encoder cette capture");
         } else {
             if (settings.IsObject()) out.result["settings"] = settings;
@@ -178,8 +178,27 @@ AiResult App::CapturePng(const gpu::ReadbackPtr& pixels, const std::string& work
     return pending;
 }
 
+std::string App::SelectAiDocument(u32 uid) {
+    if (!uid) {
+        // The operation may have opened, closed or moved tabs: only an unchanged selection is given back.
+        if (aiTargetIndex >= 0 && activeDoc == aiTargetIndex)
+            for (int i = 0; i < (int)docs.size(); ++i) if (docs[i].get() == aiShownView) activeDoc = i;
+        aiTargetIndex = -1;
+        aiShownView = nullptr;
+        return {};
+    }
+    for (int i = 0; i < (int)docs.size(); ++i)
+        if (docs[i]->uid == uid) {
+            aiShownView = Active();
+            aiTargetIndex = activeDoc = i;
+            return {};
+        }
+    return "Document " + std::to_string(uid) + " introuvable ou fermé. Relisez document.list";
+}
+
 void App::RegisterAiInterface() {
     using namespace ai;
+    bridge.selectDocument = [this](u32 uid) { return SelectAiDocument(uid); };
     bridge.Register({"shaderixel.ui_state", "Observe les panneaux et contrôles visibles dans la fenêtre principale de Shaderixel. Les rectangles sont en pixels relatifs à la capture. query recherche aussi dans le catalogue des menus et panneaux.",
         Schema({{"query", T("string")}, {"limit", Range("integer", 1, 200)}, {"offset", Range("integer", 0, 2048)}}), false, {},
         [](const Json& args, const std::string&) {
@@ -380,7 +399,7 @@ void App::RegisterAiInterface() {
             return CapturePng(pixels, workspace, {});
         }});
 
-    bridge.Register({"shaderixel.documents", "Liste les onglets ouverts, leurs dimensions, leur état modifié et l’index de l’onglet actif.",
+    bridge.Register({"shaderixel.documents", "Liste les onglets ouverts, leurs dimensions, leur état modifié et l’index de l’onglet actif. id reste le même tant que l’onglet est ouvert : donnez-le dans document aux autres opérations pour ne pas dépendre de l’onglet affiché.",
         Schema({}), false, {}, [this](const Json&, const std::string&) {
             Json j = Json::Object();
             j["active"] = activeDoc;
@@ -389,6 +408,7 @@ void App::RegisterAiInterface() {
                 const auto& d = *docs[i]->doc;
                 Json row = Json::Object();
                 row["index"] = static_cast<u32>(i);
+                row["id"] = docs[i]->uid;
                 row["name"] = d.Name();
                 row["width"] = d.Width(); row["height"] = d.Height();
                 row["paint3d"] = d.kind == 1;
@@ -436,6 +456,7 @@ void App::RegisterAiInterface() {
                     const auto found = std::ranges::find_if(docs, [&](const auto& view) { return view->doc->path == path; });
                     out.result["index"] = found == docs.end() ? activeDoc : static_cast<int>(found - docs.begin());
                     out.result["path"] = path;
+                    if (const int at = out.result["index"].I(-1); at >= 0 && at < (int)docs.size()) out.result["document"] = docs[at]->uid;
                 }
                 return true;
             };

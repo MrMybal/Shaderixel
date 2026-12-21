@@ -17,7 +17,15 @@ constexpr u32 kPersistentSize = 16384;
 constexpr u32 kRingPerFrame = 262144;  // 16 per dispatch: ~16000 dispatches in a frame (tiled exports of huge images)
 constexpr size_t kUploadPerFrame = 64ull << 20;
 
-#define SX_CHECK(x) do { HRESULT hr_ = (x); if (FAILED(hr_)) { Log("D3D12 failure 0x%08X at %s:%d: %s", (unsigned)hr_, "DeviceD3D12.cpp", __LINE__, #x); } } while (0)
+// Set once: a removed device never comes back.
+bool deviceLost = false;
+void NoteLoss(HRESULT hr, ID3D12Device* device) {
+    if (deviceLost || (hr != DXGI_ERROR_DEVICE_REMOVED && hr != DXGI_ERROR_DEVICE_RESET && hr != DXGI_ERROR_DEVICE_HUNG)) return;
+    deviceLost = true;
+    Log("Graphics device lost: 0x%08X, reason 0x%08X", (unsigned)hr, device ? (unsigned)device->GetDeviceRemovedReason() : 0u);
+}
+
+#define SX_CHECK(x) do { HRESULT hr_ = (x); if (FAILED(hr_)) { NoteLoss(hr_, nullptr); Log("D3D12 failure 0x%08X at %s:%d: %s", (unsigned)hr_, "DeviceD3D12.cpp", __LINE__, #x); } } while (0)
 
 D3D12_HEAP_PROPERTIES HeapProps(D3D12_HEAP_TYPE t) {
     D3D12_HEAP_PROPERTIES p = {};
@@ -256,16 +264,24 @@ void Device::Resize(u32 w, u32 h) {
 }
 
 void Device::WaitIdle() {
-    if (!queue) return;
-    queue->Signal(fence.Get(), ++fenceValue);
+    if (!queue || deviceLost) return;
+    NoteLoss(queue->Signal(fence.Get(), ++fenceValue), device.Get());
     fence->SetEventOnCompletion(fenceValue, fenceEvent);
     WaitForSingleObject(fenceEvent, INFINITE);
     ResolveReadbacks();
 }
 
+bool Device::Lost() const { return deviceLost; }
+
+void Device::SimulateLoss() {
+    ComPtr<ID3D12Device5> d5;
+    if (SUCCEEDED(device.As(&d5))) d5->RemoveDevice();
+}
+
 // ------------------------------------------------------------------ frame
 
 CommandContext& Device::BeginFrame() {
+    if (deviceLost) return ctx;
     WaitForSingleObject(swapWaitable, 1000);
     Frame& f = frames[frameIndex];
     if (fence->GetCompletedValue() < f.fence) {
@@ -273,6 +289,7 @@ CommandContext& Device::BeginFrame() {
         WaitForSingleObject(fenceEvent, INFINITE);
     }
     ResolveReadbacks();
+    if (deviceLost) return ctx;
     ProcessDeferred(false);
     f.alloc->Reset();
     preAlloc[frameIndex]->Reset();
@@ -336,15 +353,17 @@ void Device::EndFrame() {
         SX_CHECK(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&rb->buffer)));
         b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
         list->ResourceBarrier(1, &b);
+        if (rb->buffer) {
         D3D12_TEXTURE_COPY_LOCATION d = {};
         d.pResource = rb->buffer.Get();
         d.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         d.PlacedFootprint.Footprint = {desc.Format, rb->width, rb->height, 1, rb->rowPitch};
         D3D12_TEXTURE_COPY_LOCATION s = {backBuffers[bb].Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
         list->CopyTextureRegion(&d, 0, 0, 0, &s, nullptr);
+        pendingReadbacks.push_back(rb);
+        }
         b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         b.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-        pendingReadbacks.push_back(rb);
         captureRequest.reset();
     }
     list->ResourceBarrier(1, &b);
@@ -360,8 +379,8 @@ void Device::EndFrame() {
         queue->ExecuteCommandLists(1, lists);
     }
 
-    swapchain->Present(1, 0);
-    queue->Signal(fence.Get(), ++fenceValue);
+    NoteLoss(swapchain->Present(1, 0), device.Get());
+    NoteLoss(queue->Signal(fence.Get(), ++fenceValue), device.Get());
     frames[frameIndex].fence = fenceValue;
     for (auto& r : pendingReadbacks) if (r->fence == 0) r->fence = fenceValue;
     frameIndex = (frameIndex + 1) % kFramesInFlight;
@@ -370,11 +389,23 @@ void Device::EndFrame() {
 
 void Device::ResolveReadbacks() {
     u64 done = fence->GetCompletedValue();
+    if (done == UINT64_MAX) NoteLoss(DXGI_ERROR_DEVICE_REMOVED, device.Get());  // every fence of a removed device
+    if (deviceLost) return;  // the buffers were not written
     for (size_t i = 0; i < pendingReadbacks.size();) {
         auto& r = pendingReadbacks[i];
         if (r->fence != 0 && r->fence <= done) {
             u8* p = nullptr;
-            r->buffer->Map(0, nullptr, (void**)&p);
+            const HRESULT mapped = r->buffer->Map(0, nullptr, (void**)&p);
+            if (FAILED(mapped) || !p) {
+                NoteLoss(mapped, device.Get());
+                Log("Readback mapping failed (0x%08X)", (unsigned)mapped);
+                if (deviceLost) return;
+                r->buffer.Reset();
+                r->width = r->height = 0;  // no pixels, as when the buffer cannot be allocated
+                r->ready = true;
+                pendingReadbacks.erase(pendingReadbacks.begin() + i);
+                continue;
+            }
             u32 rowBytes = r->width * BytesPerPixel(r->format);
             r->data.resize((size_t)rowBytes * r->height);
             for (u32 y = 0; y < r->height; ++y) memcpy(r->data.data() + (size_t)y * rowBytes, p + (size_t)y * r->rowPitch, rowBytes);
@@ -417,6 +448,31 @@ void Device::FreePersistentSrv(D3D12_GPU_DESCRIPTOR_HANDLE gpu) {
     persistentSlots.Free((int)((gpu.ptr - gpuHeap->GetGPUDescriptorHandleForHeapStart().ptr) / srvInc));
 }
 
+void Device::ReserveRing() {
+    Frame& f = frames[frameIndex];
+    if (deviceLost || f.ringOffset + 64 <= kRingPerFrame) return;
+    // Reusing descriptors the recorded commands still read would draw with the wrong textures: these commands are
+    // executed first, then the frame goes on with an empty ring. Upload memory stays reserved (callers hold it).
+    ctx.list->Close();
+    ID3D12CommandList* lists[] = {preList.Get(), ctx.list.Get()};
+    if (preOpen) preList->Close();
+    queue->ExecuteCommandLists(preOpen ? 2 : 1, preOpen ? lists : lists + 1);
+    preOpen = false;
+    NoteLoss(queue->Signal(fence.Get(), ++fenceValue), device.Get());
+    for (auto& r : pendingReadbacks) if (r->fence == 0) r->fence = fenceValue;
+    fence->SetEventOnCompletion(fenceValue, fenceEvent);
+    WaitForSingleObject(fenceEvent, INFINITE);
+    f.alloc->Reset();
+    preAlloc[frameIndex]->Reset();
+    ctx.list->Reset(f.alloc.Get(), nullptr);
+    ID3D12DescriptorHeap* heaps[] = {gpuHeap.Get()};
+    ctx.list->SetDescriptorHeaps(1, heaps);
+    ctx.list->SetComputeRootSignature(rootSig.Get());
+    f.ringOffset = 0;
+    ++frameNumber;  // texture states recorded from here belong to a new submission (the queue is idle)
+    Log("Long frame: %u descriptors submitted", kRingPerFrame);
+}
+
 u32 Device::AllocRing(u32 count) {
     Frame& f = frames[frameIndex];
     if (f.ringOffset + count > kRingPerFrame) {
@@ -437,7 +493,15 @@ D3D12_GPU_VIRTUAL_ADDRESS Device::AllocUpload(size_t size, size_t align, void** 
         auto hp = HeapProps(D3D12_HEAP_TYPE_UPLOAD);
         auto bd = BufferDesc(size);
         SX_CHECK(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buf)));
-        buf->Map(0, nullptr, cpu);
+        if (buf) NoteLoss(buf->Map(0, nullptr, cpu), device.Get());
+        if (!buf || !*cpu) {
+            // Out of memory or device lost: the caller writes to a scratch area and gets no address.
+            static std::vector<u8> scratch;
+            scratch.resize(std::max(scratch.size(), size));
+            *cpu = scratch.data();
+            deferred.push_back({frameNumber, nullptr, -1, -1, -1});
+            return 0;
+        }
         D3D12_GPU_VIRTUAL_ADDRESS va = buf->GetGPUVirtualAddress();
         deferred.push_back({frameNumber, buf, -1, -1, -1});
         return va;
@@ -543,6 +607,7 @@ BufferPtr Device::CreateBuffer(CommandContext& c, const void* data, size_t size,
     } else {
         src = deferred.back().res.Get();
     }
+    if (!src) return nullptr;
     D3D12_RESOURCE_BARRIER br = {};
     br.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     br.Transition.pResource = b->res.Get();
@@ -669,6 +734,7 @@ void Device::MapRect(Texture* t, const Rect& r0) {
     if (!t || !t->sparse || !t->res) return;
     Rect r = r0.Clipped((int)t->width, (int)t->height);
     if (r.Empty()) return;
+    ReserveRing();
     u32 tx0 = r.x0 / t->tileW, tx1 = (r.x1 - 1) / t->tileW, ty0 = r.y0 / t->tileH, ty1 = (r.y1 - 1) / t->tileH;
     std::vector<D3D12_TILED_RESOURCE_COORDINATE> coords;
     std::vector<int> slots;
@@ -823,6 +889,7 @@ void CommandContext::UavBarrier(Texture* t) {
 
 void CommandContext::Dispatch(const DispatchDesc& d) {
     if (!d.pipeline || !d.pipeline->pso) return;
+    dev->ReserveRing();
     for (u32 i = 0; i < kMaxSrv; ++i) if (d.srv[i]) Transition(d.srv[i], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     for (u32 i = 0; i < kMaxUav; ++i) {
         if (!d.uav[i]) continue;
@@ -864,6 +931,7 @@ void CommandContext::Dispatch(const DispatchDesc& d) {
 
 void CommandContext::Draw(const DrawDesc& d) {
     if (!d.pipeline || !d.pipeline->pso) return;
+    dev->ReserveRing();
     for (u32 i = 0; i < kMaxSrv; ++i) if (d.srv[i]) Transition(d.srv[i], D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
     D3D12_CPU_DESCRIPTOR_HANDLE rtvs[4];
     UINT numRt = 0;
@@ -1010,6 +1078,7 @@ void CommandContext::Upload(Texture* dst, const void* pixels, u32 srcRowPitch) {
     u32 rowBytes = dst->width * bpp;
     for (u32 y = 0; y < dst->height; ++y)
         memcpy((u8*)mem + (size_t)y * fp.Footprint.RowPitch, (const u8*)pixels + (size_t)y * srcRowPitch, rowBytes);
+    if (!srcRes) return;
     fp.Offset = baseOffset;
     Transition(dst, D3D12_RESOURCE_STATE_COPY_DEST);
     D3D12_TEXTURE_COPY_LOCATION d = {dst->res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};

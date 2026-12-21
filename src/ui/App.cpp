@@ -7,6 +7,7 @@
 #include "ui/Search.h"
 #include "io/ColorMgmt.h"
 #include "io/WicLoad.h"
+#include "io/ImageWrite.h"
 #include "doc/HlslImport.h"
 #include "doc/Brushes.h"
 #include "ui/Theme.h"
@@ -77,6 +78,48 @@ const wchar_t* kImageFilter =
 
 // ------------------------------------------------------------------ lifecycle
 
+// The widget being dragged or edited, with a number which changes each time everything is released.
+u64 App::UndoGesture() {
+    const App* a = static_cast<const App*>(ImGui::GetIO().UserData);
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    if (!a || a->inBridge || !g.ActiveId || !(g.IO.MouseDown[0] || g.ActiveIdHasBeenEditedThisFrame)) return 0;
+    static u32 serial = 0;
+    static ImGuiID active = 0;
+    static double activated = 0;
+    // The activation of an item is identified by the time it started.
+    const double start = g.Time - g.ActiveIdTimer;
+    if (active != g.ActiveId || std::abs(start - activated) > 1e-3) ++serial;
+    active = g.ActiveId;
+    activated = start;
+    return ((u64)serial << 32) | g.ActiveId;
+}
+
+bool App::UserActing() {
+    const App* a = static_cast<const App*>(ImGui::GetIO().UserData);
+    if (!a || a->inBridge) return false;
+    const ImGuiIO& io = ImGui::GetIO();
+    for (int b = 0; b < 3; ++b) if (io.MouseDown[b] || io.MouseReleased[b]) return true;
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
+        if (ImGui::IsKeyPressed((ImGuiKey)k)) return true;
+    return false;
+}
+
+bool App::Working() {
+    if (bridge.NeedsFrame() || !aiJobs.empty() || inpaint.busy || genBusy || projectLoad || baker.running || mapsBake.running ||
+        !saves.empty() || !exports.empty() || !packJobs.empty() || !texExportJobs.empty() || !waitingExports.empty() || psdExport || dumpRb ||
+        LinkBusy() || !exportUnrealDir.empty() || autoQuit) return true;
+    return false;
+}
+
+bool App::WritesPending() const {
+    if (!waitingExports.empty()) return true;
+    if (!saves.empty() || !exports.empty() || !packJobs.empty() || !texExportJobs.empty() || psdExport) return true;
+    for (auto& v : docs) if (LinkSending(*v)) return true;
+    return false;
+}
+
+static std::string EncodeExport(const std::string& path, gpu::ReadbackPtr rb, Rect crop, bool trim, float4 matte, int quality);
+
 int App::Run() {
     updateClient.Startup();
     // Before creating the UI/GPU, finish the local startup handshake. Recovery
@@ -95,6 +138,7 @@ int App::Run() {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+            lastInput = Now();
             if (msg.message == WM_QUIT) quit = true;
         }
 #else
@@ -117,8 +161,9 @@ int App::Run() {
                 if (!closing) { dirtyIdx = i; break; }
             }
             if (dirtyIdx >= 0 && closePrompt == -1) { activeDoc = dirtyIdx; focusDocRequest = dirtyIdx; closePrompt = dirtyIdx; }
-            if (dirtyIdx < 0 && saves.empty()) {
-                quit = true;
+            if (dirtyIdx < 0) {
+                quit = !WritesPending();  // an export still being written would be lost or cut
+                if (!quit) Status("Fermeture après la fin des exports en cours...");
             }
         }
         if (quit) break;
@@ -126,12 +171,25 @@ int App::Run() {
             // MCP discovery runs on a worker, but editor calls, GPU readbacks and
             // completion of background jobs require the main-thread frame pump.
             Sleep(16);
-            if (!bridge.NeedsFrame() && !projectLoad && !baker.running && !mapsBake.running &&
-                saves.empty() && exports.empty() && packJobs.empty() && texExportJobs.empty() &&
-                !psdExport && !dumpRb && !LinkBusy() && exportUnrealDir.empty() && !autoQuit) continue;
+            // One frame a second keeps the automatic copies of a minimized window going.
+            static double lastFrame = 0;
+            if (!Working() && (AutosaveInterval() <= 0 || Now() - lastFrame < 1)) continue;
+            lastFrame = Now();
         }
+#ifdef _WIN32
+        else if (startupFrames >= 8 && !quitting && !Automated() && !splash::Active() && Now() - lastInput > 2 && !Working() &&
+                 !sim.view && !fluidRun.active && !anim.playing && !turntable.running && !animExport && !ImGui::IsAnyMouseDown()) {
+            // Nothing moves: fewer frames, any message wakes the window at once.
+            bool accumulating = false;
+            for (const auto& dv : docs)
+                for (const PtRenderState* r : {dv->render.get(), dv->viewRT.get()}) accumulating |= r && ImGui::GetFrameCount() - r->lastFrame <= 1;
+            DocView* shown = Active();
+            if (!accumulating) MsgWaitForMultipleObjectsEx(0, nullptr, shown && shown->doc->Selection() ? 33 : 66, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+#endif
         const auto f0 = std::chrono::steady_clock::now();
         Frame();
+        if (gpu::Dev().Lost()) return OnDeviceLost();
         if (startupFrames < 8 || splash::Active()) {
             ++startupFrames;
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - f0).count();
@@ -216,6 +274,7 @@ bool App::Init() {
         if (paths.managed && !fs::exists(paths.config / folder) && fs::is_directory(paths.root / folder))
             fs::copy(paths.root / folder, paths.config / folder, fs::copy_options::recursive);
     LoadAiSettings();
+    FindRecovery();
     try { bridge.Configure(aiSettings); }
     catch (const std::exception& e) {
         const auto message = "MCP configuration: " + cymcp::redact_error_message(e.what());
@@ -460,6 +519,9 @@ bool App::Init() {
     step(0.48f, "Interface");
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGui::GetIO().UserData = this;
+    History::Gesture = &App::UndoGesture;
+    History::UserActing = &App::UserActing;
     if (Automated()) {
         auto* context=ImGui::GetCurrentContext();
         context->ErrorCallbackUserData=this;
@@ -573,6 +635,7 @@ void App::Shutdown() {
     CancelUAssetConversions();  // a running Unreal conversion ends instead of holding the exit
     CloseAssistant();
     bridge.Shutdown();
+    EndAutosave();
     for (auto& j : aiJobs) j.wait();
     gpu::Dev().WaitIdle();
     docs.clear();
@@ -724,6 +787,7 @@ void App::Frame() {
     Effects().ReloadIfChanged();
     Brushes().ReloadIfChanged();
     ctx = &gpu::Dev().BeginFrame();
+    if (gpu::Dev().Lost()) { ctx = nullptr; return; }
     if (!logoTried) LoadLogo();
 
     // Keep CyUI metrics and host tool geometry in sync when the window changes monitor.
@@ -823,12 +887,13 @@ void App::Frame() {
         autoQuit = true;
     }
     // Automated runs quit once pending saves / exports are written.
-    if (!exportUnrealDir.empty() && frameCounter >= 12 && Active() && Active()->doc->kind == 1 && Active()->mesh) {
+    const bool exportWaits = !exportUnrealDir.empty() && frameCounter >= 12 && Active() && !RefreshMaterials(*Active(), true);
+    if (!exportWaits && !exportUnrealDir.empty() && frameCounter >= 12 && Active() && Active()->doc->kind == 1 && Active()->mesh) {
         // Command line (Unreal plugin importing a .sx3d): the model, its textures and the description.
         ExportForUnreal(*Active(), exportUnrealDir);
         exportUnrealDir.clear();
         autoQuit = true;
-    } else if (!exportUnrealDir.empty() && frameCounter > 600) {
+    } else if (!exportWaits && !exportUnrealDir.empty() && frameCounter > 600) {
         Log("--export-unreal: no Paint 3D project open");
         exportUnrealDir.clear();
         autoQuit = true;
@@ -840,7 +905,13 @@ void App::Frame() {
     }
 
     bridge.SetActivity(AutomationPhase());
+    if (bridge.NeedsFrame()) lastAiCall = ImGui::GetTime();
+    else if (ImGui::GetTime() - lastAiCall > 120)
+        for (auto& view : docs) view->history.CloseExternalGroups();
+    inBridge = true;
     bridge.Pump();
+    inBridge = false;
+    if (materialEditBefore && !ImGui::IsAnyItemActive()) FinishMaterialEdit();
     PumpAiParticles();
     UpdatePlugins();
     UpdateSearch();
@@ -1002,88 +1073,31 @@ void App::Frame() {
     for (auto& d : docs) d->history.Maintain(*ctx);  // older undo steps to system memory
     FluidTick();  // liquid paint running
     if (Active() != toolSessionsView) ResetToolSessions();
-    // Finished async readbacks.
+    // Finished async readbacks: encoded by a few workers, two writers never share a file.
+    int encoding = (int)std::count_if(exports.begin(), exports.end(), [](const auto& e) { return e.writing.valid(); });
     for (size_t i = 0; i < exports.size();) {
         auto& e = exports[i];
-        if (e.rb && e.rb->ready && !e.crop.Empty()) {
-            // Part of the image (artboards): crop in place into a copy.
-            auto c = std::make_shared<gpu::Readback>();
-            c->width = (u32)e.crop.Width();
-            c->height = (u32)e.crop.Height();
-            c->ready = true;
-            c->format = e.rb->format;
-            const size_t bpp = e.rb->data.size() / std::max<size_t>(1, (size_t)e.rb->width * e.rb->height);
-            c->data.resize((size_t)c->width * c->height * bpp);
-            for (u32 y = 0; y < c->height; ++y)
-                memcpy(&c->data[(size_t)y * c->width * bpp], &e.rb->data[(((size_t)(y + e.crop.y0)) * e.rb->width + e.crop.x0) * bpp], (size_t)c->width * bpp);
-            e.rb = c;
-            e.crop = {};
-        }
-        const bool wide = e.rb && e.rb->data.size() >= (size_t)e.rb->width * e.rb->height * 8;  // 16-bit TIFF readback
-        if (e.rb && e.rb->ready && (e.trim || e.matte.w >= 0) && e.rb->data.size() >= (size_t)e.rb->width * e.rb->height * 4) {
-            // Export As: transparent edges trimmed, then flattened on the background color (8 or 16 bits per channel).
-            const u32 W = e.rb->width, H = e.rb->height;
-            const size_t bpp = wide ? 8 : 4;
-            auto alphaAt = [&](size_t i) -> u32 { return wide ? ((const u16*)e.rb->data.data())[i * 4 + 3] : e.rb->data[i * 4 + 3]; };
-            u32 x0 = 0, y0 = 0, x1 = W, y1 = H;
-            if (e.trim) {
-                x0 = W; y0 = H; x1 = 0; y1 = 0;
-                for (u32 y = 0; y < H; ++y)
-                    for (u32 x = 0; x < W; ++x)
-                        if (alphaAt((size_t)y * W + x)) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x + 1); y1 = std::max(y1, y + 1); }
-                if (x1 <= x0) { x0 = y0 = 0; x1 = y1 = 1; }
-            }
-            auto c = std::make_shared<gpu::Readback>();
-            c->width = x1 - x0;
-            c->height = y1 - y0;
-            c->ready = true;
-            c->format = e.rb->format;
-            c->data.resize((size_t)c->width * c->height * bpp);
-            for (u32 y = 0; y < c->height; ++y)
-                memcpy(&c->data[(size_t)y * c->width * bpp], &e.rb->data[(((size_t)(y + y0)) * W + x0) * bpp], (size_t)c->width * bpp);
-            if (e.matte.w >= 0) {
-                const float full = wide ? 65535.0f : 255.0f;
-                const float m[3] = {e.matte.x * full, e.matte.y * full, e.matte.z * full};
-                const size_t n = (size_t)c->width * c->height;
-                for (size_t k = 0; k < n; ++k) {
-                    if (wide) {
-                        u16* q = (u16*)c->data.data() + k * 4;
-                        const float a = q[3] / full;
-                        for (int ch = 0; ch < 3; ++ch) q[ch] = (u16)std::lround(q[ch] * a + m[ch] * (1 - a));
-                        q[3] = 65535;
-                    } else {
-                        u8* q = c->data.data() + k * 4;
-                        const float a = q[3] / full;
-                        for (int ch = 0; ch < 3; ++ch) q[ch] = (u8)std::lround(q[ch] * a + m[ch] * (1 - a));
-                        q[3] = 255;
-                    }
-                }
-            }
-            e.rb = c;
-            e.trim = false;
-            e.matte.w = -1;
-        }
-        if (e.rb && e.rb->ready) {
-            std::string ext = PathUtf8(Utf8Path(e.path).extension());
-            for (auto& ch : ext) ch = (char)tolower(ch);
-            int ok = 0;
-            std::string native = e.path;
-            if (ext == ".tif" || ext == ".tiff") {
-                const u16* px = (const u16*)e.rb->data.data();
-                bool alpha = false;
-                if (e.rb->data.size() >= (size_t)e.rb->width * e.rb->height * 8)
-                    for (size_t k = 3, n = (size_t)e.rb->width * e.rb->height * 4; k < n && !alpha; k += 4) alpha = px[k] != 65535;
-                ok = e.rb->data.size() >= (size_t)e.rb->width * e.rb->height * 8 && SaveTiff16(native, px, (int)e.rb->width, (int)e.rb->height, alpha);
-            } else if (ext == ".jpg" || ext == ".jpeg") ok = stbi_write_jpg(native.c_str(), e.rb->width, e.rb->height, 4, e.rb->data.data(), std::clamp(e.quality, 1, 100));
-            else if (ext == ".bmp") ok = stbi_write_bmp(native.c_str(), e.rb->width, e.rb->height, 4, e.rb->data.data());
-            else if (ext == ".tga") ok = stbi_write_tga(native.c_str(), e.rb->width, e.rb->height, 4, e.rb->data.data());
-            else ok = stbi_write_png(native.c_str(), e.rb->width, e.rb->height, 4, e.rb->data.data(), e.rb->width * 4);
-            Status(ok ? "Exporté : " + e.path : "Échec de l'export : " + e.path);
-            if (e.completed) e.completed(ok ? std::string{} : "Échec de l’export : " + e.path);
+        if (e.writing.valid()) {
+            if (e.writing.wait_for(std::chrono::seconds(0)) != std::future_status::ready) { ++i; continue; }
+            std::string error;
+            try { error = e.writing.get(); }
+            catch (const std::exception& x) { error = "Échec de l’export : " + e.path + " (" + x.what() + ")"; }
+            Status(error.empty() ? "Exporté : " + e.path : error);
+            const auto completed = std::move(e.completed);
             exports.erase(exports.begin() + i);
-        } else {
-            ++i;
+            --encoding;
+            if (completed) completed(error);
+            continue;
         }
+        const bool same = std::any_of(exports.begin(), exports.begin() + i, [&](const auto& other) { return other.path == e.path; });
+        if (encoding < 3 && !same && (!e.rb || e.rb->ready)) {
+            e.writing = std::async(std::launch::async, [path = e.path, rb = e.rb, crop = e.crop, trim = e.trim, matte = e.matte, quality = e.quality] {
+                return rb ? EncodeExport(path, rb, crop, trim, matte, quality) : "Lecture des pixels GPU impossible : " + path;
+            });
+            e.rb.reset();
+            ++encoding;
+        }
+        ++i;
     }
     if (pickReadback && pickReadback->ready) {
         auto& d = pickReadback->data;
@@ -1102,6 +1116,19 @@ void App::Frame() {
         pickReadback.reset();
     }
 
+    // The 3D view refreshes its own document; the others and a hidden view: here.
+    if (DocView* v = Active(); v && v->mesh && v->materialsFrame != frameCounter) RefreshMaterials(*v, false);
+    for (size_t i = 0; i < waitingExports.size();) {
+        DocView* view = nullptr;
+        for (auto& dv : docs) if (dv->uid == waitingExports[i].uid) view = dv.get();
+        if (view && !RefreshMaterials(*view, true)) { ++i; continue; }
+        const auto ready = std::move(waitingExports[i]);
+        waitingExports.erase(waitingExports.begin() + i);
+        if (view) ready.run(*view);
+    }
+    DrawRecovery();
+    UpdateAutosave();
+    if (const char* at = getenv("SX_TEST_DEVICE_LOST"); at && frameCounter == (u64)atoi(at)) gpu::Dev().SimulateLoss();
     UpdateProjectLoad();  // project opening in the background: its progress bar, then the document
     autotips::EndFrame();  // (after every window: the hovered item is known)
     if (Automated())
@@ -1114,12 +1141,93 @@ void App::Frame() {
     cyui::renderNotifications();
     ImGui::Render();
     gpu::Dev().EndFrame();
+    if (gpu::Dev().Lost()) { ctx = nullptr; return; }
     if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_ViewportsEnable) {
         // Panels / windows outside the main window (after the main frame is submitted).
         ImGui::UpdatePlatformWindows();
         ImGui::RenderPlatformWindowsDefault();
     }
     ctx = nullptr;
+}
+
+// Worker side of an export: crops, trims, flattens on the background color, then encodes from the extension.
+static std::string EncodeExport(const std::string& path, gpu::ReadbackPtr rb, Rect crop, bool trim, float4 matte, int quality) {
+    if (rb && rb->ready && !crop.Empty()) {
+        // Part of the image (artboards): crop in place into a copy.
+        auto c = std::make_shared<gpu::Readback>();
+        c->width = (u32)crop.Width();
+        c->height = (u32)crop.Height();
+        c->ready = true;
+        c->format = rb->format;
+        const size_t bpp = rb->data.size() / std::max<size_t>(1, (size_t)rb->width * rb->height);
+        c->data.resize((size_t)c->width * c->height * bpp);
+        for (u32 y = 0; y < c->height; ++y)
+            memcpy(&c->data[(size_t)y * c->width * bpp], &rb->data[(((size_t)(y + crop.y0)) * rb->width + crop.x0) * bpp], (size_t)c->width * bpp);
+        rb = c;
+        crop = {};
+    }
+    const bool wide = rb && rb->data.size() >= (size_t)rb->width * rb->height * 8;  // 16-bit TIFF readback
+    if (rb && rb->ready && (trim || matte.w >= 0) && rb->data.size() >= (size_t)rb->width * rb->height * 4) {
+        // Export As: transparent edges trimmed, then flattened on the background color (8 or 16 bits per channel).
+        const u32 W = rb->width, H = rb->height;
+        const size_t bpp = wide ? 8 : 4;
+        auto alphaAt = [&](size_t i) -> u32 { return wide ? ((const u16*)rb->data.data())[i * 4 + 3] : rb->data[i * 4 + 3]; };
+        u32 x0 = 0, y0 = 0, x1 = W, y1 = H;
+        if (trim) {
+            x0 = W; y0 = H; x1 = 0; y1 = 0;
+            for (u32 y = 0; y < H; ++y)
+                for (u32 x = 0; x < W; ++x)
+                    if (alphaAt((size_t)y * W + x)) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x + 1); y1 = std::max(y1, y + 1); }
+            if (x1 <= x0) { x0 = y0 = 0; x1 = y1 = 1; }
+        }
+        auto c = std::make_shared<gpu::Readback>();
+        c->width = x1 - x0;
+        c->height = y1 - y0;
+        c->ready = true;
+        c->format = rb->format;
+        c->data.resize((size_t)c->width * c->height * bpp);
+        for (u32 y = 0; y < c->height; ++y)
+            memcpy(&c->data[(size_t)y * c->width * bpp], &rb->data[(((size_t)(y + y0)) * W + x0) * bpp], (size_t)c->width * bpp);
+        if (matte.w >= 0) {
+            const float full = wide ? 65535.0f : 255.0f;
+            const float m[3] = {matte.x * full, matte.y * full, matte.z * full};
+            const size_t n = (size_t)c->width * c->height;
+            for (size_t k = 0; k < n; ++k) {
+                if (wide) {
+                    u16* q = (u16*)c->data.data() + k * 4;
+                    const float a = q[3] / full;
+                    for (int ch = 0; ch < 3; ++ch) q[ch] = (u16)std::lround(q[ch] * a + m[ch] * (1 - a));
+                    q[3] = 65535;
+                } else {
+                    u8* q = c->data.data() + k * 4;
+                    const float a = q[3] / full;
+                    for (int ch = 0; ch < 3; ++ch) q[ch] = (u8)std::lround(q[ch] * a + m[ch] * (1 - a));
+                    q[3] = 255;
+                }
+            }
+        }
+        rb = c;
+        trim = false;
+        matte.w = -1;
+    }
+    if (rb->data.size() < (size_t)rb->width * rb->height * 4) return "Échec de l’export : " + path;
+    const std::string error = WriteThenRename(path, [&](const std::string& native) {
+        std::string ext = PathUtf8(Utf8Path(path).extension());
+        for (auto& ch : ext) ch = (char)tolower(ch);
+        int ok = 0;
+        if (ext == ".tif" || ext == ".tiff") {
+            const u16* px = (const u16*)rb->data.data();
+            bool alpha = false;
+            if (rb->data.size() >= (size_t)rb->width * rb->height * 8)
+                for (size_t k = 3, n = (size_t)rb->width * rb->height * 4; k < n && !alpha; k += 4) alpha = px[k] != 65535;
+            ok = rb->data.size() >= (size_t)rb->width * rb->height * 8 && SaveTiff16(native, px, (int)rb->width, (int)rb->height, alpha);
+        } else if (ext == ".jpg" || ext == ".jpeg") ok = stbi_write_jpg(native.c_str(), rb->width, rb->height, 4, rb->data.data(), std::clamp(quality, 1, 100));
+        else if (ext == ".bmp") ok = stbi_write_bmp(native.c_str(), rb->width, rb->height, 4, rb->data.data());
+        else if (ext == ".tga") ok = stbi_write_tga(native.c_str(), rb->width, rb->height, 4, rb->data.data());
+        else ok = stbi_write_png(native.c_str(), rb->width, rb->height, 4, rb->data.data(), rb->width * 4);
+        return ok != 0;
+    });
+    return error.empty() ? error : "Échec de l’export : " + path + " (" + error + ")";
 }
 
 // ------------------------------------------------------------------ documents
@@ -1266,7 +1374,7 @@ void App::OpenImage(const std::string& path, bool asLayer) {
         }
     }
     int w = 0, h = 0, comp = 0;
-    bool isFloat = false;
+    bool isFloat = false, deep = false;
     void* pixels = nullptr;
     if (PathUtf8(Utf8Path(path).extension()) == ".uasset" || PathUtf8(Utf8Path(path).extension()) == ".UASSET") {
         pixels = LoadImagePixels(path, w, h);  // Unreal texture (mip 0)
@@ -1276,7 +1384,20 @@ void App::OpenImage(const std::string& path, bool asLayer) {
         _wfopen_s(&f, Widen(path).c_str(), L"rb");
         if (!f) { Status("Impossible d'ouvrir " + path); return; }
         isFloat = stbi_is_hdr_from_file(f) != 0;
-        pixels = isFloat ? (void*)stbi_loadf_from_file(f, &w, &h, &comp, 4) : (void*)stbi_load_from_file(f, &w, &h, &comp, 4);
+        if (!isFloat && stbi_is_16_bit_from_file(f)) {
+            // 16-bit PNG (height maps...): decoded as linear floats, 8 bits would leave visible steps.
+            if (u16* wide = stbi_load_from_file_16(f, &w, &h, &comp, 4)) {
+                const size_t count = (size_t)w * h * 4;
+                if (float* out = (float*)malloc(count * sizeof(float))) {
+                    std::vector<float> lut(65536);
+                    for (size_t i = 0; i < lut.size(); ++i) lut[i] = SrgbToLinear(i / 65535.0f);
+                    for (size_t i = 0; i < count; ++i) out[i] = i % 4 == 3 ? wide[i] / 65535.0f : lut[wide[i]];
+                    pixels = out;
+                    isFloat = deep = true;
+                }
+                stbi_image_free(wide);
+            }
+        } else pixels = isFloat ? (void*)stbi_loadf_from_file(f, &w, &h, &comp, 4) : (void*)stbi_load_from_file(f, &w, &h, &comp, 4);
         fclose(f);
     }
     if (!pixels) {
@@ -1286,7 +1407,7 @@ void App::OpenImage(const std::string& path, bool asLayer) {
     std::string name = PathUtf8(Utf8Path(path).filename());
     DocView* v = Active();
     if (!asLayer || !v) {
-        NewDocument((u32)w, (u32)h, isFloat ? Precision::Float32 : Precision::Half16, DocMode::Layers, 3, name);
+        NewDocument((u32)w, (u32)h, isFloat && !deep ? Precision::Float32 : Precision::Half16, DocMode::Layers, 3, name);
         v = Active();
         Layer& l = v->doc->AddPixelLayer("Arrière-plan");
         v->doc->pendingClears.clear();
@@ -1316,11 +1437,12 @@ void App::OpenImage(const std::string& path, bool asLayer) {
     Status("Ouvert : " + path);
 }
 
-void App::ExportPsd(const std::string& path, int depth, DocView* target) {
+void App::ExportPsd(const std::string& path, int depth, DocView* target, std::function<void(std::string)> completed) {
     DocView* v = target ? target : Active();
     if (!v || path.empty()) return;
-    if (psdExport) { Status("Un export PSD est déjà en cours"); return; }
+    if (psdExport) { Status("Un export PSD est déjà en cours"); if (completed) completed("Un export PSD est déjà en cours"); return; }
     auto st = std::make_shared<PsdExportState>();
+    st->completed = std::move(completed);
     st->job.path = path;
     st->job.depth = depth;
     {
@@ -1329,7 +1451,11 @@ void App::ExportPsd(const std::string& path, int depth, DocView* target) {
         st->job.psb = ext == ".psb" || v->doc->Width() > 30000 || v->doc->Height() > 30000;
         if (st->job.psb && ext != ".psb") st->job.path = PathUtf8(Utf8Path(path).replace_extension(".psb"));
     }
-    if (!StartPsdExport(*v->doc, v->renderer, *ctx, st->job)) { Status("Échec de l'export PSD"); return; }
+    if (!StartPsdExport(*v->doc, v->renderer, *ctx, st->job)) {
+        Status("Échec de l'export PSD");
+        if (st->completed) st->completed("Échec de l'export PSD");
+        return;
+    }
     psdExport = st;
     Status("Export PSD en cours...");
 }
@@ -1341,7 +1467,9 @@ void App::PollPsdExport() {
         st->writing = true;
         // Encoding big documents takes a while: keep the UI responsive.
         std::thread([st] {
-            st->ok = WritePsd(st->job, &st->error);
+            // (a detached thread: an exception would end the application)
+            try { st->ok = WritePsd(st->job, &st->error); }
+            catch (const std::exception& e) { st->ok = false; st->error = e.what(); }
             st->job.layers.clear();  // free the pixel copies early
             st->job.composite.reset();
             st->done = true;
@@ -1351,6 +1479,7 @@ void App::PollPsdExport() {
         Status(st->ok ? "Exporté : " + st->job.path : "Échec de l'export PSD : " + st->error);
         Log("PSD export %s: %s", st->ok ? "ok" : "failed", st->job.path.c_str());
         psdExport.reset();
+        if (st->completed) st->completed(st->ok ? std::string{} : "Échec de l'export PSD : " + st->error);
     }
 }
 
@@ -1760,6 +1889,11 @@ void App::DrawMenuBar() {
         if (ImGui::SliderFloat("Délai des infobulles", &tooltipDelay, 0.0f, 2.0f, "%.2f s")) tooltipDelaySave = true;
         if (tooltipDelaySave && !ImGui::IsItemActive()) { tooltipDelaySave = false; SaveAiSettings(); }
         ImGui::SetItemTooltip("Temps de survol avant l'affichage des infobulles (0 : immédiat)");
+        ImGui::SetNextItemWidth(160 * dpi);
+        static bool autosaveChanged = false;
+        if (ImGui::SliderInt("Sauvegarde automatique", &autosaveMinutes, 0, 60, autosaveMinutes ? "%d min" : "désactivée", ImGuiSliderFlags_AlwaysClamp)) autosaveChanged = true;
+        if (autosaveChanged && !ImGui::IsItemActive()) { autosaveChanged = false; SaveAiSettings(); }
+        ImGui::SetItemTooltip("Copie de secours des documents modifiés, proposée au redémarrage après un arrêt brutal. Vos fichiers ne sont pas touchés.");
         if (ImGui::BeginMenu("Langue / Language")) {
             for (auto& lang : AvailableLanguages())
                 if (ImGui::MenuItem((lang.name + "##lang" + lang.code).c_str(), nullptr, CurrentLanguage() == lang.code)) {
@@ -2723,6 +2857,7 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
         job->readbacks.push_back(ctx->ReadbackTexture(texture));
     };
     u32 nextScope = 1;
+    std::vector<PngMap> images;
     auto captureDocument = [&](auto&& self, Document& source, DocView* view, u32 scope) -> Json {
         auto& renderer = view ? view->renderer : v.renderer;
         if (!source.pendingClears.empty())
@@ -2731,7 +2866,7 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
         if (!source.pendingClears.empty() || !source.pendingCopies.empty())
             throw std::runtime_error("préparation des pixels inachevée");
         if (view) { SyncTextLayers(*view); SyncSmartLayers(*view); }
-        Json meta = SerializeDocument(source);
+        Json meta = SerializeDocument(source, &images);
         for (Id id : ReferencedSurfaces(source)) snapshot(source.GetSurface(id)->tex.get(), id, scope);
         std::set<Id> used;
         for (const auto& l : source.S().layers) if (l.kind == LayerKind::Smart) used.insert(l.smart);
@@ -2772,6 +2907,17 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
         return meta;
     };
     job->meta = captureDocument(captureDocument, d, &v, 0);
+    // The PNG maps follow the surfaces as they are (blobs without a readback stay after those that have one).
+    for (size_t i = 0; i < images.size(); ++i) {
+        SurfaceBlob blob;
+        blob.id = (Id)i;
+        blob.scope = kImageScope;
+        blob.width = (u32)images[i]->size();
+        blob.height = 1;
+        blob.format = gpu::Format::R8;
+        blob.shared = images[i];
+        job->blobs.push_back(std::move(blob));
+    }
     // Paint 3D project: the mesh travels with the file.
     if (d.kind == 1 && v.mesh) {
         const MeshData& source = v.mesh->data;
@@ -2780,6 +2926,7 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
         job->mesh.indices = source.indices;
         job->mesh.triangleMaterials = source.triMaterial;
         job->mesh.triangleParts = source.triPart;
+        job->mesh.color0 = source.color0;
         if (!d.unrealSettings.empty()) {
             Json u;
             if (Json::Parse(d.unrealSettings, u)) job->meta["unreal"] = u;
@@ -2840,13 +2987,14 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
         }
         if (v.render) job->meta["render"] = RenderToJson(*v.render, PathUtf8(Utf8Path(path).parent_path()));
     }
+    job->quiet = quietSave;
     if (!asCopy) {  // a copy (template...) leaves the document as it is
         job->doc = &d;
         job->revision = d.dirty.Revision();
     }
     job->completed = completed;
     saves.push_back(std::move(job));
-    Status("Enregistrement de " + path + "...");
+    if (!quietSave) Status("Enregistrement de " + path + "...");
 } catch (const std::exception& e) {
     if (completed) completed(e.what());
     Status("Échec de l'enregistrement : " + std::string(e.what()));
@@ -2864,7 +3012,7 @@ void App::UpdateSaves() {
                 result.set_value("lecture des pixels GPU impossible");
                 s.started = true;
             } else if (ready) {
-                for (size_t k = 0; k < s.blobs.size(); ++k) s.blobs[k].data = std::move(s.readbacks[k]->data);
+                for (size_t k = 0; k < s.readbacks.size(); ++k) s.blobs[k].data = std::move(s.readbacks[k]->data);
                 s.readbacks.clear();
                 s.started = true;
                 PendingSave* p = &s;
@@ -2873,7 +3021,7 @@ void App::UpdateSaves() {
                     auto t0 = std::chrono::steady_clock::now();
                     bool ok = WriteSxl(p->path, p->meta, p->blobs, &err, p->meta.Has("mesh") ? &p->mesh : nullptr);
                     u64 raw = 0;
-                    for (auto& b : p->blobs) raw += b.data.size();
+                    for (auto& b : p->blobs) raw += b.Bytes().size();
                     Log("Save %s: %s, %.0f MB of pixels in %.2f s", ok ? "completed" : "failed", p->path.c_str(), raw / 1048576.0,
                         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
                     return ok ? std::string() : err;
@@ -2888,7 +3036,7 @@ void App::UpdateSaves() {
             std::string err;
             try { err = finished->writing.get(); }
             catch (const std::exception& e) { err = e.what(); }
-            Status(err.empty() ? "Enregistré : " + finished->path : "Échec de l'enregistrement : " + err);
+            if (!finished->quiet) Status(err.empty() ? "Enregistré : " + finished->path : "Échec de l'enregistrement : " + err);
             if (finished->completed) finished->completed(err);
             DocView* view = nullptr;
             int idx = -1;
@@ -2993,7 +3141,7 @@ bool App::FinishSxl(const std::string& path, Json& meta, std::vector<SurfaceBlob
     auto restore = [&](auto&& self, const Json& metadata, u32 scope) -> std::unique_ptr<Document> {
         if (!restored.insert(scope).second) { err = "document incorporé répété"; return {}; }
         const auto& local = scopes[scope];
-        auto target = DeserializeDocument(metadata, local, &err, scope);
+        auto target = DeserializeDocument(metadata, local, &err, scope, &scopes[kImageScope]);
         if (!target) return {};
         std::map<Id, const SurfaceBlob*> byId;
         for (const auto& blob : local) {

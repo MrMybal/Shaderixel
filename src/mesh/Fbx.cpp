@@ -68,8 +68,10 @@ bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
             const ufbx_face face = mesh->faces.data[fi];
             uint32_t n = ufbx_triangulate_face(tri.data(), tri.size(), mesh, face);
             int mat = 0;
-            if (mesh->face_material.count > fi && mesh->materials.count) {
-                const ufbx_material* m = mesh->materials.data[mesh->face_material.data[fi] % mesh->materials.count];
+            // The node's list first: two objects can share one mesh with different materials.
+            const ufbx_material_list& slots = node->materials.count ? node->materials : mesh->materials;
+            if (mesh->face_material.count > fi && slots.count) {
+                const ufbx_material* m = slots.data[mesh->face_material.data[fi] % slots.count];
                 if (m) mat = matIndex[m->typed_id < matIndex.size() ? m->typed_id : 0];
             }
             for (uint32_t t = 0; t < n; ++t) {
@@ -104,6 +106,7 @@ bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
     }
     if (out.materials.empty()) out.triMaterial.clear();
     out.hasUvs = RepairPartialUvs(out, missingUvs);
+    WeldVertices(out);
     NormalizeMesh(out);
     return true;
 }

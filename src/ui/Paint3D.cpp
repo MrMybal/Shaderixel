@@ -13,6 +13,7 @@
 #include "ui/Filter.h"
 #include "ui/Theme.h"
 #include "render/MeshPaint.h"
+#include "io/ImageWrite.h"
 #include "doc/Brushes.h"
 #include "doc/Effects.h"
 
@@ -109,7 +110,11 @@ void App::NewPaint3DProject() {
     if (!P.skipPaintLayer) AddPaintLayer3D(*v, "Peinture 1");
     v->history.Clear();
     d.dirty = false;
-    if (tiled)
+    if (!v->mesh->data.importNotes.empty()) {
+        std::string notes;
+        for (const auto& note : v->mesh->data.importNotes) notes += (notes.empty() ? "" : " ; ") + note;
+        Status("Projet Paint 3D : " + std::to_string(res) + " px. Non importé : " + notes);
+    } else if (tiled)
         Status("Projet Paint 3D : " + std::to_string(res) + " px, " + std::to_string(v->mesh->data.materials.size()) +
                " matériaux, une tuile de texture chacun (export : un jeu de textures par matériau).");
     else
@@ -278,6 +283,12 @@ void App::DrawLayers3DPanel() {
             auto result = bridge.Invoke(op,args,{},true);
             if (!result.errorCode.empty()) Status(result.errorMessage);
         };
+        auto importMaps = [&](Json args) {
+            args["document"] = v->uid;  // the conversion ends in this project even if another tab comes to the front
+            bridge.Submit("paint3d.import_maps", std::move(args), {}, [this](const AiResult& r) {
+                Status(r.errorCode.empty() ? "Cartes importées" : r.errorMessage);
+            }, true);
+        };
         DrawSurfaceStudio(*v);
         if (ImGui::TreeNode("Morphologie et assemblages")) {
             static int style=0,seed=42,colonies=48;
@@ -344,17 +355,18 @@ void App::DrawLayers3DPanel() {
         if (ImGui::Button("Charger les cartes du GLB")) {
             Json args = Json::Object();
             args["embedded"] = true;
-            invoke("paint3d.import_maps",args);
+            importMaps(std::move(args));
         }
-        if (ImGui::BeginCombo("##source","Ajouter une carte PNG...")) {
+        if (ImGui::BeginCombo("##source","Ajouter ou remplacer une carte...")) {
             auto pick = [&](const char* title,const char* key,const char* convention = nullptr) {
                 if (!ImGui::Selectable(title)) return;
-                auto path = platform::OpenFileDialog(hwnd,L"PNG\0*.png\0");
+                auto path = platform::OpenFileDialog(hwnd,L"Images\0*.png;*.jpg;*.jpeg;*.tga;*.bmp\0");
                 if (path.empty()) return;
                 Json args = Json::Object();
                 args[key] = path;
                 if (convention) args["normalConvention"] = convention;
-                invoke("paint3d.import_maps",args);
+                args["replace"] = true;
+                importMaps(std::move(args));
             };
             pick("Couleur de base (sRGB)","baseColor");
             pick("Émission (sRGB)","emissive");
@@ -1389,22 +1401,25 @@ void App::UpdatePaint3D() {
     const auto& job = packJobs.front();
     if (packedMapWrite.valid()) {
         if (packedMapWrite.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        try {
-            Status((packedMapWrite.get() ? "Exporté : " : "Échec de l'export : ") + job.path);
-        } catch (const std::exception& e) {
-            Status("Échec de l'export : " + job.path + " (" + e.what() + ")");
-        }
+        std::string error;
+        try { error = packedMapWrite.get(); }
+        catch (const std::exception& e) { error = e.what(); }
+        if (!error.empty()) error = "Échec de l'export : " + job.path + " (" + error + ")";
+        Status(error.empty() ? "Exporté : " + job.path : error);
+        const auto completed = job.completed;
         packJobs.erase(packJobs.begin());
+        if (completed) completed(error);
         return;
     }
     auto ready = [](const gpu::ReadbackPtr& r) { return !r || r->ready; };
     if (!ready(job.ao) || !ready(job.rough) || !ready(job.metal)) return;
-    packedMapWrite = std::async(std::launch::async, [job] {
+    packedMapWrite = std::async(std::launch::async, [job]() -> std::string {
         const Rect c = job.crop;
-        if (c.Empty()) return false;
+        const std::string incomplete = "image incomplète";
+        if (c.Empty()) return incomplete;
         for (const auto& r : {job.ao, job.rough, job.metal}) {
             if (r && (c.x0 < 0 || c.y0 < 0 || c.x1 > (int)r->width || c.y1 > (int)r->height ||
-                      r->data.size() != (size_t)r->width * r->height * 4)) return false;
+                      r->data.size() != (size_t)r->width * r->height * 4)) return incomplete;
         }
         std::vector<u8> px((size_t)c.Width() * c.Height() * 4);
         auto sample = [](const gpu::ReadbackPtr& r, int x, int y, u8 fallback) {
@@ -1416,7 +1431,7 @@ void App::UpdatePaint3D() {
             if (job.unity) { out[0] = metal; out[1] = ao; out[2] = 0; out[3] = 255 - rough; }
             else { out[0] = ao; out[1] = rough; out[2] = metal; out[3] = 255; }
         }
-        return stbi_write_png(job.path.c_str(), c.Width(), c.Height(), 4, px.data(), c.Width() * 4) != 0;
+        return WritePngFile(job.path, px, c.Width(), c.Height());
     });
 }
 

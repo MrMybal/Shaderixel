@@ -596,6 +596,7 @@ private:
     Id strokeSurface = 0;
     gpu::TexturePtr strokePre, strokeMask;
     bool meshCoverage = false;
+    bool plainDabs = false, otherDabs = false;  // the stroke mask tells everything a stroke changed: only plain dabs so far
     gpu::ReadbackPtr meshTileReadback;
     void ReadStrokeTiles(gpu::CommandContext& ctx);
     void SaveStrokePixels(Document& doc, gpu::CommandContext& ctx, History& hist, const std::string& label);

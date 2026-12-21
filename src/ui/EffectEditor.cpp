@@ -2229,7 +2229,8 @@ void App::DrawEffectEditor() {
         if (d.Mode() == DocMode::Layers) d.SyncGraph();
         else if (Node* n = d.S().graph.Find(d.S().activeNode)) n->inputs.resize(NodeInputCount(*n), 0);
         d.dirty = true;
-        if (!ed.pendingBefore) ed.pendingBefore = frameBefore;  // state before the first change of this gesture
+        if (ed.pendingBefore && ed.pendingDoc != &d) ed.pendingBefore.reset();
+        if (!ed.pendingBefore) { ed.pendingBefore = frameBefore; ed.pendingDoc = &d; }  // state before the first change of this gesture
         if (changed) {
             v->history.PushState(changeLabel, *ed.pendingBefore, d.S());
             ed.pendingBefore.reset();

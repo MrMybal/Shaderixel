@@ -35,17 +35,27 @@ public:
                    gpu::ReadbackPtr tiles = {});
     // State kept outside the document (e.g. a 3D project's model): apply(true) undoes it, apply(false) redoes it.
     void PushCustom(const std::string& label, std::function<void(bool undo)> apply);
-    void BeginGroup() { if (groupDepth++ == 0) currentGroup = ++groupCounter; }
-    void EndGroup() { if (--groupDepth == 0) currentGroup = 0; }
+    // Several changes pushed while the same widget is dragged become one step (0: no gesture in progress).
+    static u64 (*Gesture)();
+    // True while the user acts on the interface: their edits stay out of a group left open by an assistant.
+    static bool (*UserActing)();
+    void BeginGroup();
+    void EndGroup();
+    // Group opened by an assistant: it stays open between frames, until EndExternalGroup or CloseExternalGroups.
+    void BeginExternalGroup();
+    bool EndExternalGroup();  // false: none was open
+    void CloseExternalGroups() { while (EndExternalGroup()) {} }
+    bool ExternalGroupOpen() const { return externalDepth > 0; }
+    u64 Revision() const { return revision; }  // changes with every step pushed, merged, undone or redone
 
     bool CanUndo() const { return cursor > 0; }
     bool CanRedo() const { return cursor < entries.size(); }
     void Undo(Document& doc, gpu::CommandContext& ctx);
     void Redo(Document& doc, gpu::CommandContext& ctx);
-    void Clear() { entries.clear(); cursor = 0; gpuBytes = ramBytes = 0; }
+    void Clear() { for (auto& e : entries) Retire(e); entries.clear(); cursor = 0; gpuBytes = ramBytes = 0; ++revision; }
     // Drop the entries from n on (a dialog merging its edits into one step).
     void TruncateTo(size_t n) {
-        while (entries.size() > n) { Account(entries.back(), -1); entries.pop_back(); }
+        while (entries.size() > n) { Account(entries.back(), -1); Retire(entries.back()); entries.pop_back(); }
         if (cursor > entries.size()) cursor = entries.size();
     }
     // Once a frame: moves older paint steps to system memory when the GPU budget is exceeded.
@@ -85,6 +95,7 @@ private:
         gpu::TexturePtr pixelsBefore, pixelsAfter;
         u64 bytes = 0;  // on the GPU
         u32 group = 0;
+        u64 gesture = 0;
         Offload offload = Offload::Gpu;
         gpu::ReadbackPtr rbBefore, rbAfter;
         std::future<std::pair<CpuPixels, CpuPixels>> packing;
@@ -94,13 +105,17 @@ private:
     void ApplyPaint(Document& doc, gpu::CommandContext& ctx, const Entry& e, gpu::Texture* pixels);
     void Account(const Entry& e, int sign);
     void Push(Entry&& e);
+    static void Retire(Entry& e);
+    static u64 StateBytes(const Entry& e);
     void UndoOne(Document& doc, gpu::CommandContext& ctx);
     void RedoOne(Document& doc, gpu::CommandContext& ctx);
     std::vector<Entry> entries;
     size_t cursor = 0;
     u64 gpuBytes = 0, ramBytes = 0;
-    u32 groupCounter = 0, currentGroup = 0;
-    int groupDepth = 0;
+    u64 revision = 0;
+    u32 groupCounter = 0, currentGroup = 0, externalGroup = 0;
+    int groupDepth = 0, externalDepth = 0;
+    size_t refresh = 0;  // state step measured again on this frame (sparse textures grow while painted)
 };
 
 // Helper for structural edits: snapshot on construction, push on Commit().

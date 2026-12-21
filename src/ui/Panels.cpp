@@ -27,7 +27,8 @@ const char* const* ChannelLetters() {
 void App::TrackUndo(const char* label) {
     DocView* v = Active();
     if (!v || !frameBeforeValid) return;
-    if (ImGui::IsItemActivated()) editBefore = frameBefore;
+    if (ImGui::IsItemActivated()) { editBefore = frameBefore; editBeforeDoc = v->doc.get(); }
+    if (editBefore && editBeforeDoc != v->doc.get()) editBefore.reset();  // another tab came to the front during the drag
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         v->history.PushState(label, editBefore ? *editBefore : frameBefore, v->doc->S());
         editBefore.reset();
@@ -163,8 +164,8 @@ bool App::EffectParamsUI(EffectInstance& fx, const char* label, const char* only
         const float* hist = histo.valid ? histo.norm[std::min<size_t>(chan, 3)] : nullptr;
         if (ui::CurveEditor(def->params[pi].id.c_str(), fx.curves[pi], colors[std::min<size_t>(chan, 3)], edSize, act, rel, cancel, hist, EvalCurve)) changed = true;
         if (cancel) editBefore.reset();
-        if (act && v) editBefore = frameBefore;
-        if (rel && v && editBefore) {
+        if (act && v) { editBefore = frameBefore; editBeforeDoc = v->doc.get(); }
+        if (rel && v && editBefore && editBeforeDoc == v->doc.get()) {
             v->history.PushState("Courbes", *editBefore, v->doc->S());
             editBefore.reset();
         }

@@ -99,6 +99,39 @@ std::vector<Id> ReferencedSurfaces(const Document& doc) {
     return out;
 }
 
+static void BlendIfToJson(Json& o, const BlendIf& range) {
+    if (!range.Active()) return;
+    Json b = Json::Array();
+    for (u8 x : range.self[0]) b.Push((int)x);
+    for (u8 x : range.under[0]) b.Push((int)x);
+    o["blendIf"] = b;
+    if (range.Active(1) || range.Active(2) || range.Active(3)) {
+        Json c = Json::Array();
+        for (int ch = 1; ch < 4; ++ch) {
+            for (u8 x : range.self[ch]) c.Push((int)x);
+            for (u8 x : range.under[ch]) c.Push((int)x);
+        }
+        o["blendIfRGB"] = c;
+    }
+}
+
+static void BlendIfFromJson(const Json& o, BlendIf& range) {
+    int i = 0;
+    for (auto& x : o["blendIf"].Elements()) {
+        if (i >= 8) break;
+        const u8 v = (u8)std::clamp(x.I(), 0, 255);
+        (i < 4 ? range.self : range.under)[0][i % 4] = v;
+        ++i;
+    }
+    i = 0;
+    for (auto& x : o["blendIfRGB"].Elements()) {
+        if (i >= 24) break;
+        const u8 v = (u8)std::clamp(x.I(), 0, 255);
+        (i % 8 < 4 ? range.self : range.under)[1 + i / 8][i % 4] = v;
+        ++i;
+    }
+}
+
 Json GraphToJson(const Graph& g) {
     Json nodes = Json::Array();
     for (auto& n : g.nodes) {
@@ -115,7 +148,7 @@ Json GraphToJson(const Graph& g) {
             for (u8 c : n.inputChannel) ch.Push((int)c);
             o["inputChannels"] = ch;
         }
-        if (n.kind == NodeKind::Blend) { o["blend"] = (int)n.blend; o["opacity"] = n.opacity; o["clip"] = n.clip; if (n.channelOff) o["channelOff"] = (int)n.channelOff; }
+        if (n.kind == NodeKind::Blend) { o["blend"] = (int)n.blend; o["opacity"] = n.opacity; o["clip"] = n.clip; if (n.channelOff) o["channelOff"] = (int)n.channelOff; BlendIfToJson(o, n.blendIf); }
         if (n.bypass) o["bypass"] = true;
         if (n.layer) o["layer"] = n.layer;
         if (n.kind == NodeKind::Tool) {
@@ -213,7 +246,7 @@ Json GraphToJson(const Graph& g) {
     return graph;
 }
 
-Json SerializeDocument(const Document& doc) {
+Json SerializeDocument(const Document& doc, std::vector<PngMap>* binaries) {
     const DocState& s = doc.S();
     Json j = Json::Object();
     j["format"] = "shaderixel";
@@ -235,7 +268,11 @@ Json SerializeDocument(const Document& doc) {
         auto store = [&](Json& item, const char* key, const PngMap& map) {
             if (!map) return;
             auto [it, first] = images.emplace(map.get(), int(images.size()));
-            if (first) j["decalImages"].Push(net::Base64Encode(map->data(), map->size()));
+            if (first && binaries) {  // shared by every document of the file
+                size_t at = std::find(binaries->begin(), binaries->end(), map) - binaries->begin();
+                if (at == binaries->size()) binaries->push_back(map);
+                j["decalImages"].Push((int)at);
+            } else if (first) j["decalImages"].Push(net::Base64Encode(map->data(), map->size()));
             item[key] = it->second;
         };
         j["pom"] = PomProperties(s.pom);
@@ -457,20 +494,7 @@ Json SerializeDocument(const Document& doc) {
         if (!l.projection.empty()) o["projection"] = l.projection;
         if (!l.surfacePath.empty()) o["surfacePath"] = l.surfacePath;
         if (l.clipped) o["clipped"] = true;
-        if (l.blendIf.Active()) {
-            Json b = Json::Array();
-            for (u8 x : l.blendIf.self[0]) b.Push((int)x);
-            for (u8 x : l.blendIf.under[0]) b.Push((int)x);
-            o["blendIf"] = b;
-            if (l.blendIf.Active(1) || l.blendIf.Active(2) || l.blendIf.Active(3)) {
-                Json c = Json::Array();
-                for (int ch = 1; ch < 4; ++ch) {
-                    for (u8 x : l.blendIf.self[ch]) c.Push((int)x);
-                    for (u8 x : l.blendIf.under[ch]) c.Push((int)x);
-                }
-                o["blendIfRGB"] = c;
-            }
-        }
+        BlendIfToJson(o, l.blendIf);
         if (l.kind == LayerKind::Group) { o["passThrough"] = l.passThrough; o["collapsed"] = l.collapsed; }
         if (l.kind == LayerKind::Shape) {
             Json t = Json::Object();
@@ -568,6 +592,7 @@ void GraphFromJson(const Json& jg, Graph& g) {
         n.opacity = o["opacity"].F(1);
         n.clip = o["clip"].B(false);
         n.channelOff = (u8)(o["channelOff"].I(0) & 15);
+        BlendIfFromJson(o, n.blendIf);
         for (auto& c : o["inputChannels"].Elements()) n.inputChannel.push_back((u8)std::clamp(c.I(0), 0, 255));  // channel (0-4) | output port << 3
         n.bypass = o["bypass"].B(false);
         n.layer = o["layer"].U();
@@ -660,7 +685,8 @@ void GraphFromJson(const Json& jg, Graph& g) {
     }
 }
 
-std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<SurfaceBlob>& blobs, std::string* error, u32 scope) {
+std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<SurfaceBlob>& blobs, std::string* error, u32 scope,
+                                              const std::vector<SurfaceBlob>* binaries) {
     if (j["format"].S("") != "shaderixel") {
         if (error) *error = "fichier non reconnu";
         return nullptr;
@@ -689,9 +715,16 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
             if (item[key].GetType() != Json::Type::Number || !(i >= 0 && i < j["decalImages"].Size()) || i != u32(i)) return false;
             auto& data = images[u32(i)];
             if (!data) {
-                const auto& encoded = j["decalImages"].At(u32(i)).S();
-                if (encoded.empty() || encoded.size() > 48u*1024*1024) return false;
-                auto bytes = net::Base64Decode(encoded);
+                const Json& entry = j["decalImages"].At(u32(i));
+                std::vector<u8> bytes;
+                if (entry.GetType() == Json::Type::Number) {
+                    if (!binaries) return false;
+                    for (const auto& blob : *binaries) if (blob.id == entry.U()) { bytes = blob.data; break; }
+                } else {
+                    const auto& encoded = entry.S();
+                    if (encoded.empty() || encoded.size() > 48u*1024*1024) return false;
+                    bytes = net::Base64Decode(encoded);
+                }
                 if (bytes.size() < 24 || bytes.size() > 32u*1024*1024 || std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8)) return false;
                 data = std::make_shared<const std::vector<u8>>(std::move(bytes));
             }
@@ -799,26 +832,7 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
         l.projection = o["projection"].S();
         l.surfacePath = o["surfacePath"].S();
         l.clipped = o["clipped"].B(false);
-        if (o.Has("blendIf")) {
-            int i = 0;
-            for (auto& x : o["blendIf"].Elements()) {
-                u8 v = (u8)std::clamp(x.I(), 0, 255);
-                if (i < 4) l.blendIf.self[0][i] = v;
-                else if (i < 8) l.blendIf.under[0][i - 4] = v;
-                ++i;
-            }
-        }
-        if (o.Has("blendIfRGB")) {
-            int i = 0;
-            for (auto& x : o["blendIfRGB"].Elements()) {
-                if (i >= 24) break;
-                u8 v = (u8)std::clamp(x.I(), 0, 255);
-                int ch = 1 + i / 8, k = i % 8;
-                if (k < 4) l.blendIf.self[ch][k] = v;
-                else l.blendIf.under[ch][k - 4] = v;
-                ++i;
-            }
-        }
+        BlendIfFromJson(o, l.blendIf);
         l.passThrough = o["passThrough"].B(true);
         l.collapsed = o["collapsed"].B(false);
         if (o.Has("shape")) {

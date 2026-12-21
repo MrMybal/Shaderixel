@@ -130,9 +130,14 @@ std::string ApplyJob(Json& w, const Job& job, const std::string& uploadedImage, 
                 std::string t = in[k].S();
                 bool hasP = t.find("{prompt}") != std::string::npos, hasN = t.find("{negative}") != std::string::npos;
                 if (hasP || hasN) {
-                    for (size_t at; (at = t.find("{prompt}")) != std::string::npos;) t.replace(at, 8, job.prompt);
-                    for (size_t at; (at = t.find("{negative}")) != std::string::npos;) t.replace(at, 10, job.negative);
-                    in[k] = t;
+                    // One pass over the template: a prompt which holds these words itself is not expanded again.
+                    std::string filled;
+                    for (size_t at = 0; at < t.size();) {
+                        if (t.compare(at, 8, "{prompt}") == 0) { filled += job.prompt; at += 8; }
+                        else if (t.compare(at, 10, "{negative}") == 0) { filled += job.negative; at += 10; }
+                        else filled.push_back(t[at++]);
+                    }
+                    in[k] = filled;
                     ++prompts;
                 } else if (title.find("neg") != std::string::npos) {
                     if (!job.negative.empty()) in[k] = job.negative;

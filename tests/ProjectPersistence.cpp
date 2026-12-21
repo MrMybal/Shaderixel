@@ -199,6 +199,87 @@ void TestCharacterTiles() {
         Check(native.vertices[i].uv==m.vertices[i].uv,"same atlas, regardless of material order");
 }
 
+void Text(const std::filesystem::path& file, const std::string& text) { std::ofstream(file, std::ios::binary) << text; }
+
+// Pixels shared with the document (imported maps, masks) and vertex colors: binary blobs since v4.
+void TestBinaryBlobs(const std::filesystem::path& dir) {
+    using namespace sx;
+    const auto png = std::make_shared<const std::vector<u8>>(std::vector<u8>(5'000'000, 7));
+    SurfaceBlob image;
+    image.id = 3;
+    image.scope = kImageScope;
+    image.width = (u32)png->size();
+    image.height = 1;
+    image.format = gpu::Format::R8;
+    image.shared = png;
+    MeshData source = MakePlane();
+    source.colorComponents = 4;
+    for (size_t i = 0; i < source.vertices.size(); ++i) source.color0.push_back({i / 8.f, .25f, .5f, 1});
+    Json meta = Json::Object();
+    meta["mesh"] = MeshToJson(source, false);
+    SavedMesh mesh;
+    mesh.vertices = source.vertices;
+    mesh.indices = source.indices;
+    mesh.color0 = source.color0;
+    const auto path = PathUtf8(dir / Utf8Path("été.sx3d"));
+    std::string error;
+    Check(WriteSxl(path, meta, {image}, &error, &mesh), "image blob write failed");
+    std::vector<SurfaceBlob> blobs;
+    MeshData restored;
+    Json readMeta;
+    SavedMesh readMesh;
+    Check(ReadSxl(path, readMeta, blobs, &error, nullptr, &readMesh), "image blob read failed");
+    Check(blobs.size() == 1 && blobs[0].id == 3 && blobs[0].scope == kImageScope && blobs[0].Bytes() == *png, "image blob changed");
+    Check(MeshFromJson(readMeta["mesh"], restored, &readMesh) && restored.color0.size() == source.color0.size() &&
+          !memcmp(restored.color0.data(), source.color0.data(), source.color0.size() * sizeof(float4)), "vertex colors lost");
+}
+
+void TestMeshFiles(const std::filesystem::path& dir) {
+    using namespace sx;
+    const std::string pixels = "\x89PNG\r\n\x1a\n not decoded by the loader";
+    for (const char* name : {"base color.png", "ao.png", "glow.png"}) Text(dir / name, pixels);
+    const float data[] = {0,0,0, 1,0,0, 0,1,0,  0,0,1, 0,0,1, 0,0,1,  0,0, 1,0, 0,1,  0,0,0,  0,0,2, 3,0,2, 0,3,2};
+    std::string bin(reinterpret_cast<const char*>(data), sizeof(data));
+    const u16 which[] = {0, 1, 2};
+    bin.append(reinterpret_cast<const char*>(which), sizeof(which));
+    Text(dir / "my mesh.bin", bin);
+    const std::string gltf = R"({"asset":{"version":"2.0"},"buffers":[{"uri":"my%20mesh.bin","byteLength":)" + std::to_string(bin.size()) + R"(}],
+"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},{"buffer":0,"byteOffset":72,"byteLength":24},
+{"buffer":0,"byteOffset":108,"byteLength":36},{"buffer":0,"byteOffset":144,"byteLength":6}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},
+{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},
+{"componentType":5126,"count":3,"type":"VEC3","sparse":{"count":3,"indices":{"bufferView":4,"componentType":5123},"values":{"bufferView":3}}}],
+"images":[{"uri":"base%20color.png"},{"uri":"ao.png"},{"uri":"glow.png"}],"textures":[{"source":0},{"source":1},{"source":2}],
+"materials":[{"name":"Paint","pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"occlusionTexture":{"index":1},"emissiveTexture":{"index":2},"emissiveFactor":[1,1,1]}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"material":0},{"attributes":{"POSITION":3,"NORMAL":1,"TEXCOORD_0":2}}]}],
+"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})";
+    Text(dir / "full.gltf", gltf);
+    MeshData m;
+    std::string error;
+    Check(LoadMesh(PathUtf8(dir / "full.gltf"), m, &error), ("glTF refused: " + error).c_str());
+    Check(m.indices.size() == 6 && m.materials.size() == 2, "glTF primitives or slots lost");
+    const MeshMaterialInfo* paint = nullptr;
+    for (const auto& material : m.materials) if (material.name == "Paint") paint = &material;
+    Check(paint && paint->occlusionData && paint->emissiveData && paint->occlusionData->size() == pixels.size(), "occlusion or emissive map lost");
+    // The sparse triangle is three times larger than the plain one.
+    auto edge = [&](size_t t) { return Length(m.vertices[m.indices[t * 3 + 1]].pos - m.vertices[m.indices[t * 3]].pos); };
+    Check(std::abs(edge(1) / edge(0) - 3) < 1e-3f, "sparse positions ignored");
+
+    std::string packed = gltf;
+    packed.insert(1, R"("extensionsUsed":["KHR_draco_mesh_compression"],"extensionsRequired":["KHR_draco_mesh_compression"],)");
+    Text(dir / "draco.gltf", packed);
+    MeshData none;
+    error.clear();
+    Check(!LoadMesh(PathUtf8(dir / "draco.gltf"), none, &error) && error.find("draco") != std::string::npos, "Draco must be refused by name");
+
+    // Names in the Windows code page.
+    Text(dir / "latin.mtl", "newmtl m\xE9tal\nKd 1 0 0\n");
+    Text(dir / "latin.obj", "mtllib latin.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nusemtl m\xE9tal\nf 1/1/1 2/2/1 3/3/1\n");
+    MeshData latin;
+    Check(LoadMesh(PathUtf8(dir / "latin.obj"), latin, &error), "Latin-1 OBJ refused");
+    Check(latin.materials.size() == 1 && latin.materials[0].name == "métal", "Latin-1 material name changed");
+}
+
 // Matches the unshared vertices from an FBX import. In v2 the base64 fields alone
 // would take 288 MB, exceeding the previous 256 MiB metadata limit.
 void TestLargeMesh(const std::filesystem::path& dir) {
@@ -239,6 +320,8 @@ int main(int argc, char** argv) {
         TestCharacterTiles();
         TestContainers(dir);
         TestPartialGltf(dir);
+        TestBinaryBlobs(dir);
+        TestMeshFiles(dir);
         if (argc == 2 && std::string_view(argv[1]) == "--large-mesh") TestLargeMesh(dir);
         std::filesystem::remove_all(dir);
         std::puts("Project persistence and partial glTF UVs passed.");

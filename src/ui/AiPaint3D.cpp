@@ -127,7 +127,9 @@ void App::RegisterAiPaint3D() {
             const auto& mesh = v->mesh->data;
             const auto& state = v->doc->S();
             Json r = Json::Object();
+            r["document"] = v->uid;
             r["mesh"] = mesh.name;
+            for (const auto& note : mesh.importNotes) r["importNotes"].Push(note);
             const auto& in = state.inputs;
             r["sources"] = in.sources;
             r["sourceMaterial"] = in.material;
@@ -173,6 +175,8 @@ void App::RegisterAiPaint3D() {
                 item["normalGL"] = bool(slot.normalData);
                 item["metalRough"] = bool(slot.metalRoughData);
                 item["packedAO"] = slot.packedOcclusion;
+                item["ao"] = bool(slot.occlusionData);
+                item["emissive"] = bool(slot.emissiveData);
                 r["embedded"].Push(item);
             }
             r["uv"] = MaterialUVs(mesh).Describe();
@@ -284,6 +288,8 @@ void App::RegisterAiPaint3D() {
             r["name"] = d.Name();
             r["width"] = d.Width(); r["height"] = d.Height();
             r["index"] = activeDoc;
+            r["document"] = Active()->uid;
+            for (const auto& note : Active()->mesh->data.importNotes) r["importNotes"].Push(note);
             return AiResult::Ok(std::move(r));
         }});
 

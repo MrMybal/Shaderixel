@@ -9,6 +9,7 @@
 #include "ui/Theme.h"
 #include "ai/Comfy.h"
 #include "ai/Net.h"
+#include "io/ImageWrite.h"
 
 #include <imgui_stdlib.h>
 #include <stb_image.h>
@@ -29,54 +30,140 @@ std::string EnvValue(const std::string& name) {
     return out;
 }
 
-std::vector<u8> ResizeRGBA(const u8* src, int sw, int sh, int dw, int dh) {
-    std::vector<u8> out((size_t)dw * dh * 4);
-    for (int y = 0; y < dh; ++y)
-        for (int x = 0; x < dw; ++x) {
-            float fx = (x + 0.5f) * sw / dw - 0.5f, fy = (y + 0.5f) * sh / dh - 0.5f;
-            int x0 = std::clamp((int)std::floor(fx), 0, sw - 1), y0 = std::clamp((int)std::floor(fy), 0, sh - 1);
-            int x1 = std::min(x0 + 1, sw - 1), y1 = std::min(y0 + 1, sh - 1);
-            float tx = std::clamp(fx - x0, 0.0f, 1.0f), ty = std::clamp(fy - y0, 0.0f, 1.0f);
-            for (int c = 0; c < 4; ++c) {
-                float a = src[((size_t)y0 * sw + x0) * 4 + c], b = src[((size_t)y0 * sw + x1) * 4 + c];
-                float d = src[((size_t)y1 * sw + x0) * 4 + c], e = src[((size_t)y1 * sw + x1) * 4 + c];
-                out[((size_t)y * dw + x) * 4 + c] = (u8)std::clamp((int)std::lround((a + (b - a) * tx) * (1 - ty) + (d + (e - d) * tx) * ty), 0, 255);
-            }
-        }
-    return out;
-}
-
 std::string ToPng(const std::vector<u8>& rgba, int w, int h) {
     std::string s;
     stbi_write_png_to_func([](void* c, void* data, int size) { ((std::string*)c)->append((const char*)data, size); }, &s, w, h, 4, rgba.data(), w * 4);
     return s;
 }
 
-// Separable max (grow) then box blur (feather) of a 0-255 mask.
+// Separable max (grow) then box blur (feather) of a 0-255 mask, in a time that does not depend on the radius.
+// The edges repeat, as before: the vertical passes run on the transposed image.
 void GrowFeather(std::vector<u8>& m, int W, int H, int grow, int feather) {
-    std::vector<u8> t(m.size());
-    auto pass = [&](bool horizontal, int r, bool maxOp) {
+    auto rows = [](std::vector<u8>& img, int w, int h, int r, bool maxOp) {
         if (r <= 0) return;
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x) {
-                int acc = 0, n = 0, mx = 0;
-                for (int k = -r; k <= r; ++k) {
-                    const int xx = horizontal ? std::clamp(x + k, 0, W - 1) : x, yy = horizontal ? y : std::clamp(y + k, 0, H - 1);
-                    const int v = m[(size_t)yy * W + xx];
-                    acc += v;
-                    ++n;
-                    mx = std::max(mx, v);
+        std::vector<u8> padded((size_t)w + 2 * r), out(w);
+        std::vector<int> queue(padded.size());
+        for (int y = 0; y < h; ++y) {
+            u8* line = &img[(size_t)y * w];
+            std::fill_n(padded.begin(), r, line[0]);
+            std::copy_n(line, w, padded.begin() + r);
+            std::fill_n(padded.begin() + r + w, r, line[w - 1]);
+            if (maxOp) {
+                int head = 0, tail = 0;  // indices of decreasing values
+                for (int i = 0; i < (int)padded.size(); ++i) {
+                    while (tail > head && padded[queue[tail - 1]] <= padded[i]) --tail;
+                    queue[tail++] = i;
+                    if (queue[head] < i - 2 * r) ++head;
+                    if (i >= 2 * r) out[i - 2 * r] = padded[queue[head]];
                 }
-                t[(size_t)y * W + x] = (u8)(maxOp ? mx : acc / n);
+            } else {
+                const int n = 2 * r + 1;
+                int acc = 0;
+                for (int i = 0; i < (int)padded.size(); ++i) {
+                    acc += padded[i];
+                    if (i >= n) acc -= padded[i - n];
+                    if (i >= 2 * r) out[i - 2 * r] = (u8)(acc / n);
+                }
             }
-        m.swap(t);
+            std::copy(out.begin(), out.end(), line);
+        }
     };
-    pass(true, grow, true);
-    pass(false, grow, true);
-    for (int i = 0; i < 2; ++i) {  // two box blurs ~ a soft falloff
-        pass(true, feather / 2, false);
-        pass(false, feather / 2, false);
+    auto transpose = [](const std::vector<u8>& in, int w, int h) {
+        std::vector<u8> out(in.size());
+        for (int by = 0; by < h; by += 32)
+            for (int bx = 0; bx < w; bx += 32)
+                for (int y = by; y < std::min(by + 32, h); ++y)
+                    for (int x = bx; x < std::min(bx + 32, w); ++x) out[(size_t)x * h + y] = in[(size_t)y * w + x];
+        return out;
+    };
+    if (W < 1 || H < 1 || m.size() < (size_t)W * H) return;
+    auto pass = [&](int r, bool maxOp) {
+        if (r <= 0) return;
+        rows(m, W, H, r, maxOp);
+        auto turned = transpose(m, W, H);
+        rows(turned, H, W, r, maxOp);
+        m = transpose(turned, H, W);
+    };
+    pass(grow, true);
+    for (int i = 0; i < 2; ++i) pass(feather / 2, false);  // two box blurs ~ a soft falloff
+}
+
+// What is sent to the providers: the masked area and its surroundings, at their size, with even borders when the
+// provider only knows a few formats (the picture is never stretched).
+struct InpaintInput {
+    std::vector<u8> maskFull;    // grown + feathered mask (document size)
+    Rect crop;                   // area of the document
+    int w = 0, h = 0;            // canvas sent
+    Rect content;                // where the area lies in it
+    std::string image, mask, comfy, error;
+};
+
+InpaintInput PrepareInpaint(const gpu::Readback& img, const gpu::Readback& maskPixels, int grow, int feather, int marginPercent, bool fixedFormats) {
+    InpaintInput out;
+    const int W = (int)img.width, H = (int)img.height;
+    std::vector<u8> mask((size_t)W * H);
+    for (size_t i = 0; i < mask.size(); ++i) mask[i] = maskPixels.data[i * 4];  // red channel of the mask surface
+    Rect r{W, H, 0, 0};
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            if (mask[(size_t)y * W + x] > 8) {
+                r.x0 = std::min(r.x0, x); r.y0 = std::min(r.y0, y);
+                r.x1 = std::max(r.x1, x + 1); r.y1 = std::max(r.y1, y + 1);
+            }
+    if (r.Empty()) { out.error = "le masque est vide (peignez la zone à régénérer)"; return out; }
+    // Context around the masked area. It contains everything the growth and the blur can reach.
+    const int margin = (int)(std::max(r.Width(), r.Height()) * marginPercent / 100.0f) + grow + feather + 16;
+    r = Rect{r.x0 - margin, r.y0 - margin, r.x1 + margin, r.y1 + margin}.Clipped(W, H);
+    out.crop = r;
+    const int cw = r.Width(), ch = r.Height();
+    std::vector<u8> soft((size_t)cw * ch);
+    for (int y = 0; y < ch; ++y) memcpy(&soft[(size_t)y * cw], &mask[(size_t)(r.y0 + y) * W + r.x0], cw);
+    GrowFeather(soft, cw, ch, grow, feather);
+    out.maskFull.assign((size_t)W * H, 0);
+    for (int y = 0; y < ch; ++y) memcpy(&out.maskFull[(size_t)(r.y0 + y) * W + r.x0], &soft[(size_t)y * cw], cw);
+    std::vector<u8> crop((size_t)cw * ch * 4), cropMask((size_t)cw * ch * 4);
+    for (int y = 0; y < ch; ++y)
+        for (int x = 0; x < cw; ++x) {
+            const u8* s = &img.data[((size_t)(r.y0 + y) * W + r.x0 + x) * 4];
+            u8* o = &crop[((size_t)y * cw + x) * 4];
+            o[0] = s[0]; o[1] = s[1]; o[2] = s[2]; o[3] = 255;
+            const u8 mv = soft[(size_t)y * cw + x];
+            u8* mo = &cropMask[((size_t)y * cw + x) * 4];
+            mo[0] = mo[1] = mo[2] = mv;  // white = regenerate
+            mo[3] = (u8)(255 - mv);      // transparent = regenerate (OpenAI, ComfyUI LoadImage)
+        }
+    // Canvas: long side 1024 (multiples of 8), or the nearest of the three formats of the online providers.
+    const float ratio = (float)cw / ch;
+    if (fixedFormats) {
+        out.w = ratio > 1.22f ? 1536 : 1024;
+        out.h = ratio < 0.82f ? 1536 : 1024;
+    } else {
+        const float k = 1024.0f / std::max(cw, ch);
+        out.w = std::max(64, ((int)std::lround(cw * k) + 7) / 8 * 8);
+        out.h = std::max(64, ((int)std::lround(ch * k) + 7) / 8 * 8);
     }
+    const float k = std::min((float)out.w / cw, (float)out.h / ch);
+    const int iw = std::clamp((int)std::lround(cw * k), 1, out.w), ih = std::clamp((int)std::lround(ch * k), 1, out.h);
+    const int ox = (out.w - iw) / 2, oy = (out.h - ih) / 2;
+    out.content = {ox, oy, ox + iw, oy + ih};
+    const auto sized = ResizeRgba8(crop.data(), cw, ch, iw, ih, true), sizedMask = ResizeRgba8(cropMask.data(), cw, ch, iw, ih, false);
+    if (sized.empty() || sizedMask.empty()) { out.error = "mémoire insuffisante"; return out; }
+    std::vector<u8> canvas((size_t)out.w * out.h * 4), canvasMask(canvas.size());
+    for (int y = 0; y < out.h; ++y)
+        for (int x = 0; x < out.w; ++x) {
+            const bool inside = x >= ox && y >= oy && x < ox + iw && y < oy + ih;
+            const size_t from = ((size_t)std::clamp(y - oy, 0, ih - 1) * iw + std::clamp(x - ox, 0, iw - 1)) * 4, to = ((size_t)y * out.w + x) * 4;
+            memcpy(&canvas[to], &sized[from], 4);  // the borders repeat the edge and are kept as they are
+            canvas[to + 3] = 255;
+            if (inside) memcpy(&canvasMask[to], &sizedMask[from], 4);
+            else canvasMask[to + 3] = 255;
+        }
+    out.image = ToPng(canvas, out.w, out.h);
+    out.mask = ToPng(canvasMask, out.w, out.h);
+    // ComfyUI: the image carries the mask in its alpha (LoadImage: mask = 1 - alpha).
+    for (size_t i = 3; i < canvas.size(); i += 4) canvas[i] = canvasMask[i];
+    out.comfy = ToPng(canvas, out.w, out.h);
+    return out;
 }
 
 // Built-in ComfyUI inpainting graph: checkpoint, prompts, the image with its mask in the alpha,
@@ -161,44 +248,6 @@ void App::UpdateInpaint() {
         Status("Inpainting : lecture de l'image impossible");
         return;
     }
-    // Mask (red channel of the mask surface), grown and feathered for the layer mask.
-    std::vector<u8> mask((size_t)W * H);
-    for (size_t i = 0; i < mask.size(); ++i) mask[i] = J.mask->data[i * 4];
-    Rect r{W, H, 0, 0};
-    for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x)
-            if (mask[(size_t)y * W + x] > 8) {
-                r.x0 = std::min(r.x0, x); r.y0 = std::min(r.y0, y);
-                r.x1 = std::max(r.x1, x + 1); r.y1 = std::max(r.y1, y + 1);
-            }
-    if (r.Empty()) { J.busy = false; Status("Inpainting : le masque est vide (peignez la zone à régénérer)"); return; }
-    std::vector<u8> soft = mask;
-    GrowFeather(soft, W, H, J.grow, J.feather);
-    J.maskFull = soft;
-    // Context around the masked area.
-    const int margin = (int)(std::max(r.Width(), r.Height()) * J.margin / 100.0f) + J.grow + J.feather + 16;
-    r = Rect{r.x0 - margin, r.y0 - margin, r.x1 + margin, r.y1 + margin}.Clipped(W, H);
-    J.crop = r;
-    const int cw = r.Width(), ch = r.Height();
-    std::vector<u8> crop((size_t)cw * ch * 4), cropMask((size_t)cw * ch * 4);
-    for (int y = 0; y < ch; ++y)
-        for (int x = 0; x < cw; ++x) {
-            const u8* s = &img.data[((size_t)(r.y0 + y) * W + r.x0 + x) * 4];
-            u8* o = &crop[((size_t)y * cw + x) * 4];
-            o[0] = s[0]; o[1] = s[1]; o[2] = s[2]; o[3] = 255;
-            const u8 mv = soft[(size_t)(r.y0 + y) * W + r.x0 + x];
-            u8* mo = &cropMask[((size_t)y * cw + x) * 4];
-            mo[0] = mo[1] = mo[2] = mv;  // white = regenerate
-            mo[3] = (u8)(255 - mv);      // transparent = regenerate (OpenAI, ComfyUI LoadImage)
-        }
-    // Size the providers work at: long side 1024 (multiple of 8).
-    const float k = 1024.0f / std::max(cw, ch);
-    const int tw = std::max(64, ((int)std::lround(cw * k) + 7) / 8 * 8), th = std::max(64, ((int)std::lround(ch * k) + 7) / 8 * 8);
-    std::vector<u8> sized = ResizeRGBA(crop.data(), cw, ch, tw, th), sizedMask = ResizeRGBA(cropMask.data(), cw, ch, tw, th);
-    // ComfyUI: the image carries the mask in its alpha (LoadImage: mask = 1 - alpha).
-    std::vector<u8> withAlpha = sized;
-    for (size_t i = 0; i < withAlpha.size(); i += 4) withAlpha[i + 3] = sizedMask[i + 3];
-    const std::string imagePng = ToPng(sized, tw, th), maskPng = ToPng(sizedMask, tw, th), comfyPng = ToPng(withAlpha, tw, th);
     const int provider = (GetEnvironmentVariableA("SX_AI_MOCK", nullptr, 0) > 0) ? 3 : J.provider;
     const int count = std::clamp(J.variations, 1, 4);
     comfy::Job cj;
@@ -207,9 +256,6 @@ void App::UpdateInpaint() {
     cj.prompt = J.prompt;
     cj.negative = J.negative.empty() ? aiSettings.comfyNegative : J.negative;
     cj.steps = aiSettings.comfySteps;
-    cj.width = tw;
-    cj.height = th;
-    cj.inputPng.assign(comfyPng.begin(), comfyPng.end());
     if (!J.workflow.empty()) {
         if (!ReadTextFile(J.workflow, cj.workflow)) { J.busy = false; Status("Inpainting : workflow introuvable (" + J.workflow + ")"); return; }
     } else {
@@ -221,9 +267,19 @@ void App::UpdateInpaint() {
     const std::string key = EnvValue(provider == 2 ? aiSettings.geminiKeyEnv : aiSettings.openaiKeyEnv);
     const std::string prompt = J.prompt;
     Status("Inpainting : génération (" + std::to_string(count) + " variation(s))...");
-    AiAsync([this, provider, count, cj, prov, ep, mdl, key, prompt, imagePng, maskPng, tw, th, cw, ch]() -> std::function<void()> {
+    // Everything per pixel runs in the worker: a 4096 px document would freeze the interface for seconds.
+    AiAsync([this, provider, count, cj, prov, ep, mdl, key, prompt, image = J.image, maskPixels = J.mask, grow = J.grow, feather = J.feather,
+             margin = J.margin]() mutable -> std::function<void()> {
         std::vector<std::vector<u8>> results;
-        std::string err;
+        InpaintInput input;
+        try { input = PrepareInpaint(*image, *maskPixels, grow, feather, margin, provider == 1 || provider == 2); }
+        catch (const std::exception& e) { input.error = e.what(); }
+        std::string err = input.error;
+        const std::string &imagePng = input.image, &maskPng = input.mask;
+        const int cw = input.crop.Width(), ch = input.crop.Height();
+        cj.width = input.w;
+        cj.height = input.h;
+        cj.inputPng.assign(input.comfy.begin(), input.comfy.end());
         for (int n = 0; n < count && err.empty(); ++n) {
             std::vector<u8> png;
             if (provider == 3) {
@@ -252,7 +308,8 @@ void App::UpdateInpaint() {
             } else if (prov == "openai") {
                 const std::string boundary = "ShaderixelBoundary" + net::RandomToken(8);
                 std::string body;
-                for (auto& [kf, vf] : std::vector<std::pair<std::string, std::string>>{{"model", mdl}, {"prompt", prompt}, {"n", "1"}})
+                for (auto& [kf, vf] : std::vector<std::pair<std::string, std::string>>{{"model", mdl}, {"prompt", prompt}, {"n", "1"},
+                                                                                         {"size", std::to_string(input.w) + "x" + std::to_string(input.h)}})
                     body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + kf + "\"\r\n\r\n" + vf + "\r\n";
                 for (auto& [kf, vf] : std::vector<std::pair<std::string, const std::string*>>{{"image", &imagePng}, {"mask", &maskPng}})
                     body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + kf + "\"; filename=\"" + kf + ".png\"\r\nContent-Type: image/png\r\n\r\n" + *vf + "\r\n";
@@ -304,12 +361,24 @@ void App::UpdateInpaint() {
             int iw = 0, ih = 0, ic = 0;
             u8* res = stbi_load_from_memory(png.data(), (int)png.size(), &iw, &ih, &ic, 4);
             if (!res) { err = "image de réponse illisible"; break; }
-            std::vector<u8> px = ResizeRGBA(res, iw, ih, cw, ch);
-            for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+            // The part of the answer that is the area sent, whatever the size chosen by the provider.
+            const auto canvas = ResizeRgba8(res, iw, ih, input.w, input.h, true);
             stbi_image_free(res);
+            const int kw = input.content.Width(), kh = input.content.Height();
+            std::vector<u8> area((size_t)kw * kh * 4);
+            if (!canvas.empty())
+                for (int y = 0; y < kh; ++y)
+                    memcpy(&area[(size_t)y * kw * 4], &canvas[((size_t)(input.content.y0 + y) * input.w + input.content.x0) * 4], (size_t)kw * 4);
+            std::vector<u8> px = ResizeRgba8(area.data(), kw, kh, cw, ch, true);
+            if (canvas.empty() || px.empty()) { err = "mémoire insuffisante"; break; }
+            for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
             results.push_back(std::move(px));
         }
-        return [this, results, err]() { FinishInpaint(results, err); };
+        return [this, results = std::move(results), err, crop = input.crop, soft = std::move(input.maskFull)]() {
+            inpaint.crop = crop;
+            inpaint.maskFull = soft;
+            FinishInpaint(results, err);
+        };
     });
 }
 
@@ -489,7 +558,7 @@ void App::DrawInpaintPanel() {
                 const int cw = J.crop.Width(), ch = J.crop.Height();
                 const float k = std::min(1.0f, 192.0f / std::max(cw, ch));
                 const int w = std::max(1, (int)(cw * k)), h = std::max(1, (int)(ch * k));
-                std::vector<u8> thumbPx = ResizeRGBA(px.data(), cw, ch, w, h);
+                std::vector<u8> thumbPx = ResizeRgba8(px.data(), cw, ch, w, h, true);
                 auto t = gpu::Dev().CreateTexture((u32)w, (u32)h, gpu::Format::RGBA8, "InpaintThumb");
                 ctx->Upload(t.get(), thumbPx.data(), (u32)w * 4);
                 J.thumbs.push_back(t);

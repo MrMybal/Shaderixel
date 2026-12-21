@@ -3,6 +3,7 @@
 #include "ui/Lang.h"
 #include "ui/Filter.h"
 #include "ai/Comfy.h"
+#include "io/ImageWrite.h"
 #include "ai/McpPaths.h"
 #include "ShaderixelMcpVersion.h"
 #include <cymcp/chat_ui.hpp>
@@ -50,6 +51,7 @@ void App::LoadAiSettings() {
         uiTheme = j["ui"]["theme"].S("violet");
         uiComfortable = j["ui"]["comfortable"].B(true);
         tooltipDelay = std::clamp(j["ui"]["tooltipDelay"].F(0.15f), 0.0f, 2.0f);
+        autosaveMinutes = std::clamp(j["ui"]["autosaveMinutes"].I(5), 0, 60);
         brushFavorites.clear();
         for (auto& f : j["brushes"]["favorites"].Elements()) if (!f.S("").empty()) brushFavorites.insert(f.S(""));
         updateCheckAtStartup = j["updates"]["checkAtStartup"].B(true);
@@ -93,6 +95,7 @@ bool App::SaveAiSettings() {
     ui["theme"] = uiTheme;
     ui["comfortable"] = uiComfortable;
     ui["tooltipDelay"] = tooltipDelay;
+    ui["autosaveMinutes"] = autosaveMinutes;
     {
         Json fav = Json::Array();
         for (auto& f : brushFavorites) fav.Push(f);
@@ -608,13 +611,17 @@ void App::UpdateImageGeneration() {
             Status("Génération : lecture de l'image de référence impossible");
             return;
         }
-        std::string pngData;
-        stbi_write_png_to_func([](void* ctxp, void* data, int size) { ((std::string*)ctxp)->append((const char*)data, size); }, &pngData,
-                               rb->width, rb->height, 4, rb->data.data(), rb->width * 4);
+        if (!genRefEncoding.valid())
+            genRefEncoding = std::async(std::launch::async, [rb] {
+                const auto png = EncodePng(rb->data, rb->width, rb->height);
+                return net::Base64Encode(png.data(), png.size());
+            });
+        if (genRefEncoding.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const auto encoded = genRefEncoding.get();
         auto fn = genPendingLaunch;
         genRefReadback.reset();
         genPendingLaunch = nullptr;
-        fn(net::Base64Encode(pngData.data(), pngData.size()));
+        fn(encoded);
     }
 }
 

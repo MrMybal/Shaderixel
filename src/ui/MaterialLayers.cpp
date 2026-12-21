@@ -560,14 +560,23 @@ void App::DrawMaterialPanel() {
         }
         if (changed) {
             d.SyncGraph();
-            if (!materialEditBefore) materialEditBefore = frameBefore;
-        }
-        if (materialEditBefore && !ImGui::IsAnyItemActive()) {
-            v->history.PushState("Modifier le matériau", *materialEditBefore, d.S());
-            materialEditBefore.reset();
+            if (materialEditBefore && materialEditDoc != &d) FinishMaterialEdit();
+            if (!materialEditBefore) { materialEditBefore = frameBefore; materialEditDoc = &d; }
         }
     }
     ImGui::End();
+}
+
+// Pushed to the document the change was made in: another tab can be active by now.
+void App::FinishMaterialEdit() {
+    if (!materialEditBefore) return;
+    for (auto& view : docs)
+        if (view->doc.get() == materialEditDoc) {
+            view->history.PushState("Modifier le matériau", *materialEditBefore, view->doc->S());
+            view->doc->dirty = true;
+        }
+    materialEditBefore.reset();
+    materialEditDoc = nullptr;
 }
 
 }  // namespace sx

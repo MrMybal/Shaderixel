@@ -25,6 +25,26 @@ bool IsPngOperation(const std::string& id) {
     return id == "shaderixel.render" || id == "shaderixel.ui_capture" || id == "shaderixel.paint3d_preview" ||
            id == "shaderixel.paint3d_mask_preview";
 }
+// Operations about the application, its library or a document they open: no tab to choose.
+bool WorksOnDocument(const std::string& id) {
+    if (!id.starts_with("shaderixel.")) return false;
+    const auto name = id.substr(11);
+    for (const char* prefix : {"api_", "ui_", "character.", "library_", "actions_", "tool_", "particles_", "resource_", "effect_graph_ops",
+                               "effects_list", "documents", "document_new", "document_open", "document_tab", "paint3d_new",
+                               "graph_catalog", "shader_errors", "paint3d_export_presets"})
+        if (name.starts_with(prefix)) return false;
+    return true;
+}
+
+// Exports, bakes and renders of a 4K project can last several minutes; the others answer within a few frames.
+std::chrono::seconds TimeLimit(const std::string& id) {
+    if (id.starts_with("shaderixel.character.")) return 3000s;
+    for (const char* slow : {"export", "bake", "render", "preview", "import", "open", "save", "_new", "reproject", "transfer", "generate",
+                             "smart_material", "features", "semantic", "vision", "review", "studio", "growth", "fungi", "action_run"})
+        if (id.find(slow) != std::string::npos) return 900s;
+    return 120s;
+}
+
 constexpr McpAccessOption accessOptions[] = {
     {LocalAccessProfile::free, "free", "Free"},
     {LocalAccessProfile::local_controlled, "local_controlled", "Local contrôlé"},
@@ -136,8 +156,7 @@ struct AiBridge::Sdk {
     cymcp::Json Invoke(const std::string& name, const cymcp::Json& arguments, const cymcp::CallContext& ctx) {
         CYMCP_INSIGHT_SCOPE("Shaderixel/Operation");
         auto cancellation = ctx.cancellation.child();
-        const auto limit = name.starts_with("shaderixel.character.") ? 3000s : 120s;
-        cancellation.deadline = std::min(cancellation.deadline, cymcp::Clock::now() + limit);
+        cancellation.deadline = std::min(cancellation.deadline, cymcp::Clock::now() + TimeLimit(name));
         auto promise = std::make_shared<std::promise<AiResult>>();
         auto future = promise->get_future();
         Call call;
@@ -341,6 +360,12 @@ void AiBridge::Register(AiOperation op) {
     if (!op.inputSchema.Has("type")) op.inputSchema["type"] = "object";
     if (!op.inputSchema.Has("properties")) op.inputSchema["properties"] = Json::Object();
     const std::string id = op.id;
+    if (WorksOnDocument(id) && !op.inputSchema["properties"].Has("document")) {
+        Json field = Json::Object();
+        field["type"] = "integer";
+        op.inputSchema["properties"]["document"] = field;
+        op.targeted = true;
+    }
     const auto alias = mcp::DomainName(id);
     op.alias = alias;
     if (Find(id) || Find(alias)) {
@@ -660,15 +685,23 @@ AiResult AiBridge::Invoke(const std::string& id, const Json& args, const std::st
         auto check = Check(id, args, trusted);
         if (!check.errorCode.empty()) return check;
         // A plugin callback can register other operations and reallocate ops.
-        auto run = Find(id)->run;
-        return run(args, workspace);
+        const auto* op = Find(id);
+        auto run = op->run;
+        if (!op->targeted || !args.Has("document") || !selectDocument) return run(args, workspace);
+        const auto error = selectDocument(args["document"].U());
+        if (!error.empty()) return AiResult::Fail("NoDocument", error);
+        struct Restore { AiBridge& b; ~Restore() { b.selectDocument(0); } } restore{*this};
+        Json own = args;
+        own.Erase("document");
+        return run(own, workspace);
     } catch (const std::exception& e) {
         return AiResult::Fail("InternalError", e.what());
     }
 }
 
-bool AiBridge::Submit(std::string id, Json args, std::string workspace, std::function<void(const AiResult&)> finish) {
+bool AiBridge::Submit(std::string id, Json args, std::string workspace, std::function<void(const AiResult&)> finish, bool trusted) {
     Call call;
+    call.trusted = trusted;
     call.op = std::move(id);
     call.params = std::move(args);
     call.workspace = std::move(workspace);
@@ -711,7 +744,17 @@ void AiBridge::Pump() {
                 // A poller may replace its output with AiResult::Ok/Fail. Keep the
                 // executing closure and its captures alive until the call returns.
                 auto poll = std::move(it->result.poll);
-                if (!poll(it->result)) {
+                // The rest of a call aimed at a tab runs on that tab too.
+                const auto* op = Find(it->call.op);
+                const bool targeted = selectDocument && op && op->targeted && it->call.params.Has("document");
+                const auto error = targeted ? selectDocument(it->call.params["document"].U()) : std::string();
+                bool finished = true;
+                if (!error.empty()) it->result = AiResult::Fail("NoDocument", error);
+                else {
+                    struct Restore { AiBridge* b; ~Restore() { if (b) b->selectDocument(0); } } restore{targeted ? this : nullptr};
+                    finished = poll(it->result);
+                }
+                if (!finished) {
                     if (!it->result.poll) it->result.poll = std::move(poll);
                     ++it;
                     continue;

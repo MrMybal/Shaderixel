@@ -450,7 +450,7 @@ void App::UpdateFunctionEdits() {
         Node* f = pd.S().graph.Find(v.funcLink.node);
         if (!f || f->kind != NodeKind::Function) { v.funcLink = {}; continue; }
         Document& cd = *v.doc;
-        u64 key = ((u64)v.history.Cursor() << 32) ^ v.history.Count();
+        u64 key = v.history.Revision();
         for (auto& [sid, s] : cd.S().surfaces) key = (key ^ (s.version + sid)) * 1099511628211ull;
         if (key == v.funcLink.syncKey && !cd.dirty) continue;
         v.funcLink.syncKey = key;

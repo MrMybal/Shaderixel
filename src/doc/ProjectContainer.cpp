@@ -21,7 +21,7 @@ namespace {
 // Version 1: XPRESS_HUFF (Windows only, still readable on Windows).
 // Version 2: byte-plane shuffle, zlib (deflate, own encoder / stb inflate) in 8 MB chunks (portable):
 //            [u32 chunks]{[u32 raw][u32 packed][bytes]}...
-constexpr u32 kVersion = 3;
+constexpr u32 kVersion = 4;
 constexpr u64 kMaxJsonBytes = 256ull << 20;
 constexpr size_t kChunk = 8u << 20;
 
@@ -76,14 +76,19 @@ u32 ElemSize(gpu::Format f) {
     }
 }
 
-// Byte-plane shuffle: group byte k of every element together.
-std::vector<u8> Shuffle(const std::vector<u8>& in, u32 elem) {
-    if (elem <= 1) return in;
-    size_t n = in.size() / elem;
-    std::vector<u8> out(in.size());
-    for (u32 b = 0; b < elem; ++b) {
-        u8* dst = out.data() + b * n;
-        for (size_t i = 0; i < n; ++i) dst[i] = in[i * elem + b];
+// Bytes [off, off + len) of the byte-plane shuffle (byte k of every element grouped together): one chunk at a
+// time, so that saving never holds a second copy of the project's pixels.
+std::vector<u8> ShuffleRange(const std::vector<u8>& in, u32 elem, size_t off, size_t len) {
+    std::vector<u8> out(len);
+    const size_t n = in.size() / elem;
+    for (size_t at = 0; at < len;) {
+        const size_t p = off + at, plane = n ? p / n : elem;
+        if (plane >= elem) break;  // (a size that is not a multiple of the element is refused on writing)
+        const size_t first = p % n, count = std::min(len - at, n - first);
+        const u8* src = in.data() + first * elem + plane;
+        u8* dst = out.data() + at;
+        for (size_t i = 0; i < count; ++i) dst[i] = src[i * elem];
+        at += count;
     }
     return out;
 }
@@ -134,17 +139,25 @@ void ParallelFor(size_t count, const std::function<void(size_t)>& fn) {
 }
 
 // Chunked deflate of every buffer, all chunks of all buffers in parallel.
-std::vector<std::vector<u8>> PackAll(const std::vector<std::vector<u8>>& raws) {
+std::vector<std::vector<u8>> PackAll(const std::vector<const SurfaceBlob*>& raws) {
     struct Job { size_t buf, off, len; std::vector<u8> out; };
     std::vector<Job> jobs;
-    for (size_t i = 0; i < raws.size(); ++i)
-        for (size_t off = 0; off < raws[i].size() || (off == 0 && raws[i].empty()); off += kChunk) {
-            jobs.push_back({i, off, std::min(kChunk, raws[i].size() - off), {}});
-            if (raws[i].empty()) break;
+    for (size_t i = 0; i < raws.size(); ++i) {
+        const size_t size = raws[i]->Bytes().size();
+        for (size_t off = 0; off < size || (off == 0 && !size); off += kChunk) {
+            jobs.push_back({i, off, std::min(kChunk, size - off), {}});
+            if (!size) break;
         }
+    }
     ParallelFor(jobs.size(), [&](size_t j) {
         Job& jb = jobs[j];
-        jb.out = deflate::ZlibCompress(raws[jb.buf].data() + jb.off, jb.len, 6);
+        const SurfaceBlob& blob = *raws[jb.buf];
+        const auto& bytes = blob.Bytes();
+        const int level = blob.scope == kImageScope ? 1 : 6;  // PNG files are compressed already
+        const u32 elem = ElemSize(blob.format);
+        if (elem == 1) { jb.out = deflate::ZlibCompress(bytes.data() + jb.off, jb.len, level); return; }
+        const auto part = ShuffleRange(bytes, elem, jb.off, jb.len);
+        jb.out = deflate::ZlibCompress(part.data(), part.size(), level);
     });
     std::vector<std::vector<u8>> packed(raws.size());
     std::vector<u32> counts(raws.size(), 0);
@@ -158,6 +171,7 @@ std::vector<std::vector<u8>> PackAll(const std::vector<std::vector<u8>>& raws) {
         u32 hdr[2] = {(u32)jb.len, (u32)jb.out.size()};
         p.insert(p.end(), (const u8*)hdr, (const u8*)hdr + 8);
         p.insert(p.end(), jb.out.begin(), jb.out.end());
+        std::vector<u8>().swap(jb.out);
     }
     return packed;
 }
@@ -201,6 +215,24 @@ bool WriteSxl(const std::string& path, const Json& meta, const std::vector<Surfa
         if (error) *error = "maillage incomplet";
         return false;
     }
+    std::vector<const SurfaceBlob*> all;
+    for (const auto& blob : surfaces) all.push_back(&blob);
+    SurfaceBlob colors;
+    if (mesh && !mesh->color0.empty()) {
+        if (mesh->color0.size() != mesh->vertices.size()) { if (error) *error = "couleurs de sommets incomplètes"; return false; }
+        colors.scope = kMeshScope;
+        colors.width = (u32)mesh->color0.size();
+        colors.height = 1;
+        colors.format = gpu::Format::RGBA32F;
+        colors.data.resize(mesh->color0.size() * sizeof(float4));
+        memcpy(colors.data.data(), mesh->color0.data(), colors.data.size());
+        all.push_back(&colors);
+    }
+    bool reserved = false;
+    for (const auto* blob : all) {
+        reserved |= blob->scope >= kMeshScope;
+        if (blob->Bytes().size() % ElemSize(blob->format)) { if (error) *error = "surface de pixels invalide"; return false; }
+    }
     if (!FitsJsonDepth(meta, 0)) {
         if (error) *error = "profondeur du document supérieure à celle du format";
         return false;
@@ -210,10 +242,7 @@ bool WriteSxl(const std::string& path, const Json& meta, const std::vector<Surfa
         if (error) *error = "métadonnées du projet trop volumineuses";
         return false;
     }
-    std::vector<std::vector<u8>> shuffled(surfaces.size());
-    ParallelFor(surfaces.size(), [&](size_t i) { shuffled[i] = Shuffle(surfaces[i].data, ElemSize(surfaces[i].format)); });
-    std::vector<std::vector<u8>> packed = PackAll(shuffled);
-    shuffled.clear();
+    std::vector<std::vector<u8>> packed = PackAll(all);
     TemporaryProject temporary;
     if (!temporary.Reserve(Utf8Path(path))) {
         if (error) *error = "impossible de préparer l'écriture de " + path;
@@ -227,12 +256,12 @@ bool WriteSxl(const std::string& path, const Json& meta, const std::vector<Surfa
         }
         auto put = [&](const void* p, size_t n) { f.write((const char*)p, (std::streamsize)n); };
         put("SXL1", 4);
-        const u32 version = mesh || meta.Has("smartObjects") ? kVersion : 2;
+        const u32 version = reserved ? kVersion : mesh || meta.Has("smartObjects") ? 3 : 2;
         put(&version, 4);
         u64 js = json.size();
         put(&js, 8);
         put(json.data(), json.size());
-        if (version == 3) {
+        if (version >= 3) {
             const u64 counts[] = {mesh ? mesh->vertices.size() : 0, mesh ? mesh->indices.size() : 0,
                                   mesh ? mesh->triangleMaterials.size() : 0, mesh ? mesh->triangleParts.size() : 0};
             put(counts, sizeof(counts));
@@ -245,15 +274,15 @@ bool WriteSxl(const std::string& path, const Json& meta, const std::vector<Surfa
                 array(mesh->triangleMaterials);
                 array(mesh->triangleParts);
             }
-            const u64 count = surfaces.size();
+            const u64 count = all.size();
             put(&count, sizeof(count));
         }
-        for (size_t i = 0; i < surfaces.size(); ++i) {
-            auto& s = surfaces[i];
-            if (version == 3) put(&s.scope, sizeof(s.scope));
+        for (size_t i = 0; i < all.size(); ++i) {
+            auto& s = *all[i];
+            if (version >= 3) put(&s.scope, sizeof(s.scope));
             u32 hdr[4] = {s.id, s.width, s.height, (u32)s.format};
             put(hdr, sizeof(hdr));
-            u64 raw = s.data.size(), pk = packed[i].size();
+            u64 raw = s.Bytes().size(), pk = packed[i].size();
             put(&raw, 8);
             put(&pk, 8);
             put(packed[i].data(), packed[i].size());
@@ -320,7 +349,7 @@ static bool ReadProject(const std::string& path, Json& meta, std::vector<Surface
         }
     }
     u64 expected = 0;
-    if (version == 3) {
+    if (version >= 3) {
         u64 counts[4] = {};
         if (error) *error = "maillage ou table de surfaces incomplet";
         if (!get(counts, sizeof(counts))) return false;
@@ -341,15 +370,16 @@ static bool ReadProject(const std::string& path, Json& meta, std::vector<Surface
     }
     if (geometryOnly) return true;
     bool truncated = false;
+    u64 readCount = 0;
     for (;;) {
         u32 scope = 0;
-        if (version == 3) {
-            if (surfaces.size() == expected) { truncated = (u64)f.tellg() != fileSize; break; }
+        if (version >= 3) {
+            if (readCount++ == expected) { truncated = (u64)f.tellg() != fileSize; break; }
             if (!get(&scope, sizeof(scope))) { truncated = true; break; }
         }
         u32 hdr[4];
         if (!get(hdr, sizeof(hdr))) {
-            truncated = version == 3 || f.gcount() != 0;
+            truncated = version >= 3 || f.gcount() != 0;
             break;
         }
         u64 raw = 0, pk = 0;
@@ -385,7 +415,12 @@ static bool ReadProject(const std::string& path, Json& meta, std::vector<Surface
         }
         const auto elem = ElemSize(b.format);
         b.data = elem == 1 ? std::move(decoded) : Unshuffle(decoded, elem);
-        surfaces.push_back(std::move(b));
+        if (b.scope == kMeshScope) {
+            if (mesh && b.id == 0 && b.data.size() == mesh->vertices.size() * sizeof(float4)) {
+                mesh->color0.resize(mesh->vertices.size());
+                if (!b.data.empty()) memcpy(mesh->color0.data(), b.data.data(), b.data.size());
+            }
+        } else surfaces.push_back(std::move(b));
         report((float)std::min(1.0, (double)f.tellg() / fileSize));
     }
     f.close();

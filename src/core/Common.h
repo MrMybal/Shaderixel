@@ -83,7 +83,35 @@ void Log(const char* fmt, ...);
 std::wstring Widen(const std::string& s);
 std::string Narrow(const std::wstring& s);
 bool ReadTextFile(const std::string& path, std::string& out);
+inline bool ValidUtf8(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        const u8 c = (u8)s[i];
+        const int more = c < 0x80 ? 0 : c >= 0xC2 && c < 0xE0 ? 1 : c >= 0xE0 && c < 0xF0 ? 2 : c >= 0xF0 && c < 0xF5 ? 3 : -1;
+        if (more < 0 || i + (size_t)more >= s.size()) return false;
+        for (int k = 1; k <= more; ++k) if (((u8)s[i + k] & 0xC0) != 0x80) return false;
+        const u8 next = more ? (u8)s[i + 1] : 0;  // overlong forms, surrogates, above U+10FFFF
+        if ((c == 0xE0 && next < 0xA0) || (c == 0xED && next > 0x9F) || (c == 0xF0 && next < 0x90) || (c == 0xF4 && next > 0x8F)) return false;
+        i += (size_t)more + 1;
+    }
+    return true;
+}
+// Text of older tools (Latin-1): each byte is a code point. Valid UTF-8 is returned unchanged.
+inline std::string ToUtf8(const std::string& s) {
+    if (ValidUtf8(s)) return s;
+    std::string out;
+    out.reserve(s.size() + 16);
+    for (char ch : s) {
+        const u8 c = (u8)ch;
+        if (c < 0x80) out.push_back(ch);
+        else { out.push_back((char)(0xC0 | (c >> 6))); out.push_back((char)(0x80 | (c & 0x3F))); }
+    }
+    return out;
+}
 inline std::filesystem::path Utf8Path(const std::string& s) {
+#ifdef _WIN32
+    // The standard library throws on invalid UTF-8: a file name read from a foreign file must not end the application.
+    if (!ValidUtf8(s)) return Utf8Path(ToUtf8(s));
+#endif
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
 }
 inline std::string PathUtf8(const std::filesystem::path& path) {

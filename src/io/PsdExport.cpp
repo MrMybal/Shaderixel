@@ -1,6 +1,7 @@
 #include "io/PsdExport.h"
 #include "render/Renderer.h"
 #include "core/Deflate.h"
+#include "io/ImageWrite.h"
 
 #include <cstdio>
 #include <fstream>
@@ -551,14 +552,14 @@ bool WritePsd(const PsdExportJob& job, std::string* error) {
         return false;
     }
 
-    std::ofstream f(Utf8Path(job.path), std::ios::binary | std::ios::trunc);
-    if (!f) {
-        if (error) *error = "Impossible d'écrire " + job.path;
-        return false;
-    }
-    f.write((const char*)w.b.data(), (std::streamsize)w.b.size());
-    if (!f && error) *error = "Erreur d'écriture";
-    return (bool)f;
+    // Renamed once complete: an interrupted export leaves the previous file as it was.
+    const std::string failed = WriteThenRename(job.path, [&](const std::string& file) {
+        std::ofstream f(Utf8Path(file), std::ios::binary | std::ios::trunc);
+        f.write((const char*)w.b.data(), (std::streamsize)w.b.size());
+        return (bool)f.flush();
+    });
+    if (!failed.empty() && error) *error = "Impossible d'écrire " + job.path + " (" + failed + ")";
+    return failed.empty();
 }
 
 }  // namespace sx

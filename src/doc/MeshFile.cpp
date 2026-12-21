@@ -9,9 +9,11 @@ Json MeshToJson(const MeshData& m, bool embedGeometry) {
     if (embedGeometry) {
         j["vertices"] = net::Base64Encode(m.vertices.data(), m.vertices.size() * sizeof(MeshVertex));
         j["indices"] = net::Base64Encode(m.indices.data(), m.indices.size() * sizeof(u32));
+        if (!m.color0.empty()) j["color0"] = net::Base64Encode(m.color0.data(), m.color0.size() * sizeof(float4));
     } else {
         j["binaryGeometry"] = true;
     }
+    if (m.colorComponents) j["colorComponents"] = m.colorComponents;
     if (!m.partNames.empty() && m.triPart.size() == m.indices.size() / 3) {
         Json names = Json::Array();
         for (const auto& name : m.partNames) names.Push(name);
@@ -35,6 +37,8 @@ Json MeshToJson(const MeshData& m, bool embedGeometry) {
             o["color"] = c;
             o["roughness"] = mi.roughness;
             o["metallic"] = mi.metallic;
+            if (mi.emissive.x || mi.emissive.y || mi.emissive.z)
+                for (float k : {mi.emissive.x, mi.emissive.y, mi.emissive.z}) o["emissive"].Push(k);
             if (i < m.uvTiles.size()) {
                 Json t = Json::Array();
                 t.Push(m.uvTiles[i].x); t.Push(m.uvTiles[i].y); t.Push(m.uvTiles[i].z); t.Push(m.uvTiles[i].w);
@@ -63,6 +67,7 @@ bool MeshFromJson(const Json& j, MeshData& m, SavedMesh* geometry) {
         m.indices = std::move(geometry->indices);
         m.triMaterial = std::move(geometry->triangleMaterials);
         m.triPart = std::move(geometry->triangleParts);
+        m.color0 = std::move(geometry->color0);
     } else {
         auto decode = [](const Json& field, auto& out) {
             const auto bytes = net::Base64Decode(field.S());
@@ -73,10 +78,15 @@ bool MeshFromJson(const Json& j, MeshData& m, SavedMesh* geometry) {
             return true;
         };
         if (!decode(j["vertices"], m.vertices) || !decode(j["indices"], m.indices) ||
-            !decode(j["triMaterial"], m.triMaterial) || !decode(j["triPart"], m.triPart) ||
+            !decode(j["triMaterial"], m.triMaterial) || !decode(j["triPart"], m.triPart) || !decode(j["color0"], m.color0) ||
             m.vertices.empty() || m.indices.empty()) return false;
     }
     m.name = j["name"].S("Maillage");
+    m.colorComponents = std::clamp(j["colorComponents"].I(0), -1, 4);
+    if (m.color0.size() != m.vertices.size() || m.colorComponents < 3) {
+        m.color0.clear();
+        if (m.colorComponents) m.colorComponents = -1;  // reported as partial, never replaced by white
+    }
     if (m.indices.size() % 3) return false;
     for (const Json& name : j["partNames"].Elements()) m.partNames.push_back(name.S());
     if (!m.triPart.empty() && (m.triPart.size() != m.indices.size() / 3 ||
@@ -95,6 +105,7 @@ bool MeshFromJson(const Json& j, MeshData& m, SavedMesh* geometry) {
                 if (o["color"].Size() == 4) mi.baseColor = {o["color"].At(0).F(), o["color"].At(1).F(), o["color"].At(2).F(), o["color"].At(3).F()};
                 mi.roughness = o["roughness"].F(0.5f);
                 mi.metallic = o["metallic"].F(0.0f);
+                if (o["emissive"].Size() == 3) mi.emissive = {o["emissive"].At(0).F(), o["emissive"].At(1).F(), o["emissive"].At(2).F()};
                 m.materials.push_back(mi);
                 float4 t = {0, 0, 0, 0};
                 if (o["tile"].Size() == 4) { t = {o["tile"].At(0).F(), o["tile"].At(1).F(), o["tile"].At(2).F(), o["tile"].At(3).F()}; tiles = true; }

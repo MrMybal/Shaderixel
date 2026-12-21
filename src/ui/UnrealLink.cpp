@@ -14,7 +14,7 @@
 #include <ShlObj.h>
 #endif
 #include <stb_image.h>
-#include <stb_image_write.h>
+#include "io/ImageWrite.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +33,7 @@ struct LinkSession {
     int revision = 0;
     std::vector<std::string> pending;  // files still being written
     bool resultPending = false;
+    std::string failure;               // first file of this revision that could not be written
     // Live mode: sent once the document stops changing.
     bool live = false;
     u64 liveKey = 0, sentKey = 0;
@@ -42,11 +43,13 @@ struct LinkSession {
 namespace {
 u64 LinkContentKey(DocView& v) {
     // Pixels and layer settings (each edit is a history step).
-    return v.doc->ContentVersion() * 1315423911ull ^ (u64)v.history.Count() * 2654435761ull ^ (u64)v.history.Cursor() * 40503ull;
+    return v.doc->ContentVersion() * 1315423911ull ^ v.history.Revision() * 2654435761ull;
 }
 }  // namespace
 
 bool App::LinkLive(DocView& v) const { return v.link && v.link->live; }
+
+bool App::LinkSending(const DocView& v) const { return v.link && v.link->resultPending; }
 
 bool App::LinkBusy() const {
     // A live session with changes not sent yet, or a result being written.
@@ -110,10 +113,10 @@ u16 ToHalf(float x) {
     return x <= 0 || e <= 0 ? 0 : e >= 31 ? 0x7BFF : (u16)((e << 10) | ((b >> 13) & 0x3FF));
 }
 
-void WriteSolidPng(const std::string& path, u8 r, u8 g, u8 b) {
-    u8 px[4 * 4 * 4];
+std::string WriteSolidPng(const std::string& path, u8 r, u8 g, u8 b) {
+    std::vector<u8> px(4 * 4 * 4);
     for (int i = 0; i < 16; ++i) { px[i * 4] = r; px[i * 4 + 1] = g; px[i * 4 + 2] = b; px[i * 4 + 3] = 255; }
-    stbi_write_png(path.c_str(), 4, 4, 4, px, 16);
+    return WritePngFile(path, px, 4, 4);
 }
 
 }  // namespace
@@ -316,18 +319,32 @@ bool App::OpenLinkSession(const std::string& sessionFile) {
 void App::SendToUnreal(DocView& v, bool save) {
     auto L = v.link;
     if (!L) return;
+    if (!RefreshMaterials(v, true)) {
+        WhenMaterialsReady(v, "link", [this, save](DocView& view) { SendToUnreal(view, save); });
+        return;
+    }
     Document& d = *v.doc;
     // The project (or image document) stays next to the session: editing again keeps every layer.
     if (save) SaveDocument(v, d.path);
     L->pending.clear();
+    L->failure.clear();
+    std::weak_ptr<LinkSession> session = L;
+    const auto written = [session](const std::string& error) {
+        if (auto s = session.lock(); s && !error.empty() && s->failure.empty()) s->failure = error;
+    };
+    auto send = [&](const std::string& file, gpu::ReadbackPtr pixels) {
+        PendingExport job{file, std::move(pixels), {}};
+        job.completed = written;
+        exports.push_back(std::move(job));
+        L->pending.push_back(file);
+    };
     std::error_code ec;
     if (L->kind == "texture") {
         fs::create_directories(Utf8Path(L->imageOut).parent_path(), ec);
         gpu::Texture* img = v.renderer.EvaluateComplete(d, *ctx);
         if (auto rb = img ? v.renderer.ExportRGBA8(*ctx, img) : nullptr) {
-            exports.push_back({L->imageOut, rb, {}});
-            L->pending.push_back(L->imageOut);
-        }
+            send(L->imageOut, rb);
+        } else written("rendu indisponible");
     } else {
         v.renderer.EvaluateComplete(d, *ctx);
         auto rb = [&](PbrChannel c) -> gpu::ReadbackPtr {
@@ -348,6 +365,7 @@ void App::SendToUnreal(DocView& v, bool save) {
                 job.rough = rb(PbrChannel::Roughness);
                 job.metal = rb(PbrChannel::Metallic);
                 job.crop = {0, 0, (int)d.Width(), (int)d.Height()};
+                job.completed = written;
                 packJobs.push_back(job);
                 L->pending.push_back(o.file);
                 continue;
@@ -359,11 +377,11 @@ void App::SendToUnreal(DocView& v, bool save) {
             else if (o.role == "Metallic") t = ChannelTexture(v, PbrChannel::Metallic);
             else if (o.role == "AO") { t = ChannelTexture(v, PbrChannel::Occlusion); def[0] = def[1] = def[2] = 255; }
             else if (o.role == "Height") { t = ChannelTexture(v, PbrChannel::Height); def[0] = def[1] = def[2] = 128; }
-            if (auto r = t ? v.renderer.ExportRGBA8(*ctx, t) : nullptr) {
-                exports.push_back({o.file, r, {}});
-                L->pending.push_back(o.file);
+            if (t) {
+                if (auto r = v.renderer.ExportRGBA8(*ctx, t)) send(o.file, r);
+                else written("lecture des pixels GPU impossible : " + o.role);
             } else {
-                WriteSolidPng(o.file, def[0], def[1], def[2]);  // channel absent from the project: its neutral value
+                written(WriteSolidPng(o.file, def[0], def[1], def[2]));  // channel absent from the project: its neutral value
             }
         }
         v.renderer.DropNodeCaches(d);
@@ -432,6 +450,11 @@ void App::UpdateLink() {
         }
         if (busy) continue;
         L->resultPending = false;
+        if (!L->failure.empty()) {
+            // Unreal must not reimport a mix of new and old maps: no result, and a new attempt on the next send.
+            Status("Lien Unreal : envoi interrompu, " + L->failure);
+            continue;
+        }
         ++L->revision;
         Json r = Json::Object();
         r["format"] = "shaderixel-link-result";

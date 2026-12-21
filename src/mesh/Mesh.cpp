@@ -1,6 +1,8 @@
 #include "mesh/Mesh.h"
 #include "mesh/UvUnwrap.h"
 
+#include <array>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
@@ -175,6 +177,7 @@ bool LoadObj(const std::string& path, MeshData& out, std::string* error) {
         std::string ml;
         MeshMaterialInfo* m = nullptr;
         while (std::getline(mf, ml)) {
+            ml = ToUtf8(ml);
             std::istringstream ms(ml);
             std::string t;
             ms >> t;
@@ -194,6 +197,9 @@ bool LoadObj(const std::string& path, MeshData& out, std::string* error) {
                 std::string rest;
                 std::getline(ms >> std::ws, rest);
                 size_t sp = rest.find_last_of(' ');  // options (-bm ...) before the file name
+                while (!rest.empty() && (rest.back() == '\r' || rest.back() == ' ')) rest.pop_back();
+                sp = rest.find_last_of(' ');
+                if (rest.empty()) continue;
                 std::string tex = rest[0] == '-' && sp != std::string::npos ? rest.substr(sp + 1) : rest;
                 m->baseColorPath = PathUtf8((mp.parent_path() / Utf8Path(tex)));
             }
@@ -203,6 +209,8 @@ bool LoadObj(const std::string& path, MeshData& out, std::string* error) {
     out.partNames.push_back(out.name);
     while (std::getline(f, line)) {
         if (line.size() < 2) continue;
+        if (line[0] != 'v' && line[0] != 'f') line = ToUtf8(line);  // names written by older tools
+        if (line.back() == '\r') line.pop_back();
         std::istringstream s(line);
         std::string tag;
         s >> tag;
@@ -277,6 +285,43 @@ bool LoadObj(const std::string& path, MeshData& out, std::string* error) {
     out.hasUvs = RepairPartialUvs(out, missingUvs);
     NormalizeMesh(out);
     return true;
+}
+
+void WeldVertices(MeshData& m) {
+    const bool colors = !m.color0.empty();
+    if (colors && m.color0.size() != m.vertices.size()) return;
+    struct Key {
+        std::array<u32, 12> bits{};
+        bool operator==(const Key&) const = default;
+    };
+    struct Hash {
+        size_t operator()(const Key& k) const {
+            u64 h = 0xCBF29CE484222325ull;
+            for (u32 b : k.bits) { h ^= b; h *= 0x100000001B3ull; h ^= h >> 29; }
+            return (size_t)h;
+        }
+    };
+    std::unordered_map<Key, u32, Hash> seen;
+    seen.reserve(m.vertices.size() / 2);
+    std::vector<u32> remap(m.vertices.size());
+    u32 count = 0;
+    for (size_t i = 0; i < m.vertices.size(); ++i) {
+        Key k;
+        static_assert(sizeof(MeshVertex) == 32);
+        memcpy(k.bits.data(), &m.vertices[i], 32);
+        if (colors) memcpy(k.bits.data() + 8, &m.color0[i], 16);
+        const auto [it, first] = seen.emplace(k, count);
+        if (first) {
+            m.vertices[count] = m.vertices[i];
+            if (colors) m.color0[count] = m.color0[i];
+            ++count;
+        }
+        remap[i] = it->second;
+    }
+    m.vertices.resize(count);
+    m.vertices.shrink_to_fit();
+    if (colors) m.color0.resize(count);
+    for (u32& ix : m.indices) ix = remap[ix];
 }
 
 MeshData MakeSphere(int seg, int rings) {

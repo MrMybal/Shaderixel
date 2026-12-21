@@ -36,6 +36,7 @@ struct AiOperation {
     std::string alias;        // domain name accepted on every transport
     Json remoteOutput;        // resource references replace local files for MCP
     std::string schemaError;  // legacy plugins can have a local-only schema
+    bool targeted = false;    // accepts `document`, the tab it works on (default: the active one)
 };
 
 struct McpAccessOption {
@@ -106,7 +107,10 @@ public:
     static Json Metadata(const AiOperation& op, bool schemas = true);
     AiResult Check(const std::string& id, const Json& args, bool trusted = false) const;
     AiResult Invoke(const std::string& id, const Json& args, const std::string& workspace, bool trusted);
-    bool Submit(std::string id, Json args, std::string workspace, std::function<void(const AiResult&)> finish);
+    bool Submit(std::string id, Json args, std::string workspace, std::function<void(const AiResult&)> finish, bool trusted = false);
+    // Set by the application: makes a document (documents[].id) the one operations work on, 0 restores the
+    // user's tab. Returns an error, or nothing.
+    std::function<std::string(u32)> selectDocument;
     bool Start(const std::string& projectHint);  // HTTP endpoint + connection file
     void Shutdown();
     void Pump();                                  // main thread, once per frame

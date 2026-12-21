@@ -29,7 +29,15 @@ constexpr int kTilesPerBlock = 512;  // 32 MB memory blocks
 
 Device g_device;
 
-#define VK_CHECK(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) Log("Vulkan error %d at %s:%d: %s", (int)r_, "DeviceVulkan.cpp", __LINE__, #x); } while (0)
+// Set once: a lost device never comes back.
+bool deviceLost = false;
+void NoteLoss(VkResult r) {
+    if (deviceLost || r != VK_ERROR_DEVICE_LOST) return;
+    deviceLost = true;
+    Log("Graphics device lost");
+}
+
+#define VK_CHECK(x) do { VkResult r_ = (x); NoteLoss(r_); if (r_ != VK_SUCCESS) Log("Vulkan error %d at %s:%d: %s", (int)r_, "DeviceVulkan.cpp", __LINE__, #x); } while (0)
 
 VkFormat ToVk(Format f) {
     switch (f) {
@@ -385,14 +393,14 @@ void Device::DestroySwapchain() {
 }
 
 void Device::Resize(u32 w, u32 h) {
-    if (!device || w == 0 || h == 0) return;
+    if (!device || deviceLost || w == 0 || h == 0) return;
     WaitIdle();
     CreateSwapchain(w, h);
 }
 
 void Device::WaitIdle() {
-    if (!device) return;
-    vkDeviceWaitIdle(device);
+    if (!device || deviceLost) return;
+    VK_CHECK(vkDeviceWaitIdle(device));
     for (auto& f : frames) completedFrame = std::max(completedFrame, f.submitted);
     ResolveReadbacks();
 }
@@ -474,9 +482,14 @@ u64 Device::UiTextureId(Texture* t) {
 
 // ------------------------------------------------------------------ frame
 
+bool Device::Lost() const { return deviceLost; }
+void Device::SimulateLoss() { NoteLoss(VK_ERROR_DEVICE_LOST); }
+
 CommandContext& Device::BeginFrame() {
+    if (deviceLost) return ctx;
     Frame& f = frames[frameIndex];
     VK_CHECK(vkWaitForFences(device, 1, &f.fence, VK_TRUE, UINT64_MAX));
+    if (deviceLost) return ctx;
     completedFrame = std::max(completedFrame, f.submitted);
     ResolveReadbacks();
     ProcessDeferred(false);
@@ -497,6 +510,7 @@ CommandContext& Device::BeginFrame() {
             CreateSwapchain((u32)std::max<LONG>(rc.right, 1), (u32)std::max<LONG>(rc.bottom, 1));
             if (swapchainOk) r = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, f.acquired, VK_NULL_HANDLE, &swapIndex);
         }
+        NoteLoss(r);
         acquiredImage = r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR;
     }
     return ctx;
@@ -642,6 +656,7 @@ void Device::EndFrame() {
         pi.pSwapchains = &swapchain;
         pi.pImageIndices = &swapIndex;
         VkResult r = vkQueuePresentKHR(queue, &pi);
+        NoteLoss(r);
         if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
             RECT rc;
             GetClientRect(hwnd, &rc);
@@ -654,11 +669,23 @@ void Device::EndFrame() {
 }
 
 void Device::ResolveReadbacks() {
+    if (deviceLost) return;  // the buffers were not written
     for (size_t i = 0; i < pendingReadbacks.size();) {
         auto& r = pendingReadbacks[i];
         if (r->fence != 0 && r->fence <= completedFrame) {
             u8* p = nullptr;
             VK_CHECK(vkMapMemory(device, r->memory, 0, VK_WHOLE_SIZE, 0, (void**)&p));
+            if (deviceLost) return;
+            if (!p) {  // no pixels, as when the buffer cannot be allocated
+                vkDestroyBuffer(device, r->buffer, nullptr);
+                vkFreeMemory(device, r->memory, nullptr);
+                r->buffer = VK_NULL_HANDLE;
+                r->memory = VK_NULL_HANDLE;
+                r->width = r->height = 0;
+                r->ready = true;
+                pendingReadbacks.erase(pendingReadbacks.begin() + i);
+                continue;
+            }
             VkMappedMemoryRange range = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};
             range.memory = r->memory;
             range.size = VK_WHOLE_SIZE;
@@ -970,17 +997,30 @@ VkBuffer Device::AllocUpload(size_t size, size_t align, void** cpu, VkDeviceSize
     VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = size;
     bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
-    VkBuffer buf;
+    VkBuffer buf = VK_NULL_HANDLE;
+    auto failed = [&] {
+        // Out of memory or device lost: the caller writes to a scratch area and gets no buffer.
+        static std::vector<u8> scratch;
+        scratch.resize(std::max(scratch.size(), size));
+        *cpu = scratch.data();
+        *offset = 0;
+        if (buf) vkDestroyBuffer(device, buf, nullptr);
+        return (VkBuffer)VK_NULL_HANDLE;
+    };
     VK_CHECK(vkCreateBuffer(device, &bci, nullptr, &buf));
+    if (!buf) return failed();
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(device, buf, &req);
     VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = FindMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    VkDeviceMemory mem;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
     VK_CHECK(vkAllocateMemory(device, &mai, nullptr, &mem));
+    if (!mem) return failed();
     VK_CHECK(vkBindBufferMemory(device, buf, mem, 0));
+    *cpu = nullptr;
     VK_CHECK(vkMapMemory(device, mem, 0, VK_WHOLE_SIZE, 0, cpu));
+    if (!*cpu) { const auto none = failed(); vkFreeMemory(device, mem, nullptr); return none; }
     *offset = 0;
     Defer([buf, mem] {
         vkDestroyBuffer(g_device.device, buf, nullptr);
@@ -1007,6 +1047,7 @@ BufferPtr Device::CreateBuffer(CommandContext& c, const void* data, size_t size,
     VkDeviceSize off = 0;
     VkBuffer src = AllocUpload(size, 16, &mem, &off);
     memcpy(mem, data, size);
+    if (!src) return nullptr;
     c.Barrier();
     VkBufferCopy region = {off, 0, size};
     vkCmdCopyBuffer(c.cmd, src, b->buffer, 1, &region);
@@ -1191,6 +1232,7 @@ void CommandContext::Dispatch(const DispatchDesc& d) {
     VkDeviceSize off = 0;
     VkBuffer buf = dev->AllocUpload((cbSize + 255) & ~size_t(255), (size_t)std::max<VkDeviceSize>(dev->uboAlign, 256), &mem, &off);
     memcpy(mem, cbSrc, d.cbData ? d.cbSize : sizeof(zeros));
+    if (!buf) return;
     VkImageView views[kMaxSrv + kMaxUav] = {};
     for (u32 i = 0; i < kMaxSrv; ++i) views[i] = d.srv[i] ? d.srv[i]->view : VK_NULL_HANDLE;
     for (u32 i = 0; i < kMaxUav; ++i) views[kMaxSrv + i] = d.uav[i] ? d.uav[i]->view : VK_NULL_HANDLE;
@@ -1239,6 +1281,7 @@ void CommandContext::Draw(const DrawDesc& d) {
     VkDeviceSize off = 0;
     VkBuffer buf = dev->AllocUpload((cbSize + 255) & ~size_t(255), (size_t)std::max<VkDeviceSize>(dev->uboAlign, 256), &mem, &off);
     memcpy(mem, d.cbData ? d.cbData : zeros, d.cbData ? d.cbSize : sizeof(zeros));
+    if (!buf) return;
     VkImageView views[kMaxSrv + kMaxUav] = {};
     for (u32 i = 0; i < kMaxSrv; ++i) views[i] = d.srv[i] ? d.srv[i]->view : VK_NULL_HANDLE;
     Bindings b;
@@ -1339,6 +1382,7 @@ void CommandContext::Upload(Texture* dst, const void* pixels, u32 srcRowPitch) {
     VkDeviceSize off = 0;
     VkBuffer buf = dev->AllocUpload((size_t)rowBytes * dst->height, 16, &mem, &off);
     for (u32 y = 0; y < dst->height; ++y) memcpy((u8*)mem + (size_t)y * rowBytes, (const u8*)pixels + (size_t)y * srcRowPitch, rowBytes);
+    if (!buf) return;
     Barrier();
     Prepare(dst);
     if (!dst->sparse) {

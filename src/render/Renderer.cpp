@@ -689,7 +689,7 @@ bool Renderer::BeginStroke(Document& doc, gpu::CommandContext& ctx, Id surface) 
     d.threadsX = strokeMask->Width();
     d.threadsY = strokeMask->Height();
     ctx.Dispatch(d);
-    meshCoverage = false;
+    meshCoverage = plainDabs = otherDabs = false;
     meshTileReadback.reset();
     strokeSurface = surface;
     strokeColorReady = false;
@@ -704,6 +704,7 @@ void Renderer::StrokeDabs(Document& doc, gpu::CommandContext& ctx, const std::ve
     Surface* s = doc.GetSurface(strokeSurface);
     auto* p = Shaders().Builtin("brush.slang");
     if (!s || !p) return;
+    plainDabs = true;
     const int W = (int)s->tex->Width(), H = (int)s->tex->Height();
     Rect touched;
     for (size_t start = 0; start < dabs.size(); start += 4096) {
@@ -773,7 +774,7 @@ void Renderer::StrokeApplySlots(Document& doc, gpu::CommandContext& ctx, const B
 }
 
 void Renderer::ReadStrokeTiles(gpu::CommandContext& ctx) {
-    if (!meshCoverage || meshTileReadback || !strokeMask || strokeRect.Empty()) return;
+    if (!(meshCoverage || (plainDabs && !otherDabs)) || meshTileReadback || !strokeMask || strokeRect.Empty()) return;
     // Tiny crops already cost less than a packed tile texture.
     if (strokeRect.Width() <= 64 && strokeRect.Height() <= 64) return;
     const u32 columns = (strokeRect.Width() + 63) / 64, rows = (strokeRect.Height() + 63) / 64;

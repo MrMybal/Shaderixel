@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <thread>
 #include <unordered_map>
 
@@ -237,13 +238,21 @@ struct Analyzed {
     }
     void BuildGrid(const std::vector<Seg>& segs, Grid& g) {
         for (u32 i = 0; i < segs.size(); ++i) {
-            float3 mn = Min3(segs[i].a, segs[i].b) - float3{R, R, R}, mx = Max3(segs[i].a, segs[i].b) + float3{R, R, R};
+            // Long edges are walked in pieces: one box around a diagonal would hold far more cells than it touches.
+            const int pieces = std::max(1, (int)std::ceil(Length(segs[i].b - segs[i].a) / (8 * R)));
+            for (int piece = 0; piece < pieces; ++piece) {
+            const float3 pa = segs[i].a + (segs[i].b - segs[i].a) * ((float)piece / pieces);
+            const float3 pb = segs[i].a + (segs[i].b - segs[i].a) * ((float)(piece + 1) / pieces);
+            float3 mn = Min3(pa, pb) - float3{R, R, R}, mx = Max3(pa, pb) + float3{R, R, R};
             int x0 = (int)std::floor(mn.x / R), x1 = (int)std::floor(mx.x / R), y0 = (int)std::floor(mn.y / R), y1 = (int)std::floor(mx.y / R);
             int z0 = (int)std::floor(mn.z / R), z1 = (int)std::floor(mx.z / R);
-            if ((i64)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 20000) continue;  // huge segment (rare): skipped
             for (int x = x0; x <= x1; ++x)
                 for (int y = y0; y <= y1; ++y)
-                    for (int z = z0; z <= z1; ++z) g.cells[Grid::Key(x, y, z)].push_back(i);
+                    for (int z = z0; z <= z1; ++z) {
+                        auto& cell = g.cells[Grid::Key(x, y, z)];
+                        if (cell.empty() || cell.back() != i) cell.push_back(i);
+                    }
+            }
         }
     }
     float Proximity(const Grid& g, const std::vector<Seg>& segs, float3 p, u32 patch=~0u) const {
@@ -402,13 +411,22 @@ void Tangents(const MeshData& m, std::vector<float3>& T, std::vector<float3>& B)
 }
 
 void Dilate(std::vector<float>& img, int channels, int S, std::vector<u8> filled, int passes) {
-    for (int pass = 0; pass < passes; ++pass) {
-        std::vector<u8> nf = filled;
-        bool any = false;
-        for (int y = 0; y < S; ++y)
-            for (int x = 0; x < S; ++x) {
-                size_t idx = (size_t)y * S + x;
-                if (filled[idx]) continue;
+    // Only the rim of the islands grows: each pass looks at the empty texels next to the last filled ones.
+    std::vector<u32> rim, next;
+    std::vector<u8> queued(filled.size(), 0);
+    auto queueAround = [&](u32 at, std::vector<u32>& list) {
+        const int x = int(at % S), y = int(at / S);
+        for (int yy = std::max(0, y - 1); yy <= std::min(S - 1, y + 1); ++yy)
+            for (int xx = std::max(0, x - 1); xx <= std::min(S - 1, x + 1); ++xx) {
+                const size_t n = (size_t)yy * S + xx;
+                if (!filled[n] && !queued[n]) { queued[n] = 1; list.push_back((u32)n); }
+            }
+    };
+    if (passes > 0)
+        for (size_t i = 0; i < filled.size(); ++i) if (filled[i]) queueAround((u32)i, rim);
+    for (int pass = 0; pass < passes && !rim.empty(); ++pass) {
+        for (const u32 idx : rim) {
+                const int x = int(idx % S), y = int(idx / S);
                 float acc[4] = {};
                 int c = 0;
                 for (int dy = -1; dy <= 1; ++dy)
@@ -418,13 +436,12 @@ void Dilate(std::vector<float>& img, int channels, int S, std::vector<u8> filled
                         for (int k = 0; k < channels; ++k) acc[k] += img[((size_t)yy * S + xx) * channels + k];
                         ++c;
                     }
-                if (!c) continue;
-                for (int k = 0; k < channels; ++k) img[idx * channels + k] = acc[k] / c;
-                nf[idx] = 1;
-                any = true;
-            }
-        filled.swap(nf);
-        if (!any) break;
+                for (int k = 0; k < channels; ++k) img[(size_t)idx * channels + k] = acc[k] / c;
+        }
+        for (const u32 idx : rim) filled[idx] = 1;
+        next.clear();
+        for (const u32 idx : rim) queueAround(idx, next);
+        rim.swap(next);
     }
 }
 
@@ -590,7 +607,7 @@ BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptio
     std::vector<float3> TV, BV;
     if (o.normal) Tangents(low, TV, BV);
     const size_t N = (size_t)S * S;
-    out.maps.assign(N * 4, 0.0f);
+    if (o.maps) out.maps.assign(N * 4, 0.0f);
     if (o.normal) out.normal.assign(N * 3, 0.5f);
     if (o.ao) out.ao.assign(N, 1.0f);
     if (o.curvature) out.curvature.assign(N, 0.5f);
@@ -677,12 +694,14 @@ BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptio
         if (!onDetail) { dtri = tx.tri; dw0 = tx.w0, dw1 = tx.w1, dw2 = tx.w2; }
         float ao = 1, th = 1;
         const auto& detailParts = onDetail ? highParts : lowParts;
-        OcclusionThickness(A, dirs, p, n, tx.idx, o.aoDistance, ao, th,
+        if (o.maps || o.ao || o.thickness) OcclusionThickness(A, dirs, p, n, tx.idx, o.aoDistance, ao, th,
                            detailParts.empty() ? nullptr : &detailParts, detailParts.empty() ? -1 : detailParts[dtri]);
         const float curv = A.Curv(dtri, dw0, dw1, dw2);
         const float cv = A.Convex(p, curv), cc = A.Concave(p, curv);
-        float* m4 = &out.maps[(size_t)tx.idx * 4];
-        m4[0] = ao, m4[1] = cv, m4[2] = cc, m4[3] = th;
+        if (o.maps) {
+            float* m4 = &out.maps[(size_t)tx.idx * 4];
+            m4[0] = ao, m4[1] = cv, m4[2] = cc, m4[3] = th;
+        }
         if (o.ao) out.ao[tx.idx] = ao;
         if (o.curvature) out.curvature[tx.idx] = std::clamp(0.5f + 0.5f * (cv - cc), 0.0f, 1.0f);
         if (o.thickness) out.thickness[tx.idx] = th;
@@ -723,23 +742,29 @@ BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptio
     if (cancel && cancel->load()) { out.error = "annulé"; return out; }
     out.misses = misses.load();
     // Ray noise of the occlusion, then padding past the islands.
-    Denoise3x3(out.maps, 4, 0, S, filled, texels);
+    if (o.maps) Denoise3x3(out.maps, 4, 0, S, filled, texels);
     if (o.ao) Denoise3x3(out.ao, 1, 0, S, filled, texels);
     const int pad = std::max(o.padding, 2);
-    Dilate(out.maps, 4, S, filled, pad);
-    if (o.normal) Dilate(out.normal, 3, S, filled, pad);
-    if (o.ao) Dilate(out.ao, 1, S, filled, pad);
-    if (o.curvature) Dilate(out.curvature, 1, S, filled, pad);
-    if (o.thickness) Dilate(out.thickness, 1, S, filled, pad);
-    if (o.height) Dilate(out.height, 1, S, filled, pad);
-    if (o.position) Dilate(out.position, 3, S, filled, pad);
-    if (o.worldNormal) Dilate(out.worldNormal, 3, S, filled, pad);
-    if (o.id >= 0) Dilate(out.id, 3, S, filled, pad);
-    // Far from the layout: neutral values (open, thick) in the smart mask maps.
     {
-        std::vector<u8> f2 = filled;
+        std::vector<std::future<void>> maps;  // independent images
+        auto dilate = [&](bool wanted, std::vector<float>& img, int channels) {
+            if (wanted) maps.push_back(std::async(std::launch::async, [&img, channels, S, &filled, pad] { Dilate(img, channels, S, filled, pad); }));
+        };
+        dilate(o.maps, out.maps, 4);
+        dilate(o.normal, out.normal, 3);
+        dilate(o.ao, out.ao, 1);
+        dilate(o.curvature, out.curvature, 1);
+        dilate(o.thickness, out.thickness, 1);
+        dilate(o.height, out.height, 1);
+        dilate(o.position, out.position, 3);
+        dilate(o.worldNormal, out.worldNormal, 3);
+        dilate(o.id >= 0, out.id, 3);
+        for (auto& m : maps) m.get();
+    }
+    // Far from the layout: neutral values (open, thick) in the smart mask maps.
+    if (o.maps) {
         for (size_t i = 0; i < N; ++i)
-            if (out.maps[i * 4] == 0 && out.maps[i * 4 + 3] == 0 && !f2[i]) out.maps[i * 4] = 1.0f, out.maps[i * 4 + 3] = 1.0f;
+            if (out.maps[i * 4] == 0 && out.maps[i * 4 + 3] == 0 && !filled[i]) out.maps[i * 4] = 1.0f, out.maps[i * 4 + 3] = 1.0f;
     }
     out.size = S;
     out.ok = true;

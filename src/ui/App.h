@@ -157,6 +157,7 @@ struct TransformState {
 };
 
 struct DocView {
+    u32 uid = [] { static u32 last = 0; return ++last; }();  // identifies the document for the assistants
     std::unique_ptr<Document> doc;
     History history;
     Renderer renderer;
@@ -173,6 +174,7 @@ struct DocView {
     std::unordered_map<Id, u64> textHashes;   // surface -> rasterized style hash
     std::unordered_map<Id, Rect> textRects;   // surface -> text bounds
     std::unique_ptr<MeshScene> mesh;          // 3D painting scene (optional)
+    u64 materialsFrame = 0;                   // frame its projections and smart masks were last refreshed
     struct {
         bool hasSource = false, uncover = false;
         u32 sourceRevision = 0;
@@ -328,6 +330,7 @@ struct EffectEditorState {
     bool exitFunc = false;  // back to the parent graph on the next frame
     bool demoCollapse = false;  // collapse the selection into a function (button, demos)
     std::optional<DocState> pendingBefore;
+    const Document* pendingDoc = nullptr;
     // Library page and edit session (EffectLibrary.cpp).
     bool browse = false;
     int browseKind = 0;  // 0 effects, 1 blends, 2 brushes
@@ -560,7 +563,7 @@ private:
     void OpenImage(const std::string& path, bool asLayer);
     // target: the document written (the active one when null; actions pass theirs: the user may switch tabs).
     void ExportImage(const std::string& path, DocView* target = nullptr, std::function<void(std::string)> completed = {});
-    void ExportPsd(const std::string& path, int depth = 8, DocView* target = nullptr);
+    void ExportPsd(const std::string& path, int depth = 8, DocView* target = nullptr, std::function<void(std::string)> completed = {});
     void MergeDown(DocView& v);
     // Bake one layer's own content and filters; compositing properties stay editable.
     enum class LayerBakeResult { Done, Pending, Failed };
@@ -1550,6 +1553,7 @@ private:
         std::shared_ptr<AiResult> pendingOp;  // an "op" step still working (render...)
     } actionRun;
     std::string actionLastExport;  // last file written by an Exporter step
+    std::string imageWriteError;   // WriteImageAs: what failed, known once nothing is left to write
     int exportQuality = 92;        // JPG quality of ExportImage
     // File > Export As (ExportAs.cpp).
     struct {
@@ -1939,6 +1943,7 @@ private:
         bool unity = false;
         gpu::ReadbackPtr ao, rough, metal;
         Rect crop;  // one material's tile (empty: the whole texture)
+        std::function<void(std::string)> completed;
     };
     // Parts of a texture export: the whole texture, or one per material tile (file suffix, pixel rect).
     std::vector<std::pair<std::string, Rect>> ExportParts(DocView& v, bool actualSets = false);
@@ -1946,7 +1951,7 @@ private:
     // An existing project: each material gets its own UV tile, the paint follows (one undo step for the pixels).
     void RetileMaterials(DocView& v);
     std::vector<PackJob> packJobs;
-    std::future<bool> packedMapWrite;
+    std::future<std::string> packedMapWrite;
     std::string layoutSlot[2];        // saved workspace of each kind
     void NewPaint3DProject();
     Id AddPaintLayer3D(DocView& v, const std::string& name);
@@ -2010,6 +2015,7 @@ private:
     void SendToUnreal(DocView& v, bool save = true);
     bool LinkLive(DocView& v) const;
     bool LinkBusy() const;
+    bool LinkSending(const DocView& v) const;  // files of a revision still being written
     void SetLinkLive(DocView& v, bool live);
     void UpdateLink();
     bool linkInstanceFile = false;
@@ -2067,6 +2073,17 @@ private:
     // Material layers (Substance-like): one fill per PBR channel group sharing a mask.
     Id materialSel = 0;
     std::optional<DocState> materialEditBefore;
+    const Document* materialEditDoc = nullptr;
+    void FinishMaterialEdit();
+    // Undo groups opened by an assistant are closed after a silence (lost connection, forgotten end).
+    double lastAiCall = 0;
+    bool inBridge = false;
+    // An operation aimed at another tab: that document is active while the operation runs.
+    std::string SelectAiDocument(u32 uid);
+    DocView* aiShownView = nullptr;
+    int aiTargetIndex = -1;
+    static u64 UndoGesture();
+    static bool UserActing();
     bool paint3DLayoutRequest = false;
     std::vector<Id> MaterialIds(Document& d);
     Layer* MaterialChannelLayer(Document& d, Id material, PbrChannel c);
@@ -2111,7 +2128,16 @@ private:
     void WriteLayerPixels(Document& d, Id surface, const std::vector<float>& src, int channels, int w, int h, bool dataChannel);
     Id AddBakedLayer(DocView& v, PbrChannel c, const std::string& name, const std::vector<float>& src, int channels, int size);
     void PollMeshMapsBake();
-    void UpdateSmartMasks(DocView& v);
+    // wait: the masks computed on the CPU are finished on return (exports, assistants), else by a worker.
+    void UpdateSmartMasks(DocView& v, bool wait = false);
+    // Projected materials and smart masks follow the document. False while the mesh maps they need are baking.
+    bool RefreshMaterials(DocView& v, bool wait);
+    bool MeshMapsPending(DocView& v);
+    // Runs an export once the materials are current: at once, or when the bake is done.
+    AiResult WhenMaterialsReady(DocView& v, std::function<AiResult(DocView&)> run);
+    void WhenMaterialsReady(DocView& v, const std::string& tag, std::function<void(DocView&)> run);
+    struct WaitingExport { u32 uid; std::string tag; std::function<void(DocView&)> run; };
+    std::vector<WaitingExport> waitingExports;
     // Mesh operators (Calques 3D > + Maillage): a paint layer holding a map computed from the model (world normal,
     // position, occlusion, curvature, edges, cavities, thickness, gradient, noise), or a material masked by it.
     // Generated once the mesh maps are baked (pending jobs, UpdateSmartMasks).
@@ -2121,9 +2147,15 @@ private:
     bool DrawMeshOperatorMenu(DocView& v);
     void DrawSmartMaskEditor(DocView& v, Id material);
     // Projected materials (Projection.cpp).
-    std::map<std::string, gpu::TexturePtr> projImages;  // source -> image
+    struct ProjectedImage {
+        gpu::TexturePtr texture;
+        std::filesystem::file_time_type time{};
+        u64 size = 0;
+        double checked = -1e9;
+    };
+    std::map<std::string, ProjectedImage> projImages;  // source -> image, read again when the file changes
     std::map<Id, std::string> projectionDone;          // layer surface -> settings it was generated with
-    gpu::Texture* ProjectionImage(const std::string& source);
+    gpu::Texture* ProjectionImage(const std::string& source, bool fresh = false);  // fresh: checks the file now
     Id AddProjectedMaterial(DocView& v, const std::string& source, const std::string& name);
     void UpdateProjections(DocView& v);
     void DrawProjectionEditor(DocView& v, Id material);
@@ -2298,10 +2330,31 @@ private:
         bool trim = false;
         float4 matte = {0, 0, 0, -1};
         std::function<void(std::string)> completed;
+        std::future<std::string> writing;  // cropped, encoded and written by a worker
     };
     std::vector<PendingExport> exports;
+    bool WritesPending() const;  // files still being written: the application stays open until they are done
+    bool Working();              // background work that needs frames
+    double lastInput = 0;        // last window message (idle: fewer frames)
+    // Automatic saves and recovery after a crash (Autosave.cpp).
+    struct Autosave { std::string file; u64 revision = 0; double since = 0; bool writing = false; };
+    std::map<u32, Autosave> autosaves;  // by document uid
+    struct RecoveredDocument { std::string file, path, name, time; };
+    std::vector<RecoveredDocument> recovered;
+    bool recoveryLater = false, quietSave = false;
+    std::string recoverySession;
+    int autosaveMinutes = 5;  // 0: off
+    double AutosaveInterval() const;  // seconds, 0: off
+    void RecoverDocuments();
+    std::string RecoverySession();
+    void FindRecovery();
+    void UpdateAutosave();
+    void DrawRecovery();
+    void EndAutosave();
+    int OnDeviceLost();
     struct PsdExportState {
         PsdExportJob job;
+        std::function<void(std::string)> completed;
         bool writing = false;
         std::atomic<bool> done{false};
         bool ok = false;
@@ -2309,6 +2362,7 @@ private:
     };
     std::shared_ptr<PsdExportState> psdExport;
     struct PendingSave {
+        bool quiet = false;  // automatic copy: no message
         std::string path;
         Json meta;
         std::vector<SurfaceBlob> blobs;
@@ -2536,6 +2590,7 @@ private:
     char newName[64] = "Sans titre";
     int newW = 1920, newH = 1080, newPrecision = 0, newMode = 0, newBackground = 0;
     std::optional<DocState> editBefore;  // undo snapshot while a widget is active
+    const Document* editBeforeDoc = nullptr;
     DocState frameBefore;                // properties panel state at frame start
     bool frameBeforeValid = false;
     NodeEditorState nodeEd;
@@ -2581,6 +2636,7 @@ private:
     void StartImageGeneration();
     void UpdateImageGeneration();  // provider, prompt and options from the Génération IA panel
     gpu::ReadbackPtr genRefReadback;
+    std::future<std::string> genRefEncoding;
     std::function<void(std::string)> genPendingLaunch;
     // Generative fill (GenFill.cpp)
     struct GenFillState {

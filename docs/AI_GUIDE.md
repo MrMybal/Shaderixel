@@ -5,7 +5,11 @@ checks the operation registry. Check `busy`, `phase` and `progress` even if
 `ready` is true. Read `paint3d.info` for the available embedded maps, source
 material, mask IDs, smart maps and ice profile. Import explicit PNGs or the
 single GLB slot with `paint3d.import_maps`. A standalone normal requires
-`normalConvention`. Use `paint3d.mask` for reversible PBR and optical adjustments,
+`normalConvention`. PNG (8 or 16 bits), JPG, TGA and BMP of any size are brought to
+the project resolution (see `notes`). Pass `replace=true` to give a linked map a new
+version: the layers stay and the corrections are applied again. Every operation on a
+document accepts `document`, the `id` listed by `document.list`, to work on a tab that
+is not shown. Use `paint3d.mask` for reversible PBR and optical adjustments,
 `paint3d.generator` for geometry-driven fill masks and `paint3d.mask_preview`
 for a private PNG. Do not infer thickness from missing vertex colors. For
 `paint3d.ice`, identify the RGBA data source and the uniform scale explicitly.

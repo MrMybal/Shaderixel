@@ -221,6 +221,10 @@ public:
     CommandContext& BeginFrame();
     void EndFrame();
     void WaitIdle();
+    // The adapter was reset or removed (driver restart, hang, GPU unplugged): nothing recorded from then on runs and
+    // the textures are gone. The app saves what it can and restarts.
+    bool Lost() const;
+    void SimulateLoss();  // tests
 
     TexturePtr CreateTexture(u32 w, u32 h, Format f, const char* debugName = nullptr, u32 usage = 0);
     BufferPtr CreateBuffer(CommandContext& ctx, const void* data, size_t size, const char* debugName = nullptr);
@@ -367,6 +371,7 @@ private:
     D3D12_CPU_DESCRIPTOR_HANDLE GpuHeapCpu(u32 i) const;
     D3D12_GPU_DESCRIPTOR_HANDLE GpuHeapGpu(u32 i) const;
     u32 AllocRing(u32 count);
+    void ReserveRing();  // submits what is recorded when the frame's descriptors run out
     D3D12_GPU_VIRTUAL_ADDRESS AllocUpload(size_t size, size_t align, void** cpu);
 
     ComPtr<IDXGIFactory6> factory;

@@ -46,7 +46,7 @@ struct MeshMaterialInfo {
     float3 emissive;
     std::string baseColorPath;      // texture file (absolute, or relative to the model)
     std::vector<u8> baseColorData;  // embedded texture (encoded image)
-    std::shared_ptr<const std::vector<u8>> normalData, metalRoughData;
+    std::shared_ptr<const std::vector<u8>> normalData, metalRoughData, occlusionData, emissiveData;
     bool packedOcclusion = false;
 };
 
@@ -76,6 +76,7 @@ struct MeshData {
     float3 srcCenter;
     float srcScale = 1.0f;
     bool hasUvs = true;  // false: loaded without texture coordinates (unwrap before painting)
+    std::vector<std::string> importNotes;  // what the file holds and the import leaves out (shown, not saved)
 };
 
 bool LoadObj(const std::string& path, MeshData& out, std::string* error);
@@ -86,6 +87,8 @@ bool LoadMesh(const std::string& path, MeshData& out, std::string* error);
 MeshData MakeSphere(int segments = 64, int rings = 32);
 MeshData MakeCube();
 MeshData MakePlane();
+// Merges vertices with the same position, normal and UV (loaders that write three per triangle).
+void WeldVertices(MeshData& m);
 // Center on the origin and scale to a unit radius (keeps painting brush sizes predictable).
 void NormalizeMesh(MeshData& m);
 // Several materials sharing the UV space (each one laid out over 0..1, or tiling): every material's UVs are

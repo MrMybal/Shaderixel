@@ -618,7 +618,7 @@ void App::RegisterSurfaceStudio() {
             if (!v->renderer.MeshPrepare(doc,*ctx,scene)) return AiResult::Fail("NotReady","Maillage en préparation");
             auto first=state.nextId;
             ApplySmartMaterial(*v,stack);
-            v->renderer.Prepare(doc,*ctx);UpdateProjections(*v);UpdateSmartMasks(*v);
+            v->renderer.Prepare(doc,*ctx);UpdateProjections(*v);UpdateSmartMasks(*v,true);
             std::set<Id> made;
             for (auto& l:doc.S().layers) if (l.material>=first) made.insert(l.material);
             for (auto id:made) result["materials"].Push(id);
@@ -655,7 +655,7 @@ void App::RegisterSurfaceStudio() {
         Schema({}),false,{},[this,active](const Json&,const std::string&) {
             auto* v=active();if (!v) return Bad("Projet Paint 3D requis");
             if (mapsBake.running) return AiResult::Fail("NotReady","Attendez la cuisson des cartes");
-            v->renderer.Prepare(*v->doc,*ctx);UpdateProjections(*v);UpdateSmartMasks(*v);
+            RefreshMaterials(*v,true);
             auto* tex=ChannelTexture(*v,PbrChannel::BaseColor);
             if (!tex) return Bad("Canal de couleur indisponible");
             auto color=ctx->ReadbackTexture(tex);
