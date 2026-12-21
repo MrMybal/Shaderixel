@@ -9,6 +9,7 @@ path ran. Everything received is printed.
 """
 import io
 import json
+import re
 import sys
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,12 +17,12 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
-STATE = {"input": None, "jobs": {}, "polls": {}}
+STATE = {"input": None, "jobs": {}, "polls": {}, "uploads": {}}
 
 
 def make_output(job):
-    if job.get("image") and STATE["input"] is not None:
-        img = ImageOps.invert(STATE["input"].convert("RGB"))
+    if job.get("image") in STATE["uploads"]:
+        img = ImageOps.invert(STATE["uploads"][job["image"]].convert("RGB"))
     else:
         w, h = job.get("size", (512, 512))
         img = Image.new("RGB", (w, h))
@@ -53,7 +54,10 @@ class Handler(BaseHTTPRequestHandler):
             end = body.rfind(b"IEND") + 8
             STATE["input"] = Image.open(io.BytesIO(body[start:end]))
             print(f"[mock] upload {STATE['input'].size}", flush=True)
-            return self.reply(200, {"name": "shaderixel_input.png", "subfolder": "", "type": "input"})
+            match = re.search(rb'filename="([^"]+)"', body)
+            name = match[1].decode("ascii") if match else "shaderixel_input.png"
+            STATE["uploads"][name] = STATE["input"]
+            return self.reply(200, {"name": name, "subfolder": "", "type": "input"})
         if self.path == "/prompt":
             wf = json.loads(body)["prompt"]
             job = {}
@@ -64,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
                     errors[nid] = {"class_type": ct, "errors": [{"message": "Value not in list", "details": "ckpt_name"}]}
                 if ct.startswith("CLIPTextEncode"):
                     job.setdefault("texts", []).append(inp.get("text"))
+                if ct == "VAEEncodeForInpaint":
+                    job["mask"] = inp["mask"]
                 if ct == "KSampler":
                     job["seed"], job["denoise"] = inp.get("seed"), inp.get("denoise")
                 if ct == "EmptyLatentImage":

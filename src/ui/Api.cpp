@@ -1,6 +1,7 @@
 // One index for the editor, MCP, CLI and plugin clients. Entries are routes
 // into the operation registry, never a second set of execution callbacks.
 #include "ui/App.h"
+#include "ai/Character.h"
 #include "ui/AiSchema.h"
 #include "core/AppPaths.h"
 #include "ui/Lang.h"
@@ -182,6 +183,26 @@ const char* App::AutomationPhase() const {
 }
 
 void App::RegisterApi() {
+    for (const auto& operation : character::Operations()) {
+        bridge.Register({operation.name,operation.description,operation.schema,true,{"photo","visibility","source","head","eyes"},
+            [this,name=operation.name](const Json& request,const std::string&) {
+                auto args=request;
+                if (name.ends_with("delight_photo_uv") && !args.Has("endpoint")) args["endpoint"]=aiSettings.comfyEndpoint;
+                auto job=std::async(std::launch::async,[name,args,service=aiSettings.modelHubService] {
+                    try { return AiResult::Ok(character::Run(name,args,service)); }
+                    catch (const std::exception& e) { return AiResult::Fail("CharacterError",e.what()); }
+                }).share();
+                AiResult pending;
+                pending.done=false;
+                pending.poll=[job](AiResult& result) {
+                    if (job.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
+                    auto ready=job.get();
+                    result=std::move(ready);
+                    return true;
+                };
+                return pending;
+            },{},true});
+    }
     using namespace ai;
     bridge.Register({"shaderixel.api_status",
         "Vérifie que le thread de l’éditeur répond avant un traitement par lot. Délai de 5 s via MCP et CLI.",

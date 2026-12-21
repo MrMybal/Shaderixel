@@ -192,6 +192,8 @@ following PowerShell commands list operations and read the active document:
 .\ShaderixelCli.exe invoke shaderixel.document_info
 ```
 
+[Character texture packs, UV photos and Unreal export (French)](sdk/examples/Paint3DBatch.md#personnages-et-packs-de-peau) · Run `ShaderixelCli.exe --headless list` without opening the editor.
+
 [Assistant and MCP guide (French)](docs/ASSISTANT_MCP.fr.md)
 
 ## Source, build and required libraries

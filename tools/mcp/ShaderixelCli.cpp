@@ -1,4 +1,5 @@
 #include "ai/McpPaths.h"
+#include "ai/Character.h"
 #include "ShaderixelMcpVersion.h"
 
 #include <cymcp/http.hpp>
@@ -121,6 +122,9 @@ Json Call(const Connection& connection, const Json& message) {
     request.headers["Content-Type"] = "application/json";
     if (!connection.token.empty()) request.headers["Authorization"] = "Bearer " + connection.token;
     request.body = message.dump();
+    const auto name = message.value("name", std::string());
+    if (name.starts_with("shaderixel.character.") || name.starts_with("character."))
+        request.timeout = std::chrono::minutes(50);
     const auto response = cymcp::HttpClient().perform(request);
     if (response.status == 401) throw Error("AuthenticationRequired", "The Shaderixel instance token is no longer valid");
     const auto value = cymcp::parse_json(response.body, request.max_response_bytes);
@@ -207,10 +211,11 @@ Json Download(const Connection& connection, std::string uri, const fs::path& des
 }
 
 void Help() {
-    std::cout << "ShaderixelCli [--instance PID | --connection PATH] COMMAND\n"
+    std::cout << "ShaderixelCli [--instance PID | --connection PATH | --headless] COMMAND\n"
                  "  help | version | instances\n"
                  "  list | describe NAME\n"
                  "  invoke NAME [JSON | @FILE | -]\n"
+                 "  --headless supports list, describe and invoke for character.* without an editor\n"
                  "  resources | read URI | grep TEXT [CURSOR]\n"
                  "  download URI PATH\n"
                  "Start the local MCP server from the AI Assistant panel or with Shaderixel.exe --mcp.\n";
@@ -227,11 +232,36 @@ Json Arguments(const char* value) {
     return cymcp::parse_json(Utf8(value));
 }
 
+Json Headless(const Json& request) {
+    auto name=request.value("name",std::string{});
+    if (name.starts_with("character.")) name="shaderixel."+name;
+    Json list=Json::array();
+    for (const auto& op:sx::character::Operations()) {
+        if (!name.empty() && name!=op.name) continue;
+        auto schema=Json::parse(op.schema.Dump(0));
+        Json info={{"name",op.name},{"description",op.description},{"inputSchema",schema},{"readOnly",false}};
+        if (request.at("method")=="describe") {
+            if (!name.empty()) return info;
+            list.push_back(info);
+        } else if (request.at("method")=="invoke" && name==op.name) {
+            const auto& input=request.at("arguments");
+            cymcp::validate(input,schema);
+            sx::Json args;
+            if (!sx::Json::Parse(input.dump(),args)) throw Error("InvalidArguments","Bad character parameters");
+            return Json::parse(sx::character::Run(name,args).Dump(0));
+        }
+    }
+    if (!list.empty()) return list;
+    throw Error("InvalidArguments","Use --headless list for supported character operations");
+}
+
 int Run(int argc, char** argv) {
     int index = 1;
     std::optional<unsigned long> pid;
     fs::path descriptor;
-    if (index + 1 < argc && std::string_view(argv[index]) == "--instance") {
+    const bool headless=index<argc && std::string_view(argv[index])=="--headless";
+    if (headless) ++index;
+    else if (index + 1 < argc && std::string_view(argv[index]) == "--instance") {
         const auto text = Utf8(argv[index + 1]);
         unsigned long value = 0;
         const auto decoded = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -248,6 +278,8 @@ int Run(int argc, char** argv) {
     const int count = argc - index;
     if ((command == "help" || command == "--help" || command == "-h") && count == 0) { Help(); return 0; }
     Json reply;
+    if (headless && command!="list" && command!="describe" && command!="invoke")
+        throw Error("InvalidArguments","Expected --headless list, describe or invoke");
     if (command == "version" && count == 0) {
         reply = {{"version", SX_APP_VERSION}, {"sdkVersion", cymcp::version}, {"sdkRevision", SX_CYMCP_REVISION}};
 #ifdef _WIN32
@@ -276,7 +308,7 @@ int Run(int argc, char** argv) {
         else if (command == "download" && count == 2) {
             reply = Download(ResolveInstance(pid, descriptor), Utf8(argv[index]), sx::Utf8Path(argv[index + 1]));
         } else throw Error("InvalidArguments", "See ShaderixelCli --help");
-        if (!request.is_null()) reply = Call(ResolveInstance(pid, descriptor), request);
+        if (!request.is_null()) reply = headless ? Headless(request) : Call(ResolveInstance(pid, descriptor), request);
     }
     std::cout << reply.dump() << '\n';
     return std::cout.good() ? 0 : 1;

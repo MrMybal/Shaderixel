@@ -76,6 +76,14 @@ int main() {
     check(Dictionary(base, "spec")["mode"].S() == "base" && !Dictionary(base, "values").Has("Paint") &&
           base.customCode == legacy.customCode, "base color preserves sampling and ignores coating palette");
     check(!ExportEffectGraphToUnreal(graph, "M_Test", "/Game/../Test", opt).error.empty(), "reject invalid package");
+    opt.mode = EGUnrealMode::SkinSSSWrinkles;
+    opt.subsurfaceProfile = "/Game/Test/SSS";
+    auto skin = run();
+    check(skin.error.empty() && Dictionary(skin, "spec")["regions"].Size()==8 &&
+          Dictionary(skin,"spec")["profile"].S()==opt.subsurfaceProfile && skin.customCode.empty(),
+          "parametric skin material independent of graph");
+    opt.mode = EGUnrealMode::SkinStylized;
+    check(Dictionary(run(),"spec")["mode"].S()=="skin_stylized","stylized skin");
     opt.instanceName = "m_test";
     check(!run().error.empty(), "reject parent and instance collision");
     check(graph.Serialize() == original, "export leaves source graph unchanged");

@@ -171,10 +171,11 @@ struct EGUnrealExport {
     std::set<int> usedInputs;
 };
 
-enum class EGUnrealMode { Translucent, BaseColor, Coating };
+enum class EGUnrealMode { Translucent, BaseColor, Coating, SkinSSSWrinkles, SkinStylized };
 struct EGUnrealOptions {
     EGUnrealMode mode = EGUnrealMode::Translucent;
     std::string instanceName;
+    std::string subsurfaceProfile;
     bool instanceOnly = false;  // transfer values to a compatible existing parent
     std::string textures[4], detailNormal;  // shared Unreal asset paths
     int width = 1024, height = 1024;

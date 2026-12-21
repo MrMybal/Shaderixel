@@ -1,0 +1,29 @@
+{
+  "name": "Character_Eye",
+  "family": "character",
+  "description": "Iris, limbe et sclère paramétriques.",
+  "dna": {
+    "calibration_uv": false,
+    "primary_color": [
+      0.22,
+      0.42,
+      0.58
+    ],
+    "secondary_color": [
+      0.62,
+      0.48,
+      0.24
+    ],
+    "limbal_ring": 0.45,
+    "pupil_scale": 0.32,
+    "radial_fibers": 0.8,
+    "scleral_veins": 0.15,
+    "stylized": false
+  },
+  "layers": [
+    {
+      "name": "Character_Eye",
+      "characterEffect": "Character_Eye"
+    }
+  ]
+}

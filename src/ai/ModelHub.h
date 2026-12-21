@@ -27,6 +27,8 @@ struct SubjectSource {
 };
 Result List(const std::string& service, const std::string& query, std::size_t offset = 0);
 Result Resolve(const std::string& service, const std::string& wanted);
+// A ComfyUI checkpoint must already be installed and visible to both services.
+Result CharacterCheckpoint(const std::string& service, const std::string& modelId);
 Result Subject(const std::string& service, const std::string& modelId, bool install,
                std::stop_token stop = {}, const SubjectSource& source = {});
 std::string Utf8(const std::filesystem::path& path);

@@ -222,6 +222,7 @@ void App::RegisterAiPaint3D() {
         Schema({{"mesh", Enum({"sphere", "cube", "plane", "file"})}, {"path", T("string")}, {"name", T("string")},
                 {"resolution", Range("integer", 1024, 4096)}, {"autoUv", T("boolean")}, {"perTile", T("boolean")},
                 {"preserveUvs", T("boolean", "Fichier avec UV répétées. Conserve les UV sans générer d’atlas UDIM ni de tuiles par matériau.")},
+                {"canonicalCharacter", T("boolean", "Quatre matériaux Head, Body, Eyes, Mouth ou UDIM 1001 à 1004. Résolution par tuile.")},
                 {"tileResolutions", T("string")}, {"channels", T("array")}, {"basePreset", Range("integer", 0, 4096)}}),
         true, {"path"}, [this](const Json& p, const std::string&) {
             const auto mesh = p["mesh"].S("sphere");
@@ -242,6 +243,12 @@ void App::RegisterAiPaint3D() {
             options.autoUv = p["autoUv"].B();
             options.resolutionPerTile = p["perTile"].B();
             options.tileResolutions = p["tileResolutions"].S();
+            if (p["canonicalCharacter"].B()) {
+                if (mesh!="file" || options.autoUv || p["preserveUvs"].B() || !options.tileResolutions.empty())
+                    return AiResult::Fail("InvalidParameters", "Le personnage exige un fichier UV et quatre tuiles de même taille");
+                options.tileMode = 4;
+                options.resolutionPerTile = true;
+            }
             if (p["preserveUvs"].B()) {
                 if (mesh != "file" || options.autoUv || options.resolutionPerTile || !options.tileResolutions.empty())
                     return AiResult::Fail("InvalidParameters", "preserveUvs requiert un fichier sans autoUv, perTile ni tileResolutions");

@@ -1,0 +1,36 @@
+{
+  "name": "Character_Skin_Realistic",
+  "family": "character",
+  "description": "Peau, pores, pigmentation et plis de repos.",
+  "dna": {
+    "calibration_uv": false,
+    "melanin": 0.35,
+    "hemoglobin": 0.3,
+    "age": 0.2,
+    "freckles": 0.05,
+    "pore_scale": 1,
+    "pore_depth": 0.5,
+    "oiliness_tzone": 0.35,
+    "subsurface_mask": 1,
+    "primary_color": [
+      0.22,
+      0.42,
+      0.58
+    ],
+    "secondary_color": [
+      0.62,
+      0.48,
+      0.24
+    ],
+    "limbal_ring": 0.45,
+    "pupil_scale": 0.32,
+    "radial_fibers": 0.8,
+    "scleral_veins": 0.15
+  },
+  "layers": [
+    {
+      "name": "Character_Skin_Realistic",
+      "characterEffect": "Character_Skin_Realistic"
+    }
+  ]
+}

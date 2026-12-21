@@ -2,6 +2,108 @@
 
 Le script `paint3d_batch.py` utilise Python 3 et sa bibliothèque standard. Il lit les reçus CyInstaller, vérifie la capacité `paint3dBatch` du CLI et lance le Shaderixel installé dans un processus masqué avec un profil temporaire. Chaque appel cible son PID. L’éditeur interactif et ses documents restent indépendants. Les traitements GPU nécessitent une session graphique.
 
+## Personnages et packs de peau
+
+Les quatre opérations `shaderixel.character.*` acceptent les mêmes paramètres dans le registre MCP de l’éditeur et dans `ShaderixelCli --headless`. La seconde forme exécute les calculs sur le CPU, sans éditeur, fenêtre ni serveur MCP. Le registre de l’éditeur utilise les droits de modification et d’accès aux fichiers. Choisissez un dossier de sortie absolu et inexistant pour chaque opération. Le pack apparaît une fois toutes les écritures terminées.
+
+```powershell
+$cli = '.\ShaderixelCli.exe'
+& $cli --headless list
+& $cli --headless describe shaderixel.character.generate_skin
+
+@{ output='D:/Rendus/Ada/Base'; resolution=2048; style='realistic'
+   dna=@{seed=28; skin=@{melanin=0.46; hemoglobin=0.37; poreDepth=0.52}
+         eyes=@{irisPrimary=@(0.21,0.42,0.58); pupilScale=0.34}} } |
+  ConvertTo-Json -Depth 6 | & $cli --headless invoke shaderixel.character.generate_skin -
+
+@{ output='D:/Rendus/Ada/Yeux'; resolution=2048; style='stylized'
+   dna=@{primary_color=@(0.2,0.38,0.4); limbal_ring=0.65; radial_fibers=0.75} } |
+  ConvertTo-Json -Depth 6 | & $cli --headless invoke shaderixel.character.generate_iris -
+
+@{ output='D:/Rendus/Ada/Final'; source='D:/Rendus/Ada/Base'; eyes='D:/Rendus/Ada/Yeux'
+   unrealFolder='/Game/Personnages/Ada'; profile='skin_sss_wrinkles' } |
+  ConvertTo-Json | & $cli --headless invoke shaderixel.character.export_cychar_textures -
+```
+
+`generate_skin` produit quatre tuiles carrées de 2048, 4096 ou 8192 pixels. Pour les aperçus, indiquez 128, 256, 512 ou 1024. Les couleurs DNA sont des triplets RVB linéaires. Les noms plats des effets Slang et les paramètres de matériau `dna.skin` et `dna.eyes` de CyDNA sont acceptés. Chaque paramètre se fournit une seule fois. La graine des effets va de 0 à 65535. L’entrée attend des valeurs JSON. L’application appelante lit le binaire `.cydna` avec le codec CyDNA.
+
+- `style` accepte `realistic` et `stylized`. En son absence, `skin.styleMode` sélectionne le mode réaliste (0), stylisé (1 ou 2) ou un mélange (3, piloté par `skin.stylizeBlend`).
+- Les UV locales ont leur origine en haut à gauche. Par défaut, le visage et l’iris sont centrés. Activez `dna.calibration_uv` pour les sphères de `cydna_calibration_humanoid_v1` dont l’avant est sur la couture U=0/1. Pour un autre dépliage, adaptez les coordonnées de `ChUv` dans `shaders/character.hlsli` et recompilez le CLI.
+- `export_cychar_textures` assemble le dossier `source` et les éventuels remplacements `head` et `eyes`. Les dossiers doivent avoir la même résolution et le même dépliage. Chaque opération renvoie le chemin `manifest`, le nombre `tiles` et la résolution.
+
+### Photo UV et ComfyUI
+
+Dans **Génération IA**, sélectionnez **ComfyUI (local)** puis **Photo UV vers peau PBR canonique**. Le parcours utilise son propre graphe. Le même traitement s’exécute en ligne de commande.
+
+```powershell
+@{ output='D:/Rendus/Ada/Tete'; photo='D:/Sources/Visage.png'; visibility='D:/Sources/Visibilite.png'
+   checkpoint='mon_modele.safetensors'; endpoint='http://127.0.0.1:8188'; stylize=$false } |
+  ConvertTo-Json | & $cli --headless invoke shaderixel.character.delight_photo_uv -
+```
+
+Fournissez un checkpoint ComfyUI déjà installé ou le `modelId` d’un fichier local prêt dans CyModelHub et visible sous le même nom dans ComfyUI. Shaderixel ne lance aucune installation. Les deux PNG 8 bits doivent être carrés, de même taille, entre 64 et 8192 pixels, et divisibles par huit. Le masque indique en blanc les zones visibles et en noir les zones à compléter.
+
+Shaderixel utilise l’alpha comme masque d’inpainting, réinjecte les pixels visibles, atténue les écarts d’éclairage et les reflets puis lance la passe de dé-éclairage image à image. `stylize` ajoute une passe à faible force. Les cartes de relief, cavité et diffusion combinent les variations locales de l’albédo et les paramètres procéduraux. Le résultat dépend du checkpoint et de la mémoire disponible dans ComfyUI. Vérifiez le placement des traits et des marques sur le modèle. Ajoutez `head='D:/Rendus/Ada/Tete'` à l’assemblage pour remplacer la tête procédurale.
+
+### Contrat de textures et Unreal
+
+Le manifeste JSON `textures.cychar` utilise le format d’échange Shaderixel `shaderixel.cychar.textures.v1`. Il décrit les textures uniquement. La compatibilité avec le lecteur final de CyCharStudio reste à confirmer. Chaque entrée de `tiles` contient `udim`, `name`, `style` et `maps`. Les chemins sont relatifs au dossier du manifeste.
+
+| Carte PNG 8 bits | Interprétation |
+| --- | --- |
+| Albedo | RGB sRGB |
+| Normal | Normale tangente DirectX linéaire |
+| ORM | Occlusion, rugosité, métal, linéaires |
+| Cavity, Roughness, Height, SSS | Niveaux de gris linéaires. SSS représente le masque d’épaisseur |
+| CompressionNormal, StretchNormal | Normales de détail DirectX de la tête |
+| CompressionCR, StretchCR | R cavité, G biais de rugosité centré sur 0,5, B réservé |
+
+Les deux premières textures RGBA correspondent aux huit régions standard de `cykine::WrinkleRegionWeights`. Les régions supplémentaires propres au rig sont laissées à l’application.
+
+| Carte | R | G | B | A |
+| --- | --- | --- | --- | --- |
+| Regions0 | Front | Glabelle | Patte d’oie gauche | Patte d’oie droite |
+| Regions1 | Sillon gauche | Sillon droit | Cou | Lèvres |
+| CyDNARegions1 | Sillon gauche | Sillon droit | Lèvres | Cou |
+
+Utilisez `WrinkleRegionWeights` avec CyKine et `GpuDnaWrinkleWeights` avec CyDNA. Les tableaux associent chaque indice à sa carte, son canal et son paramètre Unreal. La gauche et la droite sont celles du sujet.
+
+Exécutez `Skin.py` depuis le dossier du pack dans Unreal Editor avec Python activé. Choisissez un `unrealFolder` distinct par personnage. Le script importe les textures de tête, crée le parent et son instance. `skin_sss_wrinkles` utilise le modèle Subsurface Profile. `subsurfaceProfile` accepte un chemin d’asset optionnel. Pilotez les scalaires `Wrinkle_*` avec les courbes FACS, de 0 à 1 en compression et de 0 à −1 en étirement. `skin_stylized` expose la teinte chaude et la douceur des reflets. L’opération éditeur `shaderixel.effect_graph_unreal` réutilise ces profils avec les textures `T_Head_*` déjà présentes dans le dossier Unreal.
+
+### Peinture et corrections par tuile
+
+Dans Paint 3D, choisissez le mode **Personnage 1001–1004**. Le maillage doit fournir les quatre UDIM ou quatre matériaux nommés Head, Body, Eyes et Mouth, éventuellement préfixés de leur numéro et d’un souligné. Les UV locales identiques sont acceptées entre matériaux. L’option `canonicalCharacter` fixe la résolution par tuile et active la limitation du pinceau. Les matériaux intelligents `Character_Skin_Realistic`, `Character_Skin_Stylized` et `Character_Eye` exposent leurs paramètres dans le panneau Matériaux. Le canal utilisateur 0 reçoit SSS s’il est activé.
+
+Exemple de fichier `paint3d.json` pour le worker GPU.
+
+```json
+[{
+  "id": "Ada",
+  "source": "D:/Sources/Ada.glb",
+  "canonicalCharacter": true,
+  "resolution": 2048,
+  "channels": ["base_color","normal","occlusion","roughness","metallic","height"],
+  "steps": [
+    {"op":"maps","params":{"characterPack":"D:/Rendus/Ada/Final","characterMask":"Regions0"}},
+    {"op":"mask","params":{"name":"Front","udim":1001,"channel":"r","delta":0.08,"blur":4}}
+  ],
+  "textures": {"gltf":{"atlas":false,"format":"png8","size":"native"}}
+}]
+```
+
+Pour générer directement sur le maillage, remplacez les deux étapes par `{"op":"smart_material","params":{"name":"Character_Skin_Stylized","dna":{"cheek_blush":0.45}}}`. L’import de cartes sources modifiables conserve les limites de Paint 3D, soit 4096 pixels et 32 Mio par atlas PNG, donc 1024 ou 2048 pixels par tuile. `characterMask` accepte `SSS` (par défaut), `Regions0` ou `Regions1`. Utilisez `udim` dans chaque correction pour limiter le canal et le flou à sa tuile.
+
+### Vérification hors ligne
+
+Pour les tests de packs, configurez le projet avec `SX_BUILD_PROJECT_TESTS=ON` et un interpréteur `Python3_EXECUTABLE` disposant de Pillow. Une fois le CLI compilé, lancez `ctest --test-dir build/character -R shaderixel_character --output-on-failure` en remplaçant le dossier par votre répertoire de compilation. Le test démarre un serveur ComfyUI simulé sur une adresse locale temporaire. Si `slangc` est présent dans le SDK Slang, le second test compile les trois générateurs en DXIL et en SPIR-V.
+
+Sous Windows, avec les deux éditeurs compilés et une session graphique, vérifiez aussi l’isolation des masques sur quatre matériaux partageant les mêmes UV.
+
+```powershell
+python -B tools/mcp/test_character_paint.py build/character
+python -B tools/mcp/test_character_paint.py build/character --vulkan
+```
+
 ## Atelier de surfaces et vision locale
 
 Vérifiez `paint3dStudio=1` avec le CLI. Une étape `reference` écrit son profil et le rend accessible aux étapes `studio` du même job. Pour partager une identité entre jobs, remplacez `"profile":"reference"` par le même objet `profile` issu du premier résultat. Ajustez `detailCm`, `variation`, `metallic` et `roughness` si nécessaire.

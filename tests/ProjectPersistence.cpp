@@ -173,6 +173,32 @@ void TestPartialGltf(const std::filesystem::path& dir) {
     Check(PackUdims(result) && result.udims == std::vector<u16>{1001, 1002}, "repaired faces overlap authored UVs");
 }
 
+void TestCharacterTiles() {
+    using namespace sx;
+    MeshData m;
+    for (auto name : {"1003_Eyes","Mouth","Head","1002_Body"}) {
+        MeshMaterialInfo info; info.name=name; m.materials.push_back(info);
+    }
+    m.vertices.resize(3);
+    m.vertices[0].uv={0,0}; m.vertices[1].uv={1,0}; m.vertices[2].uv={0,1};
+    m.triMaterial={0,1,2,3};
+    for (int k=0;k<4;++k) m.indices.insert(m.indices.end(),{0,1,2});
+    auto bad=m;
+    bad.materials[0].name="Body";
+    Check(!PackUdims(bad,nullptr,true),"duplicate zone must fail");
+    Check(PackUdims(m,nullptr,true) && m.udims==std::vector<u16>{1001,1002,1003,1004}
+          && m.udimMaterials==std::vector<u16>{2,3,0,1} && m.vertices.size()==12,"isolated canonical slots");
+    const auto restored=UdimUvs(m);
+    for (int k=0;k<4;++k)
+        Check(restored[m.indices[3*k]].x==float((k+2)%4),"UDIM roundtrip");
+    MeshData native;
+    native.vertices=m.vertices; native.indices=m.indices;
+    for (size_t i=0;i<restored.size();++i) native.vertices[i].uv=restored[i];
+    Check(PackUdims(native,nullptr,true) && native.udims==m.udims,"native canonical UDIMs");
+    for (size_t i=0;i<m.vertices.size();++i)
+        Check(native.vertices[i].uv==m.vertices[i].uv,"same atlas, regardless of material order");
+}
+
 // Matches the unshared vertices from an FBX import. In v2 the base64 fields alone
 // would take 288 MB, exceeding the previous 256 MiB metadata limit.
 void TestLargeMesh(const std::filesystem::path& dir) {
@@ -210,6 +236,7 @@ int main(int argc, char** argv) {
         Check(std::filesystem::create_directory(dir), "test directory already exists");
         TestRevisions();
         TestSmallUvFaces();
+        TestCharacterTiles();
         TestContainers(dir);
         TestPartialGltf(dir);
         if (argc == 2 && std::string_view(argv[1]) == "--large-mesh") TestLargeMesh(dir);

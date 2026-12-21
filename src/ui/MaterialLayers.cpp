@@ -502,7 +502,18 @@ void App::DrawMaterialPanel() {
             for (auto& l : d.S().layers) if (l.material == materialSel) l.opacity = opacity / 100.0f;
             changed = true;
         }
-        for (PbrChannel c : kMatChannels) {
+        if (any->effect.effectId.starts_with("Character_")) {
+            if (EffectParamsUI(any->effect, "characterDNA", "DNA")) {
+                auto def = Effects().Find(any->effect.effectId);
+                for (auto& layer : d.S().layers) {
+                    if (!def || layer.material!=materialSel || layer.effect.effectId!=def->id) continue;
+                    for (size_t i=0; i<def->params.size(); ++i)
+                        if (def->params[i].group=="DNA" && i<any->effect.params.size() && i<layer.effect.params.size())
+                            layer.effect.params[i]=any->effect.params[i];
+                }
+                changed = true;
+            }
+        } else for (PbrChannel c : kMatChannels) {
             ImGui::PushID((int)c);
             Layer* l = MaterialChannelLayer(d, materialSel, c);
             bool on = l != nullptr;

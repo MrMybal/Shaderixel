@@ -60,12 +60,17 @@ void App::NewPaint3DProject() {
     // UDIM layouts (UVs over several 0..1 tiles): each tile becomes a cell of the texture.
     const bool preserveUvs = P.mesh == 3 && !P.autoUv && P.tileMode == 3;
     if (preserveUvs && !mesh.hasUvs) { Status("Le maillage ne contient pas d’UV à conserver."); return; }
-    const bool udim = !preserveUvs && !(P.autoUv || !mesh.hasUvs) && PackUdims(mesh);
+    const bool character = P.mesh == 3 && !P.autoUv && P.tileMode == 4;
+    const bool udim = !preserveUvs && !(P.autoUv || !mesh.hasUvs) && PackUdims(mesh, nullptr, character);
+    if (character && !udim) {
+        Status("Personnage invalide. Utilisez quatre slots Head, Body, Eyes, Mouth ou quatre UDIM 1001 à 1004 sans chevauchement.");
+        return;
+    }
     const int materialMode = P.resolutionPerTile && P.tileMode == 0 ? 1 : P.tileMode;
     const bool tiled = !preserveUvs && !udim && !(P.autoUv || !mesh.hasUvs) && materialMode != 2 && TileMaterialUvs(mesh, res, materialMode);
-    if (P.resolutionPerTile && P.mesh == 3 && !P.autoUv && !preserveUvs) {
+    if ((character || P.resolutionPerTile) && P.mesh == 3 && !P.autoUv && !preserveUvs) {
         std::string error;
-        if (!SizeTextureTiles(mesh, tileSize, P.tileResolutions, res, error)) { P.open = true; Status(error); return; }
+        if (!SizeTextureTiles(mesh, tileSize, character ? "" : P.tileResolutions, res, error)) { P.open = true; Status(error); return; }
         // Four RGBA32F geometry textures are allocated together by the 3D viewport, before the paint layers.
         const u64 budget = gpu::Dev().VideoMemoryBudget(), used = gpu::Dev().VideoMemoryUsage();
         if (res > tileSize && budget && (u64)res * res * 64 > budget - std::min(budget, used)) {
@@ -93,6 +98,7 @@ void App::NewPaint3DProject() {
     d.pbrChannels |= 1u;  // base color always
     d.exportTemplate = P.exportTemplate;
     AttachMesh(*v, std::move(mesh));
+    if (character) brush3D.limitMaterial = true;
     CreatePbrChannels(*v, true);
     // Base material (full mask) + an empty paint layer on top.
     AddMaterialLayer(*v, std::clamp(P.basePreset, 0, MaterialPresetCount() - 1));
@@ -1439,14 +1445,14 @@ void App::DrawPaint3DNewDialog() {
         ui::HelpTooltip("Pour les modèles sans UV ou aux UV superposées. Réglages fins ensuite : Vue 3D > UV automatiques.");
         ImGui::BeginDisabled(P.autoUv);
         ImGui::SetNextItemWidth(300 * dpi);
-        ImGui::Combo("Matériaux multiples", &P.tileMode, "Auto : une tuile par matériau si leurs UV se chevauchent\0Une tuile par matériau\0Garder les UV du modèle\0UV répétées (sans atlas UDIM)\0");
+        ImGui::Combo("Matériaux multiples", &P.tileMode, "Auto : une tuile par matériau si leurs UV se chevauchent\0Une tuile par matériau\0Garder les UV du modèle\0UV répétées (sans atlas UDIM)\0Personnage 1001–1004 (résolution par tuile)\0");
         ui::HelpTooltip("Un modèle à plusieurs matériaux (chacun avec ses UV de 0 à 1) : chaque matériau reçoit sa propre\n"
                         "zone de la texture, et l'export écrit un jeu de textures par matériau (Modèle_Matériau_BaseColor.png...).");
         ImGui::EndDisabled();
     }
     ImGui::SeparatorText("Texture");
     ImGui::Combo("Résolution", &P.resolution, "1024 x 1024\0" "2048 x 2048\0" "4096 x 4096\0");
-    if (P.mesh == 3 && !P.autoUv && P.tileMode != 3) {
+    if (P.mesh == 3 && !P.autoUv && P.tileMode < 3) {
         ImGui::Checkbox("Résolution native par tuile ou matériau", &P.resolutionPerTile);
         if (P.resolutionPerTile) {
             ImGui::InputTextMultiline("Résolutions individuelles", &P.tileResolutions, ImVec2(250*dpi, 60*dpi));

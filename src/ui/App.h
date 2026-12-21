@@ -1742,7 +1742,7 @@ private:
         bool autoUv = false;  // xatlas UVs at creation (meshes without usable UVs)
         bool resolutionPerTile = false;
         std::string tileResolutions; // optional "UDIM or material name = pixel size", one per line
-        int tileMode = 0;     // 0 split overlaps, 1 split all, 2 keep material UVs, 3 skip all packing including UDIM
+        int tileMode = 0;     // 0 split overlaps, 1 split all, 2 keep material UVs, 3 skip packing, 4 canonical character
         bool skipPaintLayer = false;  // no "Peinture 1" (the caller adds its layers first)
     } p3dNew;
     struct {

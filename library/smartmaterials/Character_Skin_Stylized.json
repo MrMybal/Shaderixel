@@ -1,0 +1,46 @@
+{
+  "name": "Character_Skin_Stylized",
+  "family": "character",
+  "description": "Peau stylisée cinéma, teintes et reflets doux.",
+  "dna": {
+    "calibration_uv": false,
+    "base_tone": [
+      0.82,
+      0.64,
+      0.54
+    ],
+    "warm_sss_tint": [
+      0.92,
+      0.38,
+      0.26
+    ],
+    "ao_tint": [
+      0.42,
+      0.25,
+      0.22
+    ],
+    "brush_variation": 0.25,
+    "cheek_blush": 0.2,
+    "specular_softness": 0.55,
+    "primary_color": [
+      0.22,
+      0.42,
+      0.58
+    ],
+    "secondary_color": [
+      0.62,
+      0.48,
+      0.24
+    ],
+    "limbal_ring": 0.45,
+    "pupil_scale": 0.32,
+    "radial_fibers": 0.8,
+    "scleral_veins": 0.15
+  },
+  "layers": [
+    {
+      "name": "Character_Skin_Stylized",
+      "characterEffect": "Character_Skin_Stylized"
+    }
+  ]
+}

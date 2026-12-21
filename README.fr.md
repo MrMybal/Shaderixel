@@ -203,6 +203,8 @@ document actif :
 .\ShaderixelCli.exe invoke shaderixel.document_info
 ```
 
+[Packs personnages, photo UV et export Unreal](sdk/examples/Paint3DBatch.md#personnages-et-packs-de-peau) · `ShaderixelCli.exe --headless list` fonctionne sans éditeur ouvert.
+
 [Guide de l’assistant, du CLI et de MCP](docs/ASSISTANT_MCP.fr.md)
 
 ## Sources, compilation et bibliothèques nécessaires

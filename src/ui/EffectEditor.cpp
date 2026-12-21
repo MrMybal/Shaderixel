@@ -350,10 +350,14 @@ std::string UnrealEffectDialog(HWND owner, float scale, Document& doc, Renderer&
     mode("Translucide non éclairé", EGUnrealMode::Translucent);
     mode("PBR opaque · Couleur de base", EGUnrealMode::BaseColor);
     mode("PBR opaque · Revêtement", EGUnrealMode::Coating);
+    mode("Peau · SSS et rides", EGUnrealMode::SkinSSSWrinkles);
+    mode("Peau · Stylisée", EGUnrealMode::SkinStylized);
+    const bool skin = opt.mode==EGUnrealMode::SkinSSSWrinkles || opt.mode==EGUnrealMode::SkinStylized;
     const bool lit = opt.mode != EGUnrealMode::Translucent;
     const bool coating = opt.mode == EGUnrealMode::Coating;
-    if (!lit) opt.instanceOnly = false;
+    if (!lit || skin) opt.instanceOnly = false;
     if (coating) ImGui::TextWrapped("R = usure, G = dépôt, B = grain. VertexWear module l'usure avec le rouge des sommets.");
+    else if (skin) ImGui::TextWrapped("Utilise les textures T_Head_* du dossier Unreal et remplace le graphe par le profil de peau.");
     else if (lit) ImGui::TextWrapped("Le RGB du graphe pilote la couleur de base. L'alpha est ignoré.");
     ImGui::Separator();
     ImGui::PushItemWidth(350 * scale);
@@ -373,11 +377,12 @@ std::string UnrealEffectDialog(HWND owner, float scale, Document& doc, Renderer&
                 ImGui::EndCombo();
             }
         }
-        ImGui::Checkbox("Transférer uniquement les valeurs vers un parent existant", &opt.instanceOnly);
+        if (!skin) ImGui::Checkbox("Transférer uniquement les valeurs vers un parent existant", &opt.instanceOnly);
+        if (opt.mode==EGUnrealMode::SkinSSSWrinkles) ImGui::InputText("Subsurface Profile", &opt.subsurfaceProfile);
     }
     if (opt.instanceOnly) {
         ImGui::TextWrapped("Seule l'instance nommée sera créée ou actualisée. Le parent doit exposer les mêmes paramètres.");
-    } else if (lit || !dlg.inputs.empty()) {
+    } else if (!skin && (lit || !dlg.inputs.empty())) {
         ImGui::SeparatorText("Textures partagées");
         ImGui::TextWrapped("Chemins d'assets Unreal. Laisser vide pour utiliser les textures par défaut du moteur.");
         if (coating && !dlg.inputs.empty()) ImGui::TextWrapped("Masques linéaires, compression Masks, répétition Wrap sur U et V.");
@@ -404,7 +409,7 @@ std::string UnrealEffectDialog(HWND owner, float scale, Document& doc, Renderer&
                     out.close();
                     return out.good();
                 };
-                if (!write(path, ex.python) || (!opt.instanceOnly && !write(path + ".hlsl", ex.customCode))) {
+                if (!write(path, ex.python) || (!opt.instanceOnly && !skin && !write(path + ".hlsl", ex.customCode))) {
                     dlg.error = "Échec de l'écriture du script ou du HLSL.";
                 } else {
                     status = "Script Unreal exporté : " + path;

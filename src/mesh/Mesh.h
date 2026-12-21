@@ -95,7 +95,9 @@ void NormalizeMesh(MeshData& m);
 bool TileMaterialUvs(MeshData& m, u32 resolution, int mode, std::vector<u32>* sourceVertex = nullptr);
 // UDIM layouts (UVs over several 0..1 tiles, U in 0..10, every triangle inside one tile): the tiles are
 // packed into cells of the texture (vertices shared by two tiles split). Returns true when the UVs were moved.
-bool PackUdims(MeshData& m, std::vector<u32>* sourceVertex = nullptr);
+// Character mode accepts either four named local-UV slots or four native
+// UDIMs. Cells are always Head / Body / Eyes / Mouth, in that order.
+bool PackUdims(MeshData& m, std::vector<u32>* sourceVertex = nullptr, bool character = false);
 // UVs of the vertices back in UDIM space (the packed UVs when the mesh has no UDIM layout).
 std::vector<float2> UdimUvs(const MeshData& m);
 // Cell of the UDIM layout holding a UV of the packed texture (-1: none).

@@ -70,6 +70,7 @@ bool CodeModeAvailable() {
 std::string DomainName(const std::string& operation) {
     if (!operation.starts_with("shaderixel.")) return operation;
     auto name = operation.substr(std::string_view("shaderixel.").size());
+    if (name.starts_with("character.")) return name;
     if (name == "render") return "render.image";
     if (name == "documents") return "document.list";
     if (name == "effects_list") return "effect.list";

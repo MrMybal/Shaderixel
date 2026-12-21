@@ -90,7 +90,7 @@ def installation():
 
 class Worker:
     """A private PID and state directory. No fallback to the current editor."""
-    def __init__(self, app, profile):
+    def __init__(self, app, profile, *, vulkan=False):
         self.cli = app/'ShaderixelCli.exe'
         self.state = profile/'state'
         self.env = dict(os.environ, SHADERIXEL_BATCH_PROFILE=str(profile),
@@ -99,7 +99,8 @@ class Worker:
         (profile/'config').mkdir()
         settings = {'updates': {'checkAtStartup': False}, 'ai': {'mcpProfile':'free'}}
         (profile/'config'/'shaderixel_settings.json').write_text(json.dumps(settings),encoding='utf-8')
-        self.process = subprocess.Popen([str(app/'Shaderixel.exe'),'--mcp'],cwd=profile,env=self.env)
+        executable = 'ShaderixelVk.exe' if vulkan else 'Shaderixel.exe'
+        self.process = subprocess.Popen([str(app/executable),'--mcp'],cwd=profile,env=self.env)
         self.descriptor = self.state/f'instance-{self.process.pid}.json'
 
     def close(self):
@@ -166,6 +167,10 @@ class Worker:
                        preserveUvs=job.get('preserveUvs',True))
         if job.get('autoUv'):
             options.update(autoUv=True,preserveUvs=False)
+        if job.get('canonicalCharacter'):
+            if job.get('preserveUvs') or job.get('autoUv'):
+                raise ValueError('canonicalCharacter requires four equal UV tiles')
+            options.update(canonicalCharacter=True,preserveUvs=False)
         if 'channels' in job:
             options['channels']=job['channels']
         call('paint3d.new',**options)

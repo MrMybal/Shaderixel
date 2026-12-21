@@ -162,7 +162,8 @@ Response Http(const std::string& method, const std::string& url, const std::vect
     uc.lpszExtraInfo = extra;
     uc.dwExtraInfoLength = 4096;
     if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc)) { r.error = "URL invalide"; return r; }
-    HINTERNET ses = WinHttpOpen(L"Shaderixel/0.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    const bool loopback = std::wstring_view(host)==L"127.0.0.1";
+    HINTERNET ses = WinHttpOpen(L"Shaderixel/0.1", loopback ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) { r.error = "WinHttpOpen"; return r; }
     WinHttpSetTimeouts(ses, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
     HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
@@ -174,6 +175,13 @@ Response Http(const std::string& method, const std::string& url, const std::vect
         r.error = "connexion impossible";
         if (con) WinHttpCloseHandle(con);
         WinHttpCloseHandle(ses);
+        return r;
+    }
+    // Do not forward local ComfyUI uploads to a redirect target.
+    DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    if (loopback && !WinHttpSetOption(req,WINHTTP_OPTION_REDIRECT_POLICY,&redirects,sizeof(redirects))) {
+        r.error = "Redirection locale impossible à désactiver";
+        WinHttpCloseHandle(req); WinHttpCloseHandle(con); WinHttpCloseHandle(ses);
         return r;
     }
     std::wstring hdr;

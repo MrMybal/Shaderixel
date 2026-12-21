@@ -75,7 +75,11 @@ Json BuiltinWorkflow(const Job& job, bool img2img) {
         Json load = Node("LoadImage", "Image");
         load["inputs"]["image"] = "input.png";
         w["4"] = load;
-        Json enc = Node("VAEEncode", "Encode");
+        Json enc = Node(job.inpaint ? "VAEEncodeForInpaint" : "VAEEncode", "Encode");
+        if (job.inpaint) {
+            enc["inputs"]["mask"] = Link("4",1);
+            enc["inputs"]["grow_mask_by"] = 6;
+        }
         enc["inputs"]["pixels"] = Link("4", 0);
         enc["inputs"]["vae"] = Link("1", 2);
         w["5"] = enc;
@@ -172,7 +176,7 @@ bool Run(const Job& job, std::vector<u8>& png, std::string& error, const std::fu
         say("Envoi de l'image...");
         std::string boundary = "----ShaderixelComfy" + net::RandomToken(8);
         std::string body;
-        body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"image\"; filename=\"shaderixel_input.png\"\r\nContent-Type: image/png\r\n\r\n";
+        body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"image\"; filename=\"shaderixel_" + net::RandomToken(12) + ".png\"\r\nContent-Type: image/png\r\n\r\n";
         body.append((const char*)job.inputPng.data(), job.inputPng.size());
         body += "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n";
         body += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"type\"\r\n\r\ninput\r\n";
@@ -182,6 +186,7 @@ bool Run(const Job& job, std::vector<u8>& png, std::string& error, const std::fu
         if (!r.error.empty()) { error = "ComfyUI injoignable (" + ep + ") : " + r.error; return false; }
         if (r.status != 200 || !Json::Parse(r.body, j)) { error = "envoi de l'image refusé (HTTP " + std::to_string(r.status) + ")"; return false; }
         uploaded = j["name"].S("");
+        if (uploaded.empty()) { error = "ComfyUI ne renvoie pas le nom de l’image"; return false; }
         if (!j["subfolder"].S("").empty()) uploaded = j["subfolder"].S("") + "/" + uploaded;
     }
     std::mt19937_64 rng(std::random_device{}());

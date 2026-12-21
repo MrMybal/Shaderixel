@@ -25,6 +25,7 @@ struct Job {
     int width = 1024, height = 1024;
     int steps = 25;            // built-in graph only
     float denoise = 0.6f;      // built-in image-to-image only
+    bool inpaint = false;       // RGBA alpha = visibility, LoadImage MASK = 1 - alpha
     std::vector<u8> inputPng;  // optional input image (LoadImage / image-to-image)
 };
 

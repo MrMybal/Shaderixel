@@ -643,6 +643,45 @@ void App::DrawImageGenPanel() {
         ImGui::TextColored(has ? ImVec4(0.45f, 0.9f, 0.55f, 1) : ImVec4(1, 0.6f, 0.3f, 1), has ? "Clé trouvée dans l'environnement" : "Variable d'environnement absente");
         ui::HelpTooltip("La clé n'est jamais enregistrée par Shaderixel : elle est lue dans la variable d'environnement au moment de la requête.");
     } else {
+        if (ImGui::TreeNode("Photo UV vers peau PBR canonique")) {
+            static std::string photo, visibility, output, modelId, message;
+            static bool stylize=false, working=false;
+            ImGui::TextWrapped("Graphe intégré ComfyUI local. Utilisez deux PNG carrés de même taille. Le blanc indique les zones visibles.");
+            ImGui::BeginDisabled(working);
+            auto png=[&](const char* label, std::string& path) {
+                ImGui::PushID(label);
+                ImGui::InputText(label,&path);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("...")) {
+                    auto file=platform::OpenFileDialog(hwnd,L"PNG (*.png)\0*.png\0");
+                    if (!file.empty()) path=file;
+                }
+                ImGui::PopID();
+            };
+            png("Visage UV",photo);
+            png("Visibilité",visibility);
+            ImGui::InputText("ID CyModelHub",&modelId);
+            if (modelId.empty()) ImGui::TextWrapped("Checkpoint ComfyUI installé · %s",aiSettings.comfyCheckpoint.c_str());
+            ImGui::InputText("Nouveau dossier",&output);
+            ImGui::Checkbox("Styliser après retrait de l’éclairage",&stylize);
+            ImGui::BeginDisabled(photo.empty() || visibility.empty() || output.empty());
+            if (ImGui::Button("Créer le pack de tête")) {
+                Json args;
+                args["photo"]=photo; args["visibility"]=visibility;
+                args["output"]=output; args["stylize"]=stylize;
+                if (modelId.empty()) args["checkpoint"]=aiSettings.comfyCheckpoint;
+                else args["modelId"]=modelId;
+                working=bridge.Submit("character.delight_photo_uv",args,{},[](const AiResult& reply) {
+                    message=reply.errorCode.empty()?reply.result["manifest"].S():reply.errorMessage;
+                    working=false;
+                });
+                message=working?"Traitement en cours…":"File d’attente indisponible";
+            }
+            ImGui::EndDisabled();
+            ImGui::EndDisabled();
+            if (!message.empty()) ImGui::TextWrapped("%s",message.c_str());
+            ImGui::TreePop();
+        }
         if (ImGui::InputText("Workflow (API)", &aiSettings.comfyWorkflow)) SaveAiSettings();
         ui::HelpTooltip("Fichier JSON exporté par ComfyUI avec « Save (API format) ». Vide : graphe intégré (checkpoint ci-dessous).\n"
                         "Le prompt remplace {prompt} (ou le texte des nœuds CLIPTextEncode), la graine est tirée au hasard,\n"

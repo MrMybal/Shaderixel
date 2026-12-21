@@ -390,40 +390,65 @@ bool TileMaterialUvs(MeshData& m, u32 resolution, int mode, std::vector<u32>* so
     return true;
 }
 
-bool PackUdims(MeshData& m, std::vector<u32>* sourceVertex) {
+bool PackUdims(MeshData& m, std::vector<u32>* sourceVertex, bool character) {
     const size_t nt = m.indices.size() / 3;
     if (!nt || m.vertices.empty()) return false;
     // Tile of each triangle (its center), in the file's V-up convention (the UVs are stored with V down).
     using Tile = std::pair<u16, u16>;  // material, UDIM number
     const bool indexedMaterials = m.triMaterial.size() == nt && !m.materials.empty();
     std::vector<Tile> faceTiles(nt);
-    std::map<Tile, int> cellOf;
+    auto order = [character](Tile a, Tile b) {
+        return character && a.second != b.second ? a.second < b.second : a < b;
+    };
+    std::map<Tile, int, decltype(order)> cellOf(order);
+    const bool local = character && indexedMaterials && std::ranges::all_of(m.indices, [&](u32 i) {
+        return m.vertices[i].uv.x <= 1.00001f;
+    });
+    const char* names[] = {"Head", "Body", "Eyes", "Mouth"};
     bool outsideUnit = false;
     for (size_t t = 0; t < nt; ++t) {
         float2 c = {0, 0};
         for (int k = 0; k < 3; ++k) c = c + m.vertices[m.indices[t * 3 + k]].uv;
         c = c * (1.0f / 3.0f);
+        if (character && (!std::isfinite(c.x) || !std::isfinite(c.y) || c.x<0 || c.x>=4 || c.y<=0 || c.y>1)) return false;
         const int tu = (int)std::floor(c.x), tv = (int)std::floor(1.0f - c.y);
         if (tu < 0 || tu > 9 || tv < 0 || tv > 99) return false;  // negative or wrapping UVs: not a UDIM layout
         for (int k = 0; k < 3; ++k) {
             const float2 uv = m.vertices[m.indices[t * 3 + k]].uv;
             const float lu = uv.x - tu, lv = (1.0f - uv.y) - tv;
-            if (lu < -0.01f || lu > 1.01f || lv < -0.01f || lv > 1.01f) return false;  // straddles tiles: a tiling texture
+            const float eps = character ? .00001f : .01f;
+            if (lu < -eps || lu > 1+eps || lv < -eps || lv > 1+eps) return false;
         }
         const u16 material = indexedMaterials ? m.triMaterial[t] : 0;
         if (indexedMaterials && material >= m.materials.size()) return false;
-        const auto udim = (u16)(1001 + tu + 10 * tv);
+        auto udim = (u16)(1001 + tu + 10 * tv);
+        if (character && indexedMaterials && m.materials.size()>1) {
+            const auto& name = m.materials[material].name;
+            int zone = -1;
+            for (int k=0; k<4; ++k)
+                if (name==names[k] || name==std::to_string(1001+k)+"_"+names[k]) zone=k;
+            if (local && zone<0) return false;
+            if (local) udim = u16(1001+zone);
+            else if (zone>=0 && zone!=tu) return false;
+        }
         outsideUnit |= udim != 1001;
         faceTiles[t] = {material, udim};
         cellOf[faceTiles[t]] = 0;
     }
     if (!outsideUnit) return false;  // ordinary 0..1 UVs follow the material tiling option
+    if (character) {
+        if (cellOf.size()!=4) return false;
+        int expected = 1001;
+        for (auto& entry : cellOf) if (entry.first.second!=expected++) return false;
+    }
     int cols = 1;
     while (cols * cols < (int)cellOf.size()) cols *= 2;
     m.udims.clear();
     m.udimScale.clear();
     m.udimMaterials.clear();
-    const bool multipleMaterials = cellOf.begin()->first.first != cellOf.rbegin()->first.first;
+    const bool multipleMaterials = std::ranges::any_of(cellOf, [&](const auto& entry) {
+        return entry.first.first != cellOf.begin()->first.first;
+    });
     for (auto& [tile, cell] : cellOf) {
         cell = (int)m.udims.size();
         m.udims.push_back(tile.second);
@@ -461,7 +486,7 @@ bool PackUdims(MeshData& m, std::vector<u32>* sourceVertex) {
         if (vtile[i] < 0) continue;
         const int cell = vtile[i], udim = m.udims[cell] - 1001, tu = udim % 10, tv = udim / 10;
         float2& uv = m.vertices[i].uv;
-        const float lu = uv.x - tu, lvDown = 1.0f - ((1.0f - uv.y) - tv);  // local, V down like the texture
+        const float lu = uv.x - (local ? 0 : tu), lvDown = 1.0f - ((1.0f - uv.y) - tv);
         uv = {((cell % cols) + lu) * inv, ((cell / cols) + lvDown) * inv};
     }
     return true;

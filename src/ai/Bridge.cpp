@@ -136,7 +136,8 @@ struct AiBridge::Sdk {
     cymcp::Json Invoke(const std::string& name, const cymcp::Json& arguments, const cymcp::CallContext& ctx) {
         CYMCP_INSIGHT_SCOPE("Shaderixel/Operation");
         auto cancellation = ctx.cancellation.child();
-        cancellation.deadline = std::min(cancellation.deadline, cymcp::Clock::now() + 120s);
+        const auto limit = name.starts_with("shaderixel.character.") ? 3000s : 120s;
+        cancellation.deadline = std::min(cancellation.deadline, cymcp::Clock::now() + limit);
         auto promise = std::make_shared<std::promise<AiResult>>();
         auto future = promise->get_future();
         Call call;

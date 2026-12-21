@@ -778,7 +778,42 @@ void App::ApplySmartMaterial(DocView& v, const Json& def) {
         const Json& mask = l["mask"];
         const bool full = mask["type"].I(7) == 7 && mask["noise"].F(0) <= 0;
         Id mat=0;
-        if (l["procedural"].IsObject()) {
+        if (l.Has("characterEffect")) {
+            auto effect = Effects().Find(l["characterEffect"].S());
+            if (!v.mesh || !effect || effect->category!="Characters") continue;
+            auto& doc = *v.doc;
+            const auto& mesh = v.mesh->data;
+            const bool atlas = mesh.udims==std::vector<u16>{1001,1002,1003,1004}
+                            && mesh.udimCols==2 && mesh.udimScale.empty();
+            Edit change(doc,v.history,"Matériau de personnage");
+            mat = doc.NewId();
+            const auto sharedMask = doc.CreateSurface({1,1,1,1});
+            using C = PbrChannel;
+            const std::pair<C,int> channels[] = {{C::BaseColor,0},{C::Normal,1},{C::Roughness,2},
+                {C::Occlusion,3},{C::Height,4},{C::User0,5},{C::Metallic,7}};
+            for (auto [channel,index] : channels) {
+                if (!FindChannelGroup(doc,channel)) continue;
+                auto* layer = AddMaterialChannel(doc,mat,channel,l["name"].S(),sharedMask,{},1);
+                if (!layer) continue;
+                auto& fx = layer->effect;
+                fx.effectId = effect->id;
+                fx.params = effect->DefaultParams();
+                for (size_t i=0; i<effect->params.size(); ++i) {
+                    const auto& key = effect->params[i].id;
+                    auto& value = fx.params[i];
+                    if (key=="map_index") value.x = float(index);
+                    else if (key=="zone") {
+                        if (atlas) value.x = 4;
+                    } else if (def["dna"].Has(key)) {
+                        const auto& p = def["dna"][key];
+                        if (p.IsArray()) value = {p.At(0).F(),p.At(1).F(),p.At(2).F(),1};
+                        else value.x = p.F();
+                    }
+                }
+            }
+            doc.SyncGraph();
+            change.Commit();
+        } else if (l["procedural"].IsObject()) {
             using C=PbrChannel;
             Json config=Json::Object();
             config["procedural"]=l["procedural"];

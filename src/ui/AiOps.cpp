@@ -1019,9 +1019,10 @@ void App::RegisterAiOps() {
 
     bridge.Register({"shaderixel.effect_graph_unreal",
                      "Génère en mémoire un script Python Unreal et le HLSL d'un effet. Désignez node ou layer (filter facultatif). "
-                     "PBR opaque en mode base ou coating (R usure, G dépôt, B grain). Le script est renvoyé sans écriture ni exécution.",
+                     "Les profils skin_sss_wrinkles et skin_stylized utilisent les textures T_Head_* et ne nécessitent aucun graphe. Le script est renvoyé sans écriture ni exécution.",
                      Schema({{"node", T("integer")}, {"layer", T("integer")}, {"filter", T("integer", "Index du filtre à partir de zéro")},
-                             {"mode", ai::Enum({"translucent", "base", "coating"})},
+                             {"mode", ai::Enum({"translucent", "base", "coating", "skin_sss_wrinkles", "skin_stylized"})},
+                             {"subsurfaceProfile", T("string","Asset Unreal pour le profil peau")},
                              {"parent", T("string", "Nom du matériau Unreal")}, {"folder", T("string", "Dossier Unreal, défaut /Game/Shaderixel")},
                              {"instance", T("string", "Nom obligatoire en PBR")}, {"instanceOnly", T("boolean", "Transférer uniquement les valeurs")},
                              {"textures", T("array", "Chemins Unreal des entrées 0 à 3 dans l'ordre. Chaîne vide pour le défaut.")},
@@ -1029,6 +1030,21 @@ void App::RegisterAiOps() {
                              {"paletteNode", T("integer", "Mode coating, effet suivant avec Paint/Alloy/Oxide. Automatique si unique, 0 pour ignorer.")}},
                             {"mode", "parent"}),
                      false, {}, [need, readGraph](const Json& p, const std::string&) {
+                         const bool skin=p["mode"].S()=="skin_sss_wrinkles" || p["mode"].S()=="skin_stylized";
+                         if (skin) {
+                             EGUnrealOptions opt;
+                             opt.mode=p["mode"].S()=="skin_sss_wrinkles" ? EGUnrealMode::SkinSSSWrinkles : EGUnrealMode::SkinStylized;
+                             opt.instanceName=p["instance"].S();
+                             opt.instanceOnly=p["instanceOnly"].B();
+                             opt.subsurfaceProfile=p["subsurfaceProfile"].S();
+                             auto folder=p["folder"].S("/Game/Shaderixel");
+                             auto ex=ExportEffectGraphToUnreal({},p["parent"].S(),folder,opt);
+                             if (!ex.error.empty()) return AiResult::Fail("InvalidParameters",ex.error);
+                             Json j=Json::Object();
+                             j["python"]=ex.python; j["mode"]=p["mode"]; j["inputs"]=Json::Array(); j["paletteNode"]=0;
+                             j["parent"]=folder+"/"+p["parent"].S(); j["instance"]=folder+"/"+opt.instanceName;
+                             return AiResult::Ok(j);
+                         }
                          AiResult e;
                          DocView* v = need(e);
                          if (!v) return e;

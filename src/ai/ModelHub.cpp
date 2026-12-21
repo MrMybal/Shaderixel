@@ -75,6 +75,16 @@ Result Resolve(const std::string& service, const std::string& wanted) {
     } catch (const cymodelhub::Error& error) { return Failure(error); }
       catch (const std::exception&) { return Failure({"ClientError", "Client failed"}); }
 }
+Result CharacterCheckpoint(const std::string& service, const std::string& modelId) {
+    auto result = Resolve(service, modelId);
+    if (result.ready() && (result.path.extension() != ".safetensors" ||
+                           !std::filesystem::is_regular_file(result.path))) {
+        result.path.clear();
+        result.status = "incompatible";
+        result.message = "Choisissez un checkpoint .safetensors local vérifié dans CyModelHub.";
+    }
+    return result;
+}
 Result Subject(const std::string& service, const std::string& modelId, bool install,
                std::stop_token stop, const SubjectSource& source) {
     try {

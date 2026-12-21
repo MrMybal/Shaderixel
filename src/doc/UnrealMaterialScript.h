@@ -1,4 +1,6 @@
 #pragma once
+#include "core/Json.h"
+#include <stdexcept>
 // Self-contained Editor Python emitted by ExportEffectGraphToUnreal.
 // Keep the transfer-only script independent of material graph construction.
 namespace sx {
@@ -32,7 +34,7 @@ if instance_name:
 
 )PY";
 
-inline constexpr char kUnrealBuildMaterial[] = R"PY(
+inline constexpr char kUnrealNodes[] = R"PY(
 import hashlib
 import json
 
@@ -126,6 +128,9 @@ def mix(a, b, weight):
     return out
 
 
+)PY";
+
+inline constexpr char kUnrealBuildMaterial[] = R"PY(
 def graph(uv, shared):
     size = vector('ImageSize', [spec['width'], spec['height'], 0, 0], 'Shaderixel')
     pins = {'UV': uv, 'Size': mask(size, 'rg')}
@@ -258,5 +263,181 @@ for key, value in values.items():
 save(instance)
 
 )PY";
+
+inline constexpr char kUnrealSkin[] = R"PY(
+import os
+
+realistic = spec['mode'] == 'skin_sss_wrinkles'
+roles = dict(Albedo='color', Normal='normal', ORM='mask', SSS='mask')
+if realistic:
+    roles.update(CompressionNormal='normal', StretchNormal='normal',
+                 CompressionCR='mask', StretchCR='mask', Regions0='mask', Regions1='mask')
+
+
+# A second export must never silently use the first character's textures.
+sources = {}
+if spec['import_png']:
+    for key in roles:
+        filename = os.path.join(os.path.dirname(os.path.abspath(__file__)), '1001_Head', key + '.png')
+        digest = hashlib.sha256()
+        with open(filename, 'rb') as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(chunk)
+        sources[key] = (filename, digest.hexdigest())
+    signature = hashlib.sha256((signature + ''.join(v[1] for v in sources.values())).encode()).hexdigest()
+
+
+def load_map(key, role):
+    name = 'T_Head_' + key
+    path = folder + '/' + name
+    tex = lookup(path, unreal.Texture2D)
+    if tex and sources and assets.get_metadata_tag(tex, tag) != sources[key][1]:
+        raise RuntimeError('Choose a new Unreal folder. Different source at ' + path)
+    if not tex and spec['import_png']:
+        task = unreal.AssetImportTask()
+        filename = sources[key][0]
+        for k, v in dict(filename=filename, destination_name=name, destination_path=folder,
+                         automated=True, replace_existing=False, save=False).items():
+            task.set_editor_property(k, v)
+        tools.import_asset_tasks([task])
+        tex = lookup(path, unreal.Texture2D)
+        if not tex:
+            raise RuntimeError('Cannot import ' + filename)
+        tc = unreal.TextureCompressionSettings
+        tex.set_editor_property('compression_settings', dict(color=tc.TC_DEFAULT, normal=tc.TC_NORMALMAP,
+                                                            mask=tc.TC_MASKS)[role])
+        tex.set_editor_property('srgb', role == 'color')
+        assets.set_metadata_tag(tex, tag, sources[key][1])
+        save(tex)
+    if not tex or tex.get_editor_property('srgb') != (role == 'color'):
+        raise RuntimeError('Missing texture or incorrect color space at ' + path)
+    return texture(path, role)
+
+
+def clamp01(expr):
+    out = node('Saturate')
+    link(expr, out)
+    return out
+
+
+def weight(samples, stretch):
+    total = node('Constant', r=0.0)
+    for binding in spec['regions']:
+        tex = samples[binding['map']]
+        channel = binding['channel']
+        if channel == 'a':
+            region = node('Multiply', const_b=1.0)
+            link(tex, region, 'A', 'A')
+        else:
+            region = mask(tex, channel)
+        curve = curves[binding['parameter']]
+        if stretch:
+            curve = mul(curve, node('Constant', r=-1.0))
+        total = binary('Add', total, mul(region, clamp01(curve)))
+    return clamp01(total)
+
+
+def skin(samples):
+    prop = unreal.MaterialProperty
+    orm = samples['ORM']
+    ao, roughness, metallic = (mask(orm, c) for c in 'rgb')
+    color, normal = samples['Albedo'], samples['Normal']
+    thickness = mask(samples['SSS'], 'r')
+    if realistic:
+        bind(mul(thickness, scalar('SSS_Strength', 1)), prop.MP_OPACITY)
+        flat = node('Constant3Vector', constant=unreal.LinearColor(0, 0, 1, 1))
+        for mode in ('Compression', 'Stretch'):
+            alpha = weight(samples, mode == 'Stretch')
+            delta = binary('Subtract', samples[mode + 'Normal'], flat)
+            normal = binary('Add', normal, mul(delta, alpha))
+            cr = samples[mode + 'CR']
+            ao = mul(ao, mix(node('Constant', r=1.0), mask(cr, 'r'), alpha))
+            bias = binary('Subtract', mask(cr, 'g'), node('Constant', r=0.5))
+            roughness = binary('Add', roughness, mul(bias, alpha))
+    else:
+        tint = vector('WarmTint', [1.0, 0.81, 0.74, 1.0])
+        color = mix(color, mul(color, mask(tint, 'rgb')), mul(thickness, scalar('Warmth', 0.25)))
+        roughness = mix(roughness, scalar('SoftRoughness', 0.68), scalar('SpecularSoftness', 0.5))
+    unit = node('Normalize')
+    link(normal, unit)
+    bind(unit, prop.MP_NORMAL)
+    bind(color, prop.MP_BASE_COLOR)
+    bind(metallic, prop.MP_METALLIC)
+    bind(clamp01(roughness), prop.MP_ROUGHNESS)
+    bind(ao, prop.MP_AMBIENT_OCCLUSION)
+
+
+if parent:
+    if assets.get_metadata_tag(parent, tag) != signature:
+        raise RuntimeError('Incompatible material at ' + parent_path)
+else:
+    shared = {k: load_map(k, role) for k, role in roles.items()}
+    profile = None
+    if realistic and spec['profile']:
+        profile = lookup(spec['profile'], unreal.SubsurfaceProfile)
+        if not profile:
+            raise RuntimeError('Missing Subsurface Profile ' + spec['profile'])
+    parent = tools.create_asset(parent_name, folder, unreal.Material, unreal.MaterialFactoryNew())
+    if not parent:
+        raise RuntimeError('Cannot create ' + parent_path)
+    shading = unreal.MaterialShadingModel
+    parent.set_editor_property('blend_mode', unreal.BlendMode.BLEND_OPAQUE)
+    parent.set_editor_property('shading_model', shading.MSM_SUBSURFACE_PROFILE if realistic else shading.MSM_DEFAULT_LIT)
+    if profile:
+        parent.set_editor_property('subsurface_profile', profile)
+    samples = {k: node('TextureSampleParameter2D', parameter_name=k, group='Textures', **params)
+               for k, params in shared.items()}
+    if realistic:
+        curves = {r['parameter']: scalar(r['parameter'], 0, -1, 1, 'Wrinkles') for r in spec['regions']}
+    skin(samples)
+    mel.set_material_usage(parent, unreal.MaterialUsage.MATUSAGE_SKELETAL_MESH)
+    mel.layout_material_expressions(parent)
+    mel.recompile_material(parent)
+    assets.set_metadata_tag(parent, tag, signature)
+    save(parent)
+if not instance:
+    instance = tools.create_asset(instance_name, folder, unreal.MaterialInstanceConstant,
+                                  unreal.MaterialInstanceConstantFactoryNew())
+    if not instance:
+        raise RuntimeError('Cannot create ' + instance_name)
+    mel.set_material_instance_parent(instance, parent)
+    mel.update_material_instance(instance)
+    save(instance)
+unreal.log('Shaderixel skin material ' + instance.get_path_name())
+)PY";
+
+inline Json WrinkleBindings(bool dna = false) {
+    Json bindings = Json::Array();
+    const char* names[] = {"Forehead","Glabella","CrowFeet_L","CrowFeet_R","Nasolabial_L","Nasolabial_R","Neck","Lips"};
+    if (dna) std::swap(names[6],names[7]);
+    for (int i=0; i<8; ++i) {
+        Json r;
+        r["region"]=names[i];
+        r["index"]=i;
+        r["parameter"]=std::string("Wrinkle_")+names[i];
+        r["map"]=i<4?"Regions0":dna?"CyDNARegions1":"Regions1";
+        r["channel"]=std::string(1,"rgba"[i%4]);
+        bindings.Push(r);
+    }
+    return bindings;
+}
+
+inline std::string SkinMaterialScript(const std::string& mode,const std::string& folder,
+                                     const std::string& parent,const std::string& instance,
+                                     const std::string& profile,bool importPng) {
+    if ((folder!="/Game" && !folder.starts_with("/Game/")) || folder.ends_with('/') ||
+        folder.find("//")!=std::string::npos ||
+        folder.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::string::npos)
+        throw std::invalid_argument("Invalid Unreal folder");
+    Json spec;
+    spec["mode"]=mode;
+    spec["regions"]=WrinkleBindings();
+    spec["profile"]=profile;
+    spec["import_png"]=int(importPng);
+    std::string py="# Shaderixel skin material, run in Unreal Editor\nimport unreal\n";
+    py += "folder = "+Json(folder).Dump()+"\nparent_name = "+Json(parent).Dump()+"\n";
+    py += "instance_name = "+Json(instance).Dump()+"\nspec = "+spec.Dump(2)+"\n";
+    return py+kUnrealAssets+kUnrealNodes+kUnrealSkin;
+}
 
 }  // namespace sx

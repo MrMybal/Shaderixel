@@ -1358,6 +1358,12 @@ EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g0, const std::strin
         ex.error = "dossier Unreal invalide (ex. /Game/Shaderixel)";
         return ex;
     }
+    if (options.mode==EGUnrealMode::SkinSSSWrinkles || options.mode==EGUnrealMode::SkinStylized) {
+        if (options.instanceOnly) { ex.error="Les profils peau génèrent le matériau complet"; return ex; }
+        ex.python = SkinMaterialScript(options.mode==EGUnrealMode::SkinSSSWrinkles?"skin_sss_wrinkles":"skin_stylized",
+                                       packagePath,materialName,options.instanceName,options.subsurfaceProfile,false);
+        return ex;
+    }
     if (!pbr && options.instanceOnly) {
         ex.error = "le transfert vers une instance nécessite un mode PBR";
         return ex;
@@ -1479,6 +1485,7 @@ EGUnrealExport ExportEffectGraphToUnreal(const EffectGraph& g0, const std::strin
         py += "if not parent:\n    raise RuntimeError('Missing parent: ' + parent_path)\n";
     } else {
         py += "spec = " + spec.Dump(2) + "\n";
+        py += kUnrealNodes;
         py += kUnrealBuildMaterial;
     }
     if (pbr) py += kUnrealUpdateInstance;
