@@ -22,6 +22,69 @@
 #include <array>
 
 namespace sx {
+// What a textured model asks of an import: used before any atlas is created.
+Json DescribeSource(const MeshData& mesh) {
+    Json r=Json::Object();
+    r["name"]=mesh.name;
+    r["triangles"]=u64(mesh.indices.size()/3);
+    r["materials"]=Json::Array();
+    r["issues"]=Json::Array();
+    const auto slots=DescribeSlots(mesh);
+    bool plain=false,moved=false,factors=false,invalid=false,outside=false;
+    size_t used=0;
+    for (size_t i=0;i<slots.size();++i) {
+        const auto& s=slots[i];
+        const auto* m=i<mesh.materials.size()?&mesh.materials[i]:nullptr;
+        Json row=Json::Object();
+        row["slot"]=s.name; row["index"]=u64(i); row["triangles"]=s.triangles;
+        if (s.triangles) {
+            ++used;
+            row["uvMin"].Push(s.low.x); row["uvMin"].Push(s.low.y);
+            row["uvMax"].Push(s.high.x); row["uvMax"].Push(s.high.y);
+            row["crossingTriangles"]=s.crossing; row["outsideTriangles"]=s.outside;
+            invalid|=s.invalid; outside|=s.outside>0;
+        }
+        bool transformed=false;
+        row["maps"]=Json::Object();
+        if (m) {
+            auto map=[&](const char* role,bool direct,const MeshMaterialInfo::TiledMap& tiled) {
+                row["maps"][role]=direct?"embedded":tiled.data?"repeated":m->pbrFactors?"factor":"missing";
+                plain|=direct; moved|=bool(tiled.data); transformed|=bool(tiled.data);
+            };
+            map("baseColor",!m->baseColorData.empty(),m->tiledBaseColor);
+            map("normal",bool(m->normalData),m->tiledNormal);
+            map("orm",bool(m->metalRoughData),m->tiledMetalRough);
+            if (m->occlusionData) row["maps"]["ao"]="embedded";
+            if (m->emissiveData) row["maps"]["emissive"]="embedded";
+            if (m->pbrFactors) {
+                auto& f=row["factors"];
+                for (float v:{m->baseColor.x,m->baseColor.y,m->baseColor.z}) f["baseColor"].Push(v);
+                f["roughness"]=m->roughness; f["metallic"]=m->metallic; f["normalScale"]=m->normalScale;
+                factors|=(!m->baseColorData.empty() && (m->baseColor.x!=1 || m->baseColor.y!=1 || m->baseColor.z!=1)) ||
+                    (m->metalRoughData && (m->roughness!=1 || m->metallic!=1)) || (m->normalData && m->normalScale!=1);
+            }
+        }
+        row["addressing"]=s.outside || transformed ? "repeat" : "bounded";
+        r["materials"].Push(row);
+    }
+    const bool direct=mesh.hasUvs && !invalid && plain && !moved && used<=1 && mesh.materials.size()<=1;
+    const bool transfer=mesh.hasUvs && !invalid && (plain || moved) && used<=128;
+    auto issue=[&](const char* text) { r["issues"].Push(text); };
+    if (!mesh.hasUvs) issue("Le modèle n’a pas d’UV.");
+    if (invalid) issue("Coordonnées UV non finies.");
+    if (!plain && !moved) issue("Aucune texture embarquée. Donnez les cartes à paint3d.reproject ou paint3d.import_maps.");
+    if (transfer && !direct) {
+        if (mesh.materials.size()>1) issue("Plusieurs matériaux : une seule texture les réunit après reprojection.");
+        if (moved) issue("Textures répétées par la matière (KHR_texture_transform).");
+        if (outside) issue("Faces répétées : le motif est conservé, sa finesse dépend de la taille de l’atlas.");
+    }
+    if (direct && factors) issue("import_maps ne reprend pas les facteurs de la matière. paint3d.reproject les applique.");
+    r["paths"]["import_maps"]=direct; r["paths"]["reproject"]=transfer;
+    r["recommended"]=direct && !factors ? "import_maps" : transfer ? "reproject" : "none";
+    for (const auto& note:mesh.importNotes) r["importNotes"].Push(note);
+    return r;
+}
+
 namespace {
 using Bytes = std::vector<u8>;
 using Channel = PbrChannel;
@@ -781,13 +844,15 @@ void App::RegisterMaterialInputs() {
         if (transfer) schema=Schema({{"selectionMask",T("string","PNG rouge ≥ 128 pour autoriser les changements")},{"baselineFolder",T("string","Cartes initiales par rôle, format de sortie de reproject")},{"sourceFolder",T("string","Dossier des PNG slot-0.1001.baseColor.png, slot-1.1002.orm.png…")},{"emissive",T("string")},{"folder",T("string")},{"sourceMesh",T("string")},{"cage",T("string")},
             {"alignment",Enum({"file","center","fitBounds"})},{"sourceYaw",Range("number",-360,360)},
             {"shiftX",Range("number",-100,100)},{"shiftY",Range("number",-100,100)},{"shiftZ",Range("number",-100,100)},
+            {"addressing",Enum({"auto","repeat","udim"})},
             {"front",Range("number",0,10)},{"back",Range("number",0,10)},{"minDot",Range("number",-1,1)},
             {"matchByName",T("boolean")},{"padding",Range("integer",0,64)},{"embedded",T("boolean")},
             {"baseColor",T("string")},{"normal",T("string")},{"normalConvention",Enum({"OpenGL","DirectX"})},
             {"orm",T("string")},{"height",T("string")},{"masks",T("string")},{"roughness",T("string")},
             {"ao",T("string")},{"metallic",T("string")}},{"folder","sourceMesh"});
         bridge.Register({transfer?"shaderixel.paint3d_reproject":"shaderixel.paint3d_analyze",
-            transfer?"Transfère les PNG ou les textures GLB vers les UV actifs. front/back en unités normalisées du modèle cible. Cage optionnelle de même topologie. Contrôlez missed et overlaps avant import_maps avec maps."
+            transfer?"Transfère les PNG ou les textures GLB vers les UV actifs. front/back en unités normalisées du modèle cible. Cage optionnelle de même topologie. Contrôlez missed et overlaps avant import_maps avec maps. "
+                     "Les UV répétés, les répétitions et les facteurs glTF de chaque matériau sont appliqués. addressing=udim refuse les faces à cheval sur deux tuiles."
                     :"Inspecte les UV du maillage actif à la résolution de cuisson. Écrit diagnostic.png et report.json dans un nouveau dossier.",
             schema,true,{"folder","beforeMesh","selectionMask","baselineFolder","sourceMesh","sourceFolder","emissive","cage","baseColor","normal","orm","height","masks","roughness","ao","metallic"},
             [active,transfer](const Json& p,const std::string&) {
@@ -809,6 +874,7 @@ void App::RegisterMaterialInputs() {
                     MeshData high,cage;
                     Json report=Json::Object();
                     std::vector<TransferMap> maps;
+                    std::vector<int> sourceTiles;
                     std::string error;
                     if (transfer) {
                         auto read=[&](const char* key,MeshData& m) {
@@ -819,29 +885,65 @@ void App::RegisterMaterialInputs() {
                         if (!read("sourceMesh",high) || (p.Has("cage")&&!read("cage",cage)))
                             return AiResult::Fail("FileError","Maillage ou cage invalide "+error);
                         report["alignment"]=AlignSource(high,low,p);
-                        std::set<int> keys;
-                        for(u32 t=0;t<high.indices.size()/3;++t) {
-                            int key=MaterialTile(high,t);
-                            if (key<0) return Invalid("Les UV source doivent rester dans leur tuile. Dépliez les faces répétées.");
-                            keys.insert(key);
-                        }
-                        if (keys.empty() || keys.size()>128) return Invalid("De 1 à 128 jeux source requis");
-                        const bool tiled=keys.size()>1 || *keys.begin()!=0 || p.Has("sourceFolder");
                         auto folder=Utf8Path(p["sourceFolder"].S());
                         if (p.Has("sourceFolder") && (!folder.is_absolute() || !std::filesystem::is_directory(folder)))
                             return Invalid("Dossier source absolu requis");
+                        // Files numbered by UDIM keep that meaning. Anything else leaving 0-1 repeats, as in glTF.
+                        const auto addressing=p["addressing"].S("auto");
+                        const auto slots=DescribeSlots(high);
+                        std::vector<bool> repeat(slots.size());
+                        for (size_t i=0;i<slots.size();++i) {
+                            const auto& s=slots[i];
+                            const auto label="Matériau "+std::to_string(i)+(s.name.empty()?"":" ("+s.name+")")+" : ";
+                            if (s.invalid) return Invalid(label+"coordonnées UV non finies");
+                            if (addressing=="udim") {
+                                if (s.crossing) return Invalid(label+std::to_string(s.crossing)+" faces sur "+std::to_string(s.triangles)+
+                                    " à cheval sur deux tuiles UDIM. Utilisez addressing=repeat pour une texture répétée.");
+                                continue;
+                            }
+                            bool numbered=false;
+                            std::error_code ec;
+                            const auto start="slot-"+std::to_string(i)+".";
+                            if (addressing=="auto" && p.Has("sourceFolder")) for (auto& entry:std::filesystem::directory_iterator(folder,ec)) {
+                                const auto name=PathUtf8(entry.path().filename());
+                                numbered|=name.starts_with(start) && !name.starts_with(start+"1001.");
+                            }
+                            if (numbered && s.crossing) return Invalid(label+std::to_string(s.crossing)+" faces à cheval sur deux tuiles, avec des cartes numérotées par UDIM. "
+                                "Dépliez ces faces, ou addressing=repeat pour répéter la tuile 1001.");
+                            const auto* slot=i<high.materials.size()?&high.materials[i]:nullptr;
+                            const bool transformed=p["embedded"].B(true) && slot && (slot->tiledBaseColor.data || slot->tiledNormal.data || slot->tiledMetalRough.data);
+                            repeat[i]=!numbered && (s.outside || transformed);
+                        }
+                        sourceTiles=MaterialTiles(high,repeat);
+                        std::set<int> keys(sourceTiles.begin(),sourceTiles.end());
+                        if (keys.count(-1)) return Invalid("UV source hors de l’espace UDIM. Utilisez addressing=repeat pour une texture répétée.");
+                        if (keys.empty() || keys.size()>128) return Invalid("De 1 à 128 jeux source requis, "+std::to_string(keys.size())+" trouvés");
+                        const bool tiled=keys.size()>1 || *keys.begin()!=0 || p.Has("sourceFolder");
+                        std::map<std::string,std::shared_ptr<TransferMap>> shared;  // materials often use the same images
                         std::map<std::string,size_t> byRole;
                         size_t decoded=0;
                         for (int tile:keys) {
                             int index=tile/1000;
-                            auto prefix="slot-"+std::to_string(index)+"."+std::to_string(1001+tile%1000);
+                            const bool repeats=tile%1000==kRepeatTile;
+                            auto prefix="slot-"+std::to_string(index)+"."+std::to_string(repeats?1001:1001+tile%1000);
                             auto* slot=size_t(index)<high.materials.size()?&high.materials[index]:nullptr;
                             std::map<std::string,PngMap> files;
+                            std::map<std::string,TransferUse> uses;
                             std::set<std::string> external;
-                            if (p["embedded"].B(true) && slot) {
-                                if (!slot->baseColorData.empty()) files["baseColor"]=std::make_shared<Bytes>(slot->baseColorData);
-                                if (slot->normalData) files["normal"]=slot->normalData;
-                                if (slot->metalRoughData) files["orm"]=slot->metalRoughData;
+                            const bool embedded=p["embedded"].B(true) && slot;
+                            if (embedded) {
+                                auto take=[&](const char* role,PngMap plain,const MeshMaterialInfo::TiledMap& moved) {
+                                    if (plain && !plain->empty()) files[role]=plain;
+                                    else if (moved.data) { files[role]=moved.data; uses[role].scale=moved.scale; uses[role].offset=moved.offset; }
+                                };
+                                take("baseColor",std::make_shared<Bytes>(slot->baseColorData),slot->tiledBaseColor);
+                                take("normal",slot->normalData,slot->tiledNormal);
+                                take("orm",slot->metalRoughData,slot->tiledMetalRough);
+                                if (slot->pbrFactors) {
+                                    uses["baseColor"].gain={slot->baseColor.x,slot->baseColor.y,slot->baseColor.z,1};
+                                    uses["orm"].gain={1,slot->roughness,slot->metallic,1};
+                                    uses["normal"].gain={slot->normalScale,slot->normalScale,1,1};
+                                }
                             }
                             for (auto role:{"baseColor","normal","orm","height","masks","roughness","ao","metallic","emissive"}) {
                                 auto file=folder/(prefix+"."+role+".png");
@@ -855,30 +957,64 @@ void App::RegisterMaterialInputs() {
                                 if (external.count("orm")) return Invalid("ORM et canaux séparés dans "+prefix);
                                 files.erase("orm");
                             }
-                            if (files.empty()) return Invalid("Aucune carte dans "+prefix);
+                            // A material without one of the maps still has the value of its factors.
+                            const bool constants=embedded && slot->pbrFactors && tiled && !p.Has("sourceFolder");
+                            if (files.empty() && !constants) return Invalid("Aucune carte dans "+prefix);
+                            if (constants) for (auto role:{"baseColor","normal","orm"}) files.emplace(role,nullptr);
+                            if (tiled) {
+                                auto& row=report["sets"][prefix];
+                                if (slot) row["material"]=slot->name;
+                                row["addressing"]=repeats?"repeat":"tile";
+                                if (embedded && (slot->emissiveData || Length(slot->emissive)>0)) row["notTransferred"].Push("emissive");
+                                if (embedded && slot->occlusionData) row["notTransferred"].Push("ao");
+                            }
                             for (auto& [key,file]:files) {
-                                if (tiled) report["sets"][prefix][key]=external.count(key)?"file":"embedded";
+                                const auto* origin=external.count(key)?"file":file?"embedded":"factor";
+                                if (tiled) report["sets"][prefix][key]=origin;
                                 else report["sources"][key]=p.Has(key)?p[key].S():"embedded";
+                                const auto use=external.count(key)?TransferUse{}:uses[key];
+                                const bool openGL=key=="normal" && (!external.count(key) || p["normalConvention"].S("OpenGL")=="OpenGL");
+                                const bool unpacked=key=="orm" && file && !external.count(key) && slot && !slot->packedOcclusion && !slot->tiledPackedOcclusion;
+                                const auto id=key+(openGL?"/gl":"")+(unpacked?"/mr":"")+"/"+(file?std::to_string(file->size())+"/"+
+                                    std::to_string(std::hash<std::string_view>{}({reinterpret_cast<const char*>(file->data()),file->size()})):"factor");
+                                auto& ready=shared[id];
+                                const bool cached=bool(ready);
                                 Image img;
-                                if (!img.Load(file)||((key=="normal"||key=="orm")&&img.channels<3))
-                                    return Invalid("PNG absent ou invalide pour "+prefix+" / "+key);
-                                decoded+=size_t(img.w)*img.h*4;
-                                if (decoded>1024ull*1024*1024) return Invalid("Cartes source décodées au-delà de 1 Gio. Réduisez la résolution.");
+                                if (!cached && file) {
+                                    // Embedded images may be JPEG or 16 bits, files stay 8-bit PNG.
+                                    if (!img.Load(file) && !external.count(key)) {
+                                        int w=0,h=0;
+                                        if (stbi_info_from_memory(file->data(),int(file->size()),&w,&h,&img.channels) && w>0 && h>0 && w<=8192 && h<=8192)
+                                            img.rgba.reset(stbi_load_from_memory(file->data(),int(file->size()),&img.w,&img.h,&img.channels,4),stbi_image_free);
+                                    }
+                                    if (!img.rgba||((key=="normal"||key=="orm")&&img.channels<3))
+                                        return Invalid("Image absente ou invalide pour "+prefix+" / "+key);
+                                    decoded+=size_t(img.w)*img.h*4;
+                                    if (decoded>1024ull*1024*1024) return Invalid("Cartes source décodées au-delà de 1 Gio. Réduisez la résolution.");
+                                }
                                 if (!byRole.count(key)) {
                                     byRole[key]=maps.size();
                                     maps.emplace_back().role=key;
                                 }
                                 auto& base=maps.at(byRole.at(key));
-                                auto& src=tiled?*(base.tiles[tile]=std::make_shared<TransferMap>()):base;
-                                src.role=key;src.w=img.w;src.h=img.h;
-                                auto& rgba=src.rgba;
-                                rgba.assign(img.rgba.get(),img.rgba.get()+img.w*img.h*4);
-                                if (key=="normal" && (!external.count(key) || p["normalConvention"].S("OpenGL")=="OpenGL"))
-                                    for (size_t j=1;j<rgba.size();j+=4) rgba[j]=255-rgba[j];
-                                if (key=="orm" && !external.count(key) && slot && !slot->packedOcclusion)
-                                    for (size_t j=0;j<rgba.size();j+=4) rgba[j]=255;
+                                if (!cached) {
+                                    ready=std::make_shared<TransferMap>();
+                                    ready->role=key;ready->w=file?img.w:1;ready->h=file?img.h:1;
+                                    auto& rgba=ready->rgba;
+                                    if (file) rgba.assign(img.rgba.get(),img.rgba.get()+size_t(img.w)*img.h*4);
+                                    else if (key=="normal") rgba={128,128,255,255};
+                                    else rgba={255,255,255,255};
+                                    if (openGL && file) for (size_t j=1;j<rgba.size();j+=4) rgba[j]=255-rgba[j];
+                                    if (unpacked) for (size_t j=0;j<rgba.size();j+=4) rgba[j]=255;
+                                }
+                                // A single set in 0-1 also goes through its tile, for the factors of the material.
+                                base.tiles[tile]=ready;
+                                base.uses[tile]=use;
                             }
                         }
+                        if (maps.empty()) return Invalid("Aucune carte source");
+                        if (std::ranges::all_of(shared,[](auto& entry){return entry.first.ends_with("/factor");}))
+                            return Invalid("Aucune carte dans le modèle source");
                         if (tiled) for (auto& map:maps) for (int key:keys) if (!map.tiles.count(key))
                             return Invalid(map.role+" absente pour slot "+std::to_string(key/1000)+", UDIM "+std::to_string(1001+key%1000));
                         if (!low.udims.empty() || !low.uvTiles.empty() || low.materials.size()>1)
@@ -891,6 +1027,7 @@ void App::RegisterMaterialInputs() {
                             return AiResult::Fail("FileError","Maillage avant sculpture illisible "+error);
                         settings.previous=&previous;
                     }
+                    if (transfer) settings.tiles=&sourceTiles;
                     auto result=TransferMaterial(low,transfer?&high:nullptr,p.Has("cage")?&cage:nullptr,maps,settings);
                     if (!result.error.empty()) return Invalid(result.error);
                     report["request"]=p;
@@ -900,6 +1037,9 @@ void App::RegisterMaterialInputs() {
                     report["triangles"]=u64(low.indices.size()/3); report["vertices"]=u64(low.vertices.size());
                     report["coverage"]=double(result.covered)/(o.size*o.size);
                     report["overlaps"]=result.overlaps; report["missed"]=result.missed;
+                    // Repeated textures keep their scale: past this share, a larger atlas would keep more of their detail.
+                    if (transfer) report["method"]=result.sameGeometry?"sameGeometry":"rays";
+                    if (transfer) report["reducedDetail"]=result.covered?double(result.reduced)/result.covered:0.;
                     report["missRate"]=result.covered?double(result.missed)/result.covered:1.;
                     report["outsideTriangles"]=result.outside; report["degenerateTriangles"]=result.degenerate;
                     report["diagnostic"]=PathUtf8(pack->dest/"diagnostic.png");
@@ -1033,7 +1173,8 @@ void App::RegisterMaterialInputs() {
                 return Invalid("characterPack exige un atlas canonique et un chemin absolu, sans autres cartes");
             if (!characterPack && p.Has("characterMask")) return Invalid("characterPack requis");
             if ((!mesh.udims.empty() || !mesh.uvTiles.empty() || mesh.materials.size()>1) && !p["packedAtlas"].B() && !characterPack)
-                return Invalid("Utilisez paint3d.reproject puis packedAtlas=true pour une cible multi-matériaux ou UDIM.");
+                return Invalid("Utilisez paint3d.reproject puis packedAtlas=true pour une cible multi-matériaux ou UDIM. "
+                    "Ouvrez d’abord le modèle avec autoUv=true, puis reproject avec ce modèle en sourceMesh. paint3d.check_source décrit chaque matériau.");
             if (p["packedAtlas"].B() && (p["embedded"].B() || p.Has("slot"))) return Invalid("Un atlas projeté utilise les PNG de la cible");
             const auto* slot = mesh.materials.empty() || p["packedAtlas"].B() || characterPack ? nullptr : &mesh.materials.front();
             if (p.Has("slot") && (!slot || p["slot"].S() != slot->name)) return Invalid("Slot de matériau inconnu");
@@ -1059,7 +1200,9 @@ void App::RegisterMaterialInputs() {
                 // Separate glTF maps, when the project has the channel to receive them.
                 if (slot->occlusionData && !p.Has("orm") && !p.Has("ao") && FindChannelGroup(d, Channel::Occlusion)) files["ao"] = slot->occlusionData;
                 if (slot->emissiveData && FindChannelGroup(d, Channel::Emissive)) files["emissive"] = slot->emissiveData;
-                if (files.empty()) return Invalid("Aucune carte embarquée disponible");
+                if (files.empty()) return Invalid(slot->tiledBaseColor.data || slot->tiledNormal.data || slot->tiledMetalRough.data ?
+                    "Cartes embarquées répétées par la matière (KHR_texture_transform). Ouvrez le modèle avec autoUv=true puis utilisez paint3d.reproject." :
+                    "Aucune carte embarquée disponible");
             }
             for (const auto* role : {"baseColor", "normal", "orm", "roughness", "ao", "metallic", "masks", "height","emissive"})
                 if (p.Has(role)) {
@@ -1232,6 +1375,30 @@ void App::RegisterMaterialInputs() {
             return job;
         }});
 
+    bridge.Register({"shaderixel.paint3d_check_source",
+        "Lit un modèle texturé sans l’ouvrir ni créer de projet. Pour chaque matériau : UV, faces répétées, cartes et facteurs présents. "
+        "recommended indique la suite. import_maps conserve les UV, reproject demande une cible autoUv, none explique le blocage dans issues.",
+        Schema({{"path",T("string","Modèle GLB, glTF, OBJ ou FBX, chemin absolu")}},{"path"}),false,{"path"},
+        [](const Json& p,const std::string&) {
+            const auto path=Utf8Path(p["path"].S());
+            std::error_code ec;
+            if (!path.is_absolute() || !std::filesystem::is_regular_file(path,ec)) return AiResult::Fail("FileError","Modèle absent ou chemin non absolu");
+            auto task=std::async(std::launch::async,[file=p["path"].S()] {
+                MeshData mesh;
+                std::string error;
+                if (!LoadMesh(file,mesh,&error)) return AiResult::Fail("FileError","Modèle illisible "+error);
+                return AiResult::Ok(DescribeSource(mesh));
+            }).share();
+            AiResult job;
+            job.done=false;
+            job.poll=[task](AiResult& out) {
+                if (task.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
+                try { out=task.get(); }
+                catch (const std::exception& e) { out=AiResult::Fail("FileError",e.what()); }
+                return true;
+            };
+            return job;
+        },{},true});
     bridge.Register({"shaderixel.paint3d_ice_validate",
         "Contrôle en lecture seule. Sans projet, vérifie le .cvmesh d’origine. project=true contrôle aussi la géométrie et les UV actifs. "
         "size lance la projection sans modifier le projet. Les conflits donnent le pixel, les faces, les îlots et l’épaisseur. "

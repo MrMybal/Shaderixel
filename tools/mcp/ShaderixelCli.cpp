@@ -159,9 +159,10 @@ std::string Decode(const std::string& text) {
 #endif
 }
 
-Json Download(const Connection& connection, std::string uri, const fs::path& destination) {
-    if (destination.empty() || fs::exists(destination))
-        throw Error("FileExists", "Choose a new output file");
+Json Download(const Connection& connection, std::string uri, const fs::path& destination, bool overwrite) {
+    if (destination.empty()) throw Error("InvalidArguments", "Choose an output file");
+    if (fs::exists(destination) && (!overwrite || !fs::is_regular_file(destination)))
+        throw Error("FileExists", overwrite ? "The output is not a regular file" : "Choose a new output file, or add --overwrite to replace it");
     fs::path temp = destination;
     temp += ".part-" + cymcp::random_token(16);
     std::size_t offset = 0;
@@ -196,9 +197,9 @@ Json Download(const Connection& connection, std::string uri, const fs::path& des
         }
         const bool closed = std::fclose(output.release()) == 0;
 #ifdef _WIN32
-        const bool moved = closed && MoveFileW(temp.c_str(), destination.c_str());
+        const bool moved = closed && MoveFileExW(temp.c_str(), destination.c_str(), overwrite ? MOVEFILE_REPLACE_EXISTING : 0);
 #else
-        const bool moved = closed && syscall(SYS_renameat2, AT_FDCWD, temp.c_str(), AT_FDCWD, destination.c_str(), RENAME_NOREPLACE) == 0;
+        const bool moved = closed && syscall(SYS_renameat2, AT_FDCWD, temp.c_str(), AT_FDCWD, destination.c_str(), overwrite ? 0 : RENAME_NOREPLACE) == 0;
 #endif
         if (!moved)
             throw Error("FileError", "Could not finalize the output file");
@@ -217,7 +218,7 @@ void Help() {
                  "  invoke NAME [JSON | @FILE | -]\n"
                  "  --headless supports list, describe and invoke for character.* without an editor\n"
                  "  resources | read URI | grep TEXT [CURSOR]\n"
-                 "  download URI PATH\n"
+                 "  download URI PATH [--overwrite]\n"
                  "Start the local MCP server from the AI Assistant panel or with Shaderixel.exe --mcp.\n";
 }
 
@@ -305,8 +306,8 @@ int Run(int argc, char** argv) {
         else if (command == "read" && count == 1) request = {{"method", "read"}, {"uri", Utf8(argv[index])}};
         else if (command == "grep" && (count == 1 || count == 2))
             request = {{"method", "grep"}, {"text", Utf8(argv[index])}, {"cursor", count == 2 ? Utf8(argv[index + 1]) : ""}};
-        else if (command == "download" && count == 2) {
-            reply = Download(ResolveInstance(pid, descriptor), Utf8(argv[index]), sx::Utf8Path(argv[index + 1]));
+        else if (command == "download" && (count == 2 || (count == 3 && Utf8(argv[index + 2]) == "--overwrite"))) {
+            reply = Download(ResolveInstance(pid, descriptor), Utf8(argv[index]), sx::Utf8Path(argv[index + 1]), count == 3);
         } else throw Error("InvalidArguments", "See ShaderixelCli --help");
         if (!request.is_null()) reply = headless ? Headless(request) : Call(ResolveInstance(pid, descriptor), request);
     }

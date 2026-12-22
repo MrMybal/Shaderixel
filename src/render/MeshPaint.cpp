@@ -70,7 +70,7 @@ struct ViewCB {
     float envIntensity, envRotation, viewMode;
     float exposure;
     u32 tonemap;
-    float pad[2];
+    float bumpScale, pad;
     float lightVP[16];
     float4 lightCol, shadow;
     u32 opts[4];
@@ -401,14 +401,19 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
             dd.pipeline = sp;
             dd.depth = s.shadowMap.get();
             dd.clearDepth = true;
-            dd.srv[0] = material.tex[(int)PbrChannel::Opacity];
-            const struct { Mat4 vp; u32 hasOpacity, pad[3]; } shadowView{lvp, dd.srv[0] ? 1u : 0u, {}};
-            dd.cbData = &shadowView;
-            dd.cbSize = sizeof(shadowView);
-            dd.vertices = s.vb.get();
-            dd.indices = material.previewIndices ? material.previewIndices : s.ib.get();
-            dd.count = material.previewIndices ? material.previewCount : (u32)s.data.indices.size();
-            ctx.Draw(dd);
+            auto cast = [&](const MeshMaterial& m) {
+                dd.srv[0] = m.tex[(int)PbrChannel::Opacity];
+                const struct { Mat4 vp; u32 hasOpacity, pad[3]; } shadowView{lvp, dd.srv[0] ? 1u : 0u, {}};
+                dd.cbData = &shadowView;
+                dd.cbSize = sizeof(shadowView);
+                dd.vertices = s.vb.get();
+                dd.indices = m.previewIndices ? m.previewIndices : s.ib.get();
+                dd.count = m.previewIndices ? m.previewCount : (u32)s.data.indices.size();
+                ctx.Draw(dd);
+                dd.clearDepth = false;
+            };
+            cast(material);
+            if (material.context) for (const auto& m : *material.context) cast(m);
             cb.opts[0] |= 1;
             cb.shadow = {s.shadowStrength, 0.0015f, 1.0f / S, 0};
         }
@@ -439,17 +444,22 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
             sky = true;
         }
     }
+    const u32 sceneFlags = cb.flags;
+    bool firstDraw = true;
+    auto drawMaterial = [&](const MeshMaterial& material) {
+    cb.flags = sceneFlags;
     gpu::DrawDesc d;
     d.pipeline = p;
     for (int c = 0; c <= (int)PbrChannel::Height; ++c) {
         d.srv[c] = material.tex[c];
         if (material.tex[c]) cb.flags |= 1u << c;
     }
-    cb.pom = s.pomParams;
+    cb.pom = material.sceneRelief ? s.pomParams : float4{};
+    cb.bumpScale = material.bumpScale;
     if (s.repeatMaterialUV) cb.flags |= 1024u;
     if (!parallax) cb.flags |= 2048u; // Keep height-derived normals for A/B renders.
     if (s.pomHeight && cb.pom.x > 0) {
-        d.srv[6] = s.pomHeight.get();
+        d.srv[6] = material.pomHeight ? material.pomHeight : s.pomHeight.get();
         cb.flags |= 64u | 512u;
     }
     const int extra = s.viewChannel >= 12 && s.viewChannel <= 16 ? s.viewChannel - 12 : 0;
@@ -459,7 +469,7 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
         cb.opts[3] = std::min(u32(s.decalParams.size() / 7), kMaxDecals);
         std::copy_n(s.decalParams.begin(), cb.opts[3] * 7, cb.decals);
     }
-    if (s.opticsFlags && s.opticsMap && (!s.viewChannel || s.viewChannel==19)) {
+    if (material.sceneRelief && s.opticsFlags && s.opticsMap && (!s.viewChannel || s.viewChannel==19)) {
         d.srv[12]=s.opticsMap.get();
         cb.flags|=8192u;
     }
@@ -482,8 +492,9 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
     if (s.viewChannel >= 8 && s.viewChannel <= 11) d.srv[5] = s.maps.get();  // baked maps shown in place of the occlusion slot
     d.rt[0] = s.color.get();
     d.depth = s.depth.get();
-    d.clearColor = !sky;
-    d.clearDepth = true;
+    d.clearColor = !sky && firstDraw;
+    d.clearDepth = firstDraw;
+    firstDraw = false;
     // Background: linear value of the former display gray.
     d.clearValue = {0, 0, 0, 0};  // alpha 0: background (post_final shows the usual gray)
     if (s.viewChannel != 0) d.clearValue = {0.09f, 0.095f, 0.11f, 1};
@@ -493,6 +504,9 @@ gpu::Texture* Renderer::MeshRender(gpu::CommandContext& ctx, MeshScene& s, const
     d.indices = material.previewIndices ? material.previewIndices : s.ib.get();
     d.count = material.previewIndices ? material.previewCount : (u32)s.data.indices.size();
     ctx.Draw(d);
+    };
+    drawMaterial(material);
+    if (material.context) for (const auto& m : *material.context) drawMaterial(m);
     if (quality && s.ssao > 0 && !s.ortho) {  // the occlusion reconstructs perspective depth
         // Screen-space ambient occlusion (shaders/mesh_ssao.slang): occlusion from the depth, then blurred into the color.
         if (auto* ak = Kernel("mesh_ssao.slang")) {

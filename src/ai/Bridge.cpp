@@ -22,7 +22,7 @@ namespace {
 
 using cymcp::LocalAccessProfile;
 bool IsPngOperation(const std::string& id) {
-    return id == "shaderixel.render" || id == "shaderixel.ui_capture" || id == "shaderixel.paint3d_preview" ||
+    return id == "shaderixel.render" || id == "shaderixel.ui_capture" || id == "shaderixel.paint3d_preview" || id == "shaderixel.paint3d_preview_parts" ||
            id == "shaderixel.paint3d_mask_preview";
 }
 // Operations about the application, its library or a document they open: no tab to choose.

@@ -38,7 +38,7 @@ Json App::UnrealSettings(Document& d) {
     return u;
 }
 
-std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool materialOnly) {
+std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool materialOnly, const std::string& published) {
     Document& d = *v.doc;
     if (!v.mesh || d.kind != 1) { Status("Export Unreal : ouvrez un projet Paint 3D"); return ""; }
     Json u = UnrealSettings(d);
@@ -58,6 +58,15 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
     m["name"] = name;
     m["contentFolder"] = u["contentFolder"].S();
     m["source"] = d.path;
+    if (!d.path.empty()) {  // still finds the project once both are moved together
+        const auto from = std::filesystem::absolute(Utf8Path(published.empty() ? folder : published), ec);
+        const auto relative = Utf8Path(d.path).lexically_relative(from);
+        if (!relative.empty() && !relative.is_absolute()) {
+            auto text = PathUtf8(relative);
+            std::ranges::replace(text, char(92), char(47));
+            m["sourceRelative"] = text;
+        }
+    }
     Json mesh = Json::Object();
     mesh["file"] = obj;
     mesh["asset"] = "SM_" + name;

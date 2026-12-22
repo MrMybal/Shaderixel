@@ -465,7 +465,7 @@ void App::RegisterDecalApi() {
             {
                 struct Restore { Document& d; std::string text; ~Restore(){ d.unrealSettings=std::move(text); } } restore{*v->doc,v->doc->unrealSettings};
                 v->doc->unrealSettings=settings.Dump(0);
-                file = ExportForUnreal(*v, PathUtf8(pack->scratch), p["materialOnly"].B());
+                file = ExportForUnreal(*v, PathUtf8(pack->scratch), p["materialOnly"].B(), PathUtf8(pack->dest));
             }
             if (file.empty()) return AiResult::Fail("WriteFailed", statusMsg);
             AiResult result;

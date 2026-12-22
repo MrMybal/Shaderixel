@@ -808,23 +808,73 @@ Basis Frame(const MeshData& m, const std::vector<float3>& ts, const std::vector<
     float3 b = Cross(n,t);
     return {t, b*(Dot(b,interpolate(bs))<0 ? -1.f : 1.f),n};
 }
-void SampleTransfer(const TransferMap& image, float2 uv, u8* output, const Basis& from, const Basis& to) {
-    const bool color = image.role=="baseColor" || image.role=="emissive";
-    float x=uv.x*image.w-.5f, y=uv.y*image.h-.5f, val[4]={};
+bool ColorRole(const TransferMap& image) { return image.role=="baseColor" || image.role=="emissive"; }
+const std::array<float,256>& LinearTable() {
+    static const auto table=[]{std::array<float,256> t{};for (int i=0;i<256;++i) t[i]=SrgbToLinear(i/255.f);return t;}();
+    return table;
+}
+void FetchTransfer(const TransferMap& image, float2 uv, bool wrap, float amount, float* val) {
+    const bool color=ColorRole(image);
+    const auto& linear=LinearTable();
+    if (wrap) uv={uv.x-std::floor(uv.x),uv.y-std::floor(uv.y)};
+    float x=uv.x*image.w-.5f, y=uv.y*image.h-.5f;
     int ix=int(std::floor(x)), iy=int(std::floor(y));
     x-=ix; y-=iy;
+    auto at=[wrap](int i,int n){return wrap?(i%n+n)%n:std::clamp(i,0,n-1);};
     for (int j=0;j<2;++j) for (int i=0;i<2;++i) {
-        float weight=(i?x:1-x)*(j?y:1-y);
-        auto p=&image.rgba[4*(std::clamp(iy+j,0,image.h-1)*image.w+std::clamp(ix+i,0,image.w-1))];
-        for (int k=0;k<4;++k) {
-            float a=p[k]/255.f;
-            val[k]+=weight*(color && k<3 ? SrgbToLinear(a) : a);
-        }
+        float weight=(i?x:1-x)*(j?y:1-y)*amount;
+        auto p=&image.rgba[4*(size_t(at(iy+j,image.h))*image.w+at(ix+i,image.w))];
+        for (int k=0;k<4;++k) val[k]+=weight*(color && k<3 ? linear[p[k]] : p[k]/255.f);
     }
+}
+// Smaller copies of a repeated map. An atlas often holds many repeats on few texels, which plain filtering turns into noise.
+std::vector<TransferMap> TransferMips(const TransferMap& image) {
+    std::vector<TransferMap> mips;
+    const bool color=ColorRole(image);
+    const auto& linear=LinearTable();
+    for (const TransferMap* src=&image;src->w>1 || src->h>1;src=&mips.back()) {
+        TransferMap next{image.role,std::max(1,src->w/2),std::max(1,src->h/2),{}};
+        next.rgba.resize(size_t(next.w)*next.h*4);
+        ParallelFor(next.h,nullptr,nullptr,0,1,[&](size_t y) {
+            const int y0=int(y*src->h/next.h), y1=std::max(y0+1,int((y+1)*src->h/next.h));
+            for (int x=0;x<next.w;++x) {
+                const int x0=int(size_t(x)*src->w/next.w), x1=std::max(x0+1,int(size_t(x+1)*src->w/next.w));
+                float sum[4]={};
+                for (int j=y0;j<y1;++j) for (int i=x0;i<x1;++i) {
+                    auto p=&src->rgba[4*(size_t(j)*src->w+i)];
+                    for (int k=0;k<4;++k) sum[k]+=color && k<3 ? linear[p[k]] : p[k]/255.f;
+                }
+                auto out=&next.rgba[4*(y*next.w+x)];
+                const float n=1.f/((y1-y0)*(x1-x0));
+                for (int k=0;k<4;++k) out[k]=u8(.5f+255*std::clamp(color && k<3 ? LinearToSrgb(sum[k]*n) : sum[k]*n,0.f,1.f));
+            }
+        });
+        mips.reserve(16);  // src points into it
+        mips.push_back(std::move(next));
+    }
+    return mips;
+}
+void SampleTransfer(const TransferMap& image, float2 uv, u8* output, const Basis& from, const Basis& to,
+                    const TransferUse* use = nullptr, bool wrap = false,
+                    const std::vector<TransferMap>* mips = nullptr, float level = 0) {
+    const bool color=ColorRole(image);
+    float val[4]={};
+    if (mips && level>0 && !mips->empty()) {
+        level=std::min(level,float(mips->size()));
+        const int low=int(level);
+        const float part=level-low;
+        FetchTransfer(low?(*mips)[low-1]:image,uv,wrap,1-part,val);
+        if (part>0) FetchTransfer((*mips)[low],uv,wrap,part,val);
+    } else FetchTransfer(image,uv,wrap,1,val);
     if (image.role=="normal") {
-        float3 v=to.Encode(from.Decode({val[0]*2-1,val[1]*2-1,val[2]*2-1}));
+        float3 n{val[0]*2-1,val[1]*2-1,val[2]*2-1};
+        if (use) {  // a mirrored texture also mirrors its tangent axes
+            n.x*=use->gain[0]*(use->scale.x<0?-1:1);
+            n.y*=use->gain[1]*(use->scale.y<0?-1:1);
+        }
+        float3 v=to.Encode(from.Decode(n));
         val[0]=v.x*.5f+.5f; val[1]=v.y*.5f+.5f; val[2]=v.z*.5f+.5f;
-    }
+    } else if (use) for (int k=0;k<4;++k) val[k]*=use->gain[k];
     for (int k=0;k<4;++k) output[k]=u8(.5f+255*std::clamp(color && k<3 ? LinearToSrgb(val[k]) : val[k],0.f,1.f));
 }
 }
@@ -1024,6 +1074,39 @@ int MaterialTile(const MeshData& source,u32 triangle) {
     return (triangle<source.triMaterial.size()?int(source.triMaterial[triangle])*1000:0)+10*y+x;
 }
 
+std::vector<int> MaterialTiles(const MeshData& source,const std::vector<bool>& repeat) {
+    std::vector<int> tiles(source.indices.size()/3);
+    for (u32 t=0;t<tiles.size();++t) {
+        const size_t slot=t<source.triMaterial.size()?source.triMaterial[t]:0;
+        tiles[t]=slot<repeat.size() && repeat[slot]?int(slot)*1000+kRepeatTile:MaterialTile(source,t);
+    }
+    return tiles;
+}
+
+std::vector<SourceSlot> DescribeSlots(const MeshData& source) {
+    std::vector<SourceSlot> slots(std::max<size_t>(1,source.materials.size()));
+    for (size_t i=0;i<source.materials.size();++i) slots[i].name=source.materials[i].name;
+    for (u32 t=0;t<source.indices.size()/3;++t) {
+        const size_t index=t<source.triMaterial.size()?source.triMaterial[t]:0;
+        if (index>=slots.size()) slots.resize(index+1);
+        auto& s=slots[index];
+        float2 lo{INFINITY,INFINITY},hi{-INFINITY,-INFINITY};
+        for (int i=0;i<3;++i) {
+            const auto uv=source.vertices[source.indices[3*t+i]].uv;
+            s.invalid|=!std::isfinite(uv.x) || !std::isfinite(uv.y);
+            lo={std::min(lo.x,uv.x),std::min(lo.y,uv.y)};
+            hi={std::max(hi.x,uv.x),std::max(hi.y,uv.y)};
+        }
+        constexpr float e=1e-5f;
+        s.crossing+=std::floor(lo.x+e)<std::floor(hi.x-e) || std::floor(lo.y+e)<std::floor(hi.y-e);
+        s.outside+=lo.x<-e || lo.y<-e || hi.x>1+e || hi.y>1+e;
+        if (!s.triangles++) { s.low=lo; s.high=hi; }
+        s.low={std::min(lo.x,s.low.x),std::min(lo.y,s.low.y)};
+        s.high={std::max(hi.x,s.high.x),std::max(hi.y,s.high.y)};
+    }
+    return slots;
+}
+
 TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const MeshData* cage,
                                 const std::vector<TransferMap>& maps, const TransferSettings& o, std::atomic<bool>* cancel) {
     TransferResult out;
@@ -1036,6 +1119,10 @@ TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const
     }
     bool normal=false;
     std::vector<int> tiles;
+    if (o.tiles && high) {
+        if (o.tiles->size()!=high->indices.size()/3) { out.error="Tuiles source incompatibles"; return out; }
+        tiles=*o.tiles;
+    }
     auto valid=[](const TransferMap& m){return m.w>0 && m.h>0 && m.rgba.size()==size_t(m.w)*m.h*4;};
     for (auto& map:maps) {
         if (high && !map.tiles.empty()) {
@@ -1115,6 +1202,31 @@ TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const
     for (size_t i=3;i<out.diagnostic.size();i+=4) out.diagnostic[i]=255;
     std::vector<float3> lt,lb,ht,hb;
     if (normal) { Tangents(low,lt,lb); Tangents(*high,ht,hb); }
+    // Repeated maps: smaller copies, and the UV density of each triangle to choose between them.
+    std::map<const TransferMap*,std::vector<TransferMap>> mips;
+    std::vector<float> lowDensity,highDensity;
+    if (high) for (auto& map:maps) for (auto& [key,image]:map.tiles)
+        if (key%1000==kRepeatTile && !mips.count(image.get())) mips[image.get()]=TransferMips(*image);
+    if (!mips.empty()) {
+        auto density=[](const MeshData& m) {
+            std::vector<float> d(m.indices.size()/3);
+            for (size_t t=0;t<d.size();++t) {
+                const auto &a=m.vertices[m.indices[3*t]],&b=m.vertices[m.indices[3*t+1]],&c=m.vertices[m.indices[3*t+2]];
+                const float area=Length(Cross(b.pos-a.pos,c.pos-a.pos));
+                const float uv=std::abs((b.uv.x-a.uv.x)*(c.uv.y-a.uv.y)-(b.uv.y-a.uv.y)*(c.uv.x-a.uv.x));
+                if (area>0) d[t]=std::sqrt(uv/area);
+            }
+            return d;
+        };
+        lowDensity=density(low); highDensity=density(*high);
+    }
+    std::atomic<int> reduced{0};
+    // A new unwrap of the same model: each triangle is its own source. Rays would mix parts which touch each other.
+    out.sameGeometry=high && !cage && high->indices.size()==low.indices.size();
+    for (size_t i=0;out.sameGeometry && i<low.indices.size();++i) {
+        const auto d=high->vertices[high->indices[i]].pos-low.vertices[low.indices[i]].pos;
+        out.sameGeometry=std::abs(d.x)<2e-5f && std::abs(d.y)<2e-5f && std::abs(d.z)<2e-5f;
+    }
     ParallelFor(texels.size(),nullptr,cancel,0,1,[&](size_t i){
         const auto& x=texels[i];
         u8* color=&out.diagnostic[4*x.idx];
@@ -1161,20 +1273,25 @@ TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const
             Hit hit;
             constexpr float eps=3e-5f;
             float limit=sign>0 ? front : o.back;
-            if (!H.bvh.Trace(x.p-dir*eps,dir,limit+eps*1.01f,&hit,
+            if (out.sameGeometry) {
+                if (sign<0) break;
+                hit.t=eps; hit.tri=x.tri; hit.u=x.w1; hit.v=x.w2;
+            } else if (!H.bvh.Trace(x.p-dir*eps,dir,limit+eps*1.01f,&hit,
                              highParts.empty()?nullptr:&highParts,lowParts.empty()?-1:lowParts[x.tri])) continue;
             float dist=std::abs(hit.t-eps);
             if (dist>=distance || dist>limit+1e-6f) continue;
             float3 hn=H.Normal(hit.tri,1-hit.u-hit.v,hit.u,hit.v);
-            if (Dot(x.n,hn)<o.minDot) continue;
+            if (!out.sameGeometry && Dot(x.n,hn)<o.minDot) continue;
             auto at=[&](int k){return high->vertices[high->indices[3*hit.tri+k]].uv;};
             auto a=at(0), b=at(1), c=at(2);
             float2 tc{a.x+(b.x-a.x)*hit.u+(c.x-a.x)*hit.v,a.y+(b.y-a.y)*hit.u+(c.y-a.y)*hit.v};
-            if (!tiles.empty()) {
+            const bool repeats=!tiles.empty() && tiles[hit.tri]%1000==kRepeatTile;
+            if (!tiles.empty() && !repeats) {
                 const int tile=tiles[hit.tri]%1000;
                 tc.x-=tile%10;tc.y+=tile/10;
             }
-            if (!(tc.x>=-1e-5f&&tc.y>=-1e-5f&&tc.x<=1.00001f&&tc.y<=1.00001f)) continue;
+            if (repeats) { if (!std::isfinite(tc.x) || !std::isfinite(tc.y)) continue; }
+            else if (!(tc.x>=-1e-5f&&tc.y>=-1e-5f&&tc.x<=1.00001f&&tc.y<=1.00001f)) continue;
             distance=dist; best=hit; n=hn; uv=tc;
         }
         if (distance==1e30f) { color[0]=255; return; }
@@ -1184,12 +1301,30 @@ TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const
             from=Frame(*high,ht,hb,best.tri,best.u,best.v,n);
             to=Frame(low,lt,lb,x.tri,x.w1,x.w2,x.n);
         }
+        bool coarse=false;
         for (size_t k=0;k<maps.size();++k) {
             const auto& map=maps[k];
-            const auto& src=map.tiles.empty()?map:*map.tiles.at(tiles[best.tri]);
-            SampleTransfer(src,uv,&out.maps[k].rgba[4*x.idx],from,to);
+            if (map.tiles.empty()) { SampleTransfer(map,uv,&out.maps[k].rgba[4*x.idx],from,to); continue; }
+            const int key=tiles[best.tri];
+            const auto& src=*map.tiles.at(key);
+            const auto use=map.uses.find(key);
+            const TransferUse* read=use==map.uses.end()?nullptr:&use->second;
+            const bool wrap=key%1000==kRepeatTile;
+            float2 tc=uv;
+            float level=0;
+            if (wrap) {
+                const float2 scale=read?read->scale:float2{1,1}, offset=read?read->offset:float2{};
+                tc={uv.x*scale.x+offset.x,uv.y*scale.y+offset.y};
+                const float target=lowDensity[x.tri]*S;
+                const float source=highDensity[best.tri]*std::sqrt(std::abs(scale.x*scale.y)*src.w*src.h);
+                if (target>0 && source>target) level=std::log2(source/target);
+                coarse|=level>=1 && src.w>1;
+            }
+            SampleTransfer(src,tc,&out.maps[k].rgba[4*x.idx],from,to,read,wrap,wrap?&mips.at(&src):nullptr,level);
         }
+        if (coarse) reduced.fetch_add(1,std::memory_order_relaxed);
     });
+    out.reduced=reduced;
     // Propagate valid edge texels only into padding, leaving misses measurable and untouched.
     std::vector<u32> frontier;
     for (auto& x:texels) {

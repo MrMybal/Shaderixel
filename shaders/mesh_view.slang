@@ -17,7 +17,8 @@ cbuffer View : register(b1)
     float gViewMode;    // 0 PBR, k > 0: show channel k-1 alone (visual values), 8..11 baked mesh maps (in t5)
     float gExposure;    // EV
     uint gTonemap;      // 0 soft, 1 ACES (filmic)
-    float2 _pad;
+    float gBumpScale;   // 1, or reduced / original texels when the height channel is a reduced copy
+    float _pad;
     row_major float4x4 gLightVP;  // shadow map
     float4 gLightCol;             // key light color x intensity
     float4 gShadow;               // x strength, y bias, z 1 / map size
@@ -210,7 +211,7 @@ float4 psMain(VSOut i, bool front : SV_IsFrontFace, out float outDepth : SV_Dept
             float2 t = 1.0 / float2(hw, hh);
             float dhdu = (MaterialHeight(uv + float2(t.x, 0)) - MaterialHeight(uv - float2(t.x, 0))) * 0.5;
             float dhdv = (MaterialHeight(uv + float2(0, t.y)) - MaterialHeight(uv - float2(0, t.y))) * 0.5;
-            float2 strength = (gFlags & 512) ? gPom.x * float2(hw, hh) : kBumpStrength.xx;
+            float2 strength = (gFlags & 512) ? gPom.x * float2(hw, hh) : (kBumpStrength * gBumpScale).xx;
             tn = normalize(float3(tn.xy - float2(dhdu, dhdv) * strength * tn.z, tn.z));
         }
         float3 dp2perp = cross(dp2, n), dp1perp = cross(n, dp1);

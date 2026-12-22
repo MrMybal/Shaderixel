@@ -48,6 +48,15 @@ struct MeshMaterialInfo {
     std::vector<u8> baseColorData;  // embedded texture (encoded image)
     std::shared_ptr<const std::vector<u8>> normalData, metalRoughData, occlusionData, emissiveData;
     bool packedOcclusion = false;
+    // glTF maps read through a scale / offset of the UVs (KHR_texture_transform): only paint3d.reproject can place them.
+    struct TiledMap {
+        std::shared_ptr<const std::vector<u8>> data;
+        float2 scale{1, 1}, offset{0, 0};
+    };
+    TiledMap tiledBaseColor, tiledNormal, tiledMetalRough;
+    bool tiledPackedOcclusion = false;
+    float normalScale = 1;
+    bool pbrFactors = false;  // baseColor, roughness and metallic multiply the maps (glTF)
 };
 
 struct MeshData {

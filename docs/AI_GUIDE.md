@@ -26,6 +26,20 @@ On reopen, consult `resources` to distinguish stored pixels from the GLB payload
 For edited geometry with unchanged UVs, compare to `beforeMesh` with `paint3d.analyze`.
 For a local reprojection, provide `selectionMask` and `baselineFolder`, check
 `local` for misses, overlap and protected pixels, then review the maps before import.
+Before importing a textured GLB, call `paint3d.check_source` with its absolute path.
+It lists UV ranges, repeated faces, maps and factors per material, and recommends
+`import_maps` or `reproject` without creating a project. For several materials or
+repeated UVs, open the model with `autoUv=true` and reproject from the same file:
+tiling, glTF factors and scale/offset texture transforms are applied. Deliver the
+exported mesh, which has the new UVs.
+Judge a tileable material on the real parts, not only on its plane. With the
+material project open, `paint3d.preview_parts` draws it on up to 8 models in one
+image, at the same camera and light, with their real UVs, scale and neighbouring
+materials. Nothing is opened or changed. Give `slots` (names or indices) and either
+keep the model's own tiling or set `period`, the size of one repeat in meters. Read
+`metersPerRepeat` and `texelsPerMeter` before trusting the picture. Add a close view
+with `{"frame":"material","zoom":4}`, `studio="grazing"` for relief, and `documents`
+to compare open projects.
 For a new UV layout, inspect the target with `paint3d.analyze`, then use
 `paint3d.reproject` in a new directory. Check covered pixels, missRate and
 overlaps before passing the returned maps to `paint3d.import_maps`. Use
@@ -156,7 +170,7 @@ Without Code Mode, call each API through `cy_tools_call`.
 
 `render.image` and `ui.capture` return private PNG resources. Follow the manifest's
 `firstUri` and each chunk's `nextUri` through `cy_resources_read`. A preview is
-not the complete image. Use `ShaderixelCli download URI output.png` when needed.
+not the complete image. Use `ShaderixelCli download URI output.png` when needed, with `--overwrite` to replace a file.
 
 When the optional documentation index is enabled, search
 `cy_tools_search({view: "documentation"})`. The CyDoc link opens the complete

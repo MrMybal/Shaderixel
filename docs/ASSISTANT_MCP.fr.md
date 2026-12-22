@@ -42,6 +42,8 @@ if result["covered"] and not result["missed"] and not result["overlaps"]:
 
 - Avec `alignment=file` les géométries partagent l’origine et les unités du fichier cible. Pour une source décalée, essayez `sourceYaw` en degrés autour de Y puis `alignment=center`. Le mode explicite `fitBounds` ajuste séparément les trois dimensions de la copie source au volume cible et transforme les normales en conséquence. `shiftX`, `shiftY` et `shiftZ` ajoutent une translation dans l’espace normalisé cible. Vérifiez le rapport `alignment`, la liste `missing` et les erreurs avant d’accepter le résultat. Les distances avant et arrière sont exprimées dans son espace normalisé. La cage automatique suit les normales de la cible. Un fichier `cage` doit avoir les mêmes triangles dans le même ordre. Sa position interpolée fixe la direction et la limite avant pour chaque texel. `matchByName` rapproche les noms de pièces sans tenir compte de la casse et des suffixes `_low` et `_high`.
 - La reprojection travaille sur un seul atlas carré et un seul jeu de textures par modèle. Les PNG explicites priment sur les cartes GLB embarquées. Utilisez `embedded=false` pour transférer seulement les cartes indiquées. Pour un fichier de normales, indiquez sa convention. Le traitement passe de la base tangente de la source à celle de la cible. La sortie est en DirectX.
+- `paint3d.check_source` lit un modèle sans l’ouvrir. Chaque matériau donne ses bornes UV, `crossingTriangles`, ses cartes (`embedded`, `repeated` pour une répétition `KHR_texture_transform`, `factor` pour une valeur sans texture) et ses facteurs. `recommended` vaut `import_maps`, `reproject` ou `none`, et `issues` explique pourquoi. Appelez-le avant de créer un atlas ou un lot.
+- Pour un GLB à plusieurs matériaux ou à UV répétés, ouvrez-le avec `autoUv=true`, puis donnez le même fichier en `sourceMesh`. Les motifs gardent leur échelle. La teinte, la rugosité, le métal et l’intensité de normale de chaque matériau sont appliqués, et un matériau sans texture reçoit ses valeurs. `method` vaut `sameGeometry` quand les triangles se correspondent un à un, sans lancer de rayon. `reducedDetail` donne la part des texels où l’atlas est au moins deux fois moins fin que la texture d’origine. `sets` liste sous `notTransferred` l’émission et l’occlusion séparée, qui restent à fournir. Les rotations `KHR_texture_transform` ne sont pas reprises.
 - `report.json` contient les réglages, `covered`, `missed`, `missRate`, `overlaps`, `outsideTriangles` et `degenerateTriangles`. Le taux d’échec est calculé sur les texels couverts. La carte `diagnostic.png` code les échecs en rouge, les correspondances en vert et les chevauchements dans le canal bleu. Les marges de dilatation restent hors des statistiques. Deux faces superposées ne peuvent pas recevoir deux valeurs distinctes dans un seul atlas.
 
 ### Projections et finitions
@@ -86,7 +88,7 @@ Vérifiez `assignments`, `texelsPerCm`, `estimatedBCMiB` et `estimatedSurfaceMiB
 
 Cuisez `smart_masks` avant la génération ou attendez la fin de la cuisson avant le rendu. Les masques `runoff` et `moisture` suivent les pentes et l’exposition de la géométrie. Les masques `polish` et `flake` exploitent la courbure. Les UV partagés conservent les mêmes détails. `sx_surface` offre 16 structures. `sx_detile` varie les répétitions. `sx_height_mix` combine deux hauteurs et `pbr.heightRange` dose la hauteur autour de 0,5 indépendamment de la normale.
 
-Pour transférer plusieurs matériaux ou tuiles, donnez à `paint3d.reproject` un `sourceFolder` absolu contenant par exemple `slot-0.1001.baseColor.png`, `slot-0.1001.orm.png` et leurs équivalents pour chaque couple slot et UDIM. Les indices commencent à zéro. Utilisez les mêmes rôles pour toutes les tuiles et précisez `normalConvention` pour les normales PNG. Les triangles source doivent tenir dans une seule tuile. Contrôlez `missRate` et `overlaps`, puis transmettez l’objet `maps` complet à `paint3d.import_maps`.
+Pour transférer plusieurs matériaux ou tuiles, donnez à `paint3d.reproject` un `sourceFolder` absolu contenant par exemple `slot-0.1001.baseColor.png`, `slot-0.1001.orm.png` et leurs équivalents pour chaque couple slot et UDIM. Les indices commencent à zéro. Utilisez les mêmes rôles pour toutes les tuiles et précisez `normalConvention` pour les normales PNG. Quand un slot possède des cartes numérotées au-delà de 1001, ses triangles doivent tenir dans une seule tuile. Avec la seule tuile 1001, ou avec les textures du GLB, les faces qui sortent de 0–1 répètent la texture. `addressing=udim` refuse ces faces et `addressing=repeat` répète toujours. Contrôlez `missRate` et `overlaps`, puis transmettez l’objet `maps` complet à `paint3d.import_maps`.
 
 Sur les cartes importées, `paint3d.mask` accepte `delta` pour la rugosité, `baseColorDelta` et `emissiveDelta` pour les écarts RVB sRGB, `normalStrength` pour la normale, et `metallicDelta`, `aoDelta`, `heightDelta`, `coatDelta`, `transmissionDelta`, `scatterDelta` pour les autres réglages. Le projet conserve les sources. Le parent opaque Unreal laisse les corrections optiques locales dans le PNG Optics, décrit dans le manifeste pour un parent personnalisé.
 
@@ -338,6 +340,27 @@ Les plugins Python lancés par Shaderixel utilisent le [client Python externe](.
 
 Avec `paint3d.new`, utilisez `mesh: "file"` et `preserveUvs: true` pour un motif répété au-delà de la tuile 0–1. Cela désactive le regroupement automatique en atlas. Les options `autoUv`, `perTile` et `tileResolutions` sont alors incompatibles. Pour plusieurs tuiles UDIM distinctes, gardez le réglage par défaut. Vérifiez `uv.min`, `uv.max` et `uv.addressing` dans `paint3d.info` après import.
 
+`paint3d.preview_parts` montre la matière du projet sur de vraies pièces, sans les ouvrir ni rien modifier. Une seule planche PNG réunit jusqu’à 8 modèles, 6 vues et 4 projets ouverts, à caméra et lumière identiques.
+
+```json
+{
+  "parts": [
+    {"path": "D:/Models/Cabine.glb", "slots": ["Acier_peint"]},
+    {"path": "D:/Models/Dalle.glb", "slots": [0], "period": 0.75}
+  ],
+  "views": [{"yaw": 0.7, "pitch": 0.35}, {"frame": "material", "zoom": 4}],
+  "studio": "grazing"
+}
+```
+
+- `slots` désigne les matériaux qui reçoivent la matière, par nom ou par indice. Sans cette liste, tout le modèle la reçoit. `others` garde les autres matériaux d’origine (`source`), les passe en gris (`neutral`) ou les masque (`hidden`).
+- L’échelle vient des UV et de la répétition `KHR_texture_transform` du modèle. `uv: "mesh"` ignore cette répétition. `period` impose la taille réelle d’un motif en mètres et `repeat` multiplie les répétitions. Un fichier OBJ est lu en mètres, sauf avec `unitMeters`.
+- Contrôlez `metersPerRepeat` et `texelsPerMeter` dans `settings.parts[].materials`. `settings.cells` donne la position et la caméra de chaque case.
+- `frame: "material"` cadre les faces testées et `zoom` rapproche la caméra. `documents` compare plusieurs projets ouverts, éclairés comme le premier.
+- Les motifs très répétés sont réduits avant le rendu pour éviter le scintillement. Le rendu est un raster. Les décalques et la glace, liés au maillage du projet, ne sont pas repris. Cette vue convient aux matières répétables, pas à un atlas peint pour une autre pièce.
+
+Avec `showWindow: true`, les pièces s’ouvrent aussi dans la fenêtre **Essai sur pièces** pour l’utilisateur. Dans l’interface, utilisez **Essai sur pièces...** dans la vue 3D ou **Fichier → Essayer la matière sur une pièce...**.
+
 `paint3d.preview` rend une image PNG sans l’interface et restitue la caméra, l’exposition, les UV et le POM dans `settings`. Le rendu raster utilise la qualité 0 ou 1 et accepte de 64 à 4096 pixels par dimension. Les réglages de la vue interactive sont restaurés. `parallax: false` désactive le décalage des UV du support et des décalques en gardant les normales. La comparaison dans Unreal reste utile pour contrôler le parent et la compression des textures.
 
 ```powershell
@@ -397,7 +420,7 @@ Le grep natif de CyMCPSDK fonctionne sans exécutable externe. Ajouter `grep:{te
 '{"name":"effect.list","arguments":{"limit":3},"grep":{"text":"name","limit":1,"context_lines":1}}' | .\ShaderixelCli.exe invoke cy_tools_call -
 ```
 
-`shaderixel.render` renvoie `reference.uri` vers un PNG privé. `ShaderixelCli.exe download URI sortie.png` récupère tous les morceaux et écrit le fichier choisi. Les clients MCP peuvent lire `resources/read` et suivre `firstUri` puis `nextUri`. Le stockage temporaire conserve les résultats jusqu’à 15 minutes dans la limite de ses quotas. Il utilise jusqu’à 64 Mio en mémoire et, si activé, 512 Mio sur disque, avec bascule à partir de 1 Mio. Un URI expiré ne rejoue aucune opération.
+`shaderixel.render` renvoie `reference.uri` vers un PNG privé. `ShaderixelCli.exe download URI sortie.png` récupère tous les morceaux et écrit le fichier choisi. Un fichier existant est refusé, sauf avec `--overwrite` à la fin. Les clients MCP peuvent lire `resources/read` et suivre `firstUri` puis `nextUri`. Le stockage temporaire conserve les résultats jusqu’à 15 minutes dans la limite de ses quotas. Il utilise jusqu’à 64 Mio en mémoire et, si activé, 512 Mio sur disque, avec bascule à partir de 1 Mio. Un URI expiré ne rejoue aucune opération.
 
 Le cache de découverte a un TTL de 30 secondes. Le journal de changements du SDK relie les ajouts et retraits d’outils aux notifications sur les clients prenant en charge `subscriptions/listen`. Les clients sans abonnement peuvent redemander la liste. Les lectures du document et les résultats de mutation restent traités au moment de l’appel. Les mesures facultatives `performance-PID.jsonl` contiennent le nom de l’opération, la durée, les volumes et le statut. Elles excluent le texte des messages, les arguments, les résultats et les jetons. Les options de stockage, de cache, de notifications et de mesures prennent effet au prochain lancement de Shaderixel.
 

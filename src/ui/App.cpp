@@ -639,6 +639,8 @@ void App::Shutdown() {
     for (auto& j : aiJobs) j.wait();
     gpu::Dev().WaitIdle();
     docs.clear();
+    partPreview = {};
+    parts.clear();
     gpu::Dev().ShutdownImGui();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -1002,6 +1004,7 @@ void App::Frame() {
     DrawPluginManager();
     DrawApiExplorer();
     if (decalsOpen) DrawDecals();
+    DrawPartPreview();
     if (decalPublish.open) DrawDecalPublish();
     DrawColorDialogs();
     DrawPhotoDialog();
@@ -1750,6 +1753,7 @@ void App::DrawMenuBar() {
         }
         if (v && ImGui::MenuItem("Publier un décalque MeshShade...")) decalPublish.open = true;
         if (v && v->doc->kind == 1 && ImGui::MenuItem("Gérer les décalques...")) decalsOpen = true;
+        if (v && ImGui::MenuItem("Essayer la matière sur une pièce...")) partPreview.open = true;
         if (v && v->doc->kind == 1 && ImGui::MenuItem("Exporter pour Unreal (modèle + matériau)...")) unrealDialog = true;
         if (v && v->doc->kind == 1 && ImGui::MenuItem("Cuisson des cartes (baker)...")) baker.open = true;
         if (v && v->doc->kind == 1 && ImGui::MenuItem("Exporter les textures du projet...")) {

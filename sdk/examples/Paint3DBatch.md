@@ -300,7 +300,37 @@ Le fichier `jobs.jsonl` contient les paramètres, les étapes, la progression de
 python .\paint3d_batch.py D:\Recettes\lot.json D:\Resultats\Essai01 --retry-failed
 ```
 
+Pour reprendre un lot interrompu, ou lui ajouter des tâches, utilisez `--resume`.
+
+```powershell
+python .\paint3d_batch.py D:\Recettes\lot.json D:\Resultats\Essai01 --resume
+```
+
+Une sortie déjà publiée est réutilisée (`reused` dans le journal) si sa recette, ses fichiers d’entrée et toutes ses empreintes sont inchangés. Une sortie incomplète, retouchée ou faite avec une autre recette met la tâche en échec avec la raison, sans rien modifier.
+
+### Modèle à plusieurs matériaux ou à textures répétées
+
+```json
+[{"id":"Dalle","source":"D:/Models/Dalle.glb","resolution":4096,"maps":{"embedded":true},"atlas":true,"project":true,"unreal":{}}]
+```
+
+`maps.embedded` contrôle la source avant de créer l’atlas. L’import direct demande un seul matériau, sans répétition `KHR_texture_transform`. Dans les autres cas, la tâche s’arrête et indique la cause. `atlas` déplie alors le modèle et y transfère ses matériaux. Livrez le mesh exporté, car les UV changent. `atlas` accepte aussi un objet de réglages `paint3d.reproject`, par exemple `{"padding":16}`.
+
 Le script ne remplace aucun répertoire de résultat existant. Il renvoie le code 1 si une tâche a échoué. Les lectures qui attendent la préparation des shaders sont relancées dans le délai de la tâche. Une écriture dont le résultat est incertain n’est jamais rejouée automatiquement.
+
+## Matière sur les vraies pièces
+
+`parts` montre la matière de la tâche sur d’autres modèles et ajoute `parts.png` aux sorties. Donnez une liste de chemins, une liste de pièces ou les paramètres complets de `paint3d.preview_parts`.
+
+```json
+"parts": {
+  "parts": [{"path":"D:/Models/Cabine.glb","slots":["Acier_peint"]}, {"path":"D:/Models/Dalle.glb","period":0.75}],
+  "views": [{"yaw":0.7,"pitch":0.35}, {"frame":"material","zoom":4}],
+  "studio": "grazing"
+}
+```
+
+`report.json` contient dans `parts` la taille réelle du motif et la densité de texture de chaque matériau. Les modèles comptent dans l’empreinte vérifiée par `--resume`.
 
 ## Recettes de production
 

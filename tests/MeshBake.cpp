@@ -295,6 +295,45 @@ int main() {
         check(projected.error.empty() && projected.maps[0].rgba[4*pixel+3]==7,"UDIM 1002 on second slot");
         sets.tiles.erase(1001);
         check(!TransferMaterial(low,&tiled,nullptr,{sets},transfer).error.empty(),"missing tile must not use another slot");
+        // The same triangle with its UVs moved across three repeats reads the same texels, scaled by the factors of its slot.
+        auto still=low,moved=low;  // seen by itself
+        for (auto& v:moved.vertices) { v.uv.x=v.uv.x*3-1.4f; v.uv.y=v.uv.y*3-1.4f; }
+        for (auto& v:still.vertices) { v.uv.x=v.uv.x*3+.6f; v.uv.y=v.uv.y*3+1.6f; }
+        TransferMap pattern{"orm",16,16,{}};
+        for (int i=0;i<256;++i) for (int k=0;k<4;++k) pattern.rgba.push_back(u8(k==3?255:(i*(37+k*20))&255));
+        TransferMap repeated;repeated.role="orm";
+        repeated.tiles[kRepeatTile]=std::make_shared<TransferMap>(pattern);
+        auto wrapped=[&](const MeshData& source) {
+            auto options=transfer;
+            const auto keys=MaterialTiles(source,{true});
+            options.tiles=&keys;
+            return TransferMaterial(low,&source,nullptr,{repeated},options);
+        };
+        const auto a=wrapped(moved),b=wrapped(still);
+        check(a.sameGeometry && !unfiltered.sameGeometry,"same geometry is matched triangle by triangle");
+        int apart=0;
+        for (size_t i=0;i<a.maps[0].rgba.size();++i) apart=std::max(apart,std::abs(int(a.maps[0].rgba[i])-b.maps[0].rgba[i]));
+        check(a.error.empty() && a.missed==0 && apart<=2,"repeated UVs keep the pattern in every tile");
+        repeated.uses[kRepeatTile].gain={1,.5f,0,1};
+        const auto scaled=wrapped(moved);
+        check(std::abs(int(scaled.maps[0].rgba[4*pixel+1])-a.maps[0].rgba[4*pixel+1]/2)<=1 && scaled.maps[0].rgba[4*pixel+2]==0,
+              "material factors of a source set");
+        // A texture transform is the same as moving the UVs.
+        repeated.uses[kRepeatTile]={{1,1,1,1},{3,3},{-1.4f,-1.4f}};
+        const auto transformed=wrapped(low);
+        apart=0;
+        for (size_t i=0;i<a.maps[0].rgba.size();++i) apart=std::max(apart,std::abs(int(a.maps[0].rgba[i])-transformed.maps[0].rgba[i]));
+        check(transformed.error.empty() && apart<=2,"texture scale and offset");
+        const auto slots=DescribeSlots(moved);
+        check(slots.size()==1 && slots[0].triangles==1 && slots[0].crossing==1 && slots[0].outside==1 &&
+              !DescribeSlots(low)[0].crossing && !DescribeSlots(low)[0].outside,"slot report");
+        // A map far finer than the atlas is averaged, not sampled at random.
+        TransferMap checker{"orm",1024,1024,{}};
+        for (int y=0;y<1024;++y) for (int x=0;x<1024;++x) checker.rgba.insert(checker.rgba.end(),4,u8((x^y)&1?255:0));
+        repeated.uses.clear();
+        repeated.tiles[kRepeatTile]=std::make_shared<TransferMap>(checker);
+        const auto fine=wrapped(moved);
+        check(fine.reduced>0 && std::abs(int(fine.maps[0].rgba[4*pixel])-128)<=2,"minified repeats stay smooth");
         auto wet=BakeSelection(low,64,24,0,{0,0,1});
         auto dry=BakeSelection(low,64,24,0,{0,0,-1});
         check(wet[4*pixel]>180 && dry[4*pixel]==0,"rain respects orientation");

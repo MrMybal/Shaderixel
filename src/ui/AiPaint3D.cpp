@@ -1,4 +1,5 @@
 #include "ui/App.h"
+#include "mesh/MaterialTransfer.h"
 #include "mesh/IceData.h"
 #include "ui/IceInspection.h"
 #include <set>
@@ -120,6 +121,7 @@ AiResult NoMesh() { return AiResult::Fail("NoMesh", "Ouvrez un projet ou un docu
 void App::RegisterAiPaint3D() {
     using namespace ai;
     RegisterMaterialInputs();
+    RegisterPartPreview();
     bridge.Register({"shaderixel.paint3d_info", "Lit le maillage, les tuiles UDIM, la caméra, les canaux et les calques de matière. Utilisez avant de peindre ou de cibler un matériau.",
         Schema({}), false, {}, [this](const Json&, const std::string&) {
             auto* v = Active();
@@ -168,9 +170,14 @@ void App::RegisterAiPaint3D() {
             r["smartMaps"]["channels"] = "R=ambient_occlusion G=convexity B=concavity A=relative_thickness";
             r["color0"] = mesh.colorComponents == 4 ? "rgba" : mesh.colorComponents == 3 ? "rgb" :
                           mesh.colorComponents == -1 ? "partial" : "missing";
+            const auto usage = DescribeSlots(mesh);
             for (const auto& slot : mesh.materials) {
                 Json item = Json::Object();
                 item["slot"] = slot.name;
+                const auto& use = usage[size_t(&slot - mesh.materials.data())];
+                item["triangles"] = use.triangles;
+                item["repeatedTriangles"] = use.outside;
+                item["repeatedByMaterial"] = bool(slot.tiledBaseColor.data || slot.tiledNormal.data || slot.tiledMetalRough.data);
                 item["baseColor"] = !slot.baseColorData.empty();
                 item["normalGL"] = bool(slot.normalData);
                 item["metalRough"] = bool(slot.metalRoughData);
@@ -338,10 +345,13 @@ void App::RegisterAiPaint3D() {
                 {"distance", Range("number", 0.2, 50)}, {"fov", Range("number", 0.1, 2.3)},
                 {"target", T("array")}, {"ortho", T("boolean")}}),
         false, {}, [this, setCamera](const Json& p, const std::string& workspace) {
-            auto* v = Active();
-            if (!v || !v->mesh) return NoMesh();
+            auto* current = Active();
+            if (!current || !current->mesh) return NoMesh();
             if (p.Has("target") && !Vector(p["target"], 3, -100, 100))
                 return AiResult::Fail("InvalidParameters", "target attend trois coordonnées finies");
+            return WhenChannelsReady(*current, [this, setCamera, p, workspace](DocView& view) -> AiResult {
+            auto* v = &view;
+            if (!v->mesh) return NoMesh();
             auto& s = *v->mesh;
             auto& renderer = v->renderer;
             if (!renderer.MeshPrepare(*v->doc, *ctx, s))
@@ -379,7 +389,7 @@ void App::RegisterAiPaint3D() {
                 job.done=false;
                 job.poll=[this,trace,capture,version,v,p,light,setCamera,workspace,w,h,attempt=0](AiResult& out) mutable {
                     if (capture->poll) return capture->poll(out);
-                    if (Active()!=v || !v->mesh || v->doc->ContentVersion()!=version || ++attempt>2048) {
+                    if (std::ranges::none_of(docs,[v](const auto& d){return d.get()==v;}) || !v->mesh || v->doc->ContentVersion()!=version || ++attempt>2048) {
                         out=AiResult::Fail("CaptureFailed","Projet modifié ou rendu interrompu"); return true;
                     }
                     auto& scene=*v->mesh;
@@ -493,7 +503,7 @@ void App::RegisterAiPaint3D() {
                 pass.pipeline=Kernel("mesh_resolve.slang");
                 if (!resolved || !pass.pipeline) return AiResult::Fail("CaptureFailed","Réduction indisponible");
                 pass.srv[0]=image; pass.uav[0]=resolved.get();
-                SetConstants(pass,std::array<u32,3>{w,h,ss});
+                SetConstants(pass,std::array<u32,6>{w,h,ss,0,0,0});
                 Dispatch2D(*ctx,pass,w,h);
                 image=resolved.get();
             }
@@ -518,6 +528,7 @@ void App::RegisterAiPaint3D() {
                 (s.pomHeight || material.tex[(int)PbrChannel::Height]);
             settings["uv"] = MaterialUVs(s.data).Describe();
             return CapturePng(pixels, workspace, std::move(settings));
+            });
         }, Schema({{"width", T("integer")}, {"height", T("integer")}, {"reference", T("object")}, {"settings", T("object")}},
                   {"width", "height", "reference", "settings"})});
 

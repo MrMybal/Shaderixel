@@ -21,6 +21,11 @@ const char* PbrChannelSuffix(PbrChannel c);  // file / Unreal suffix
 struct MeshMaterial {
     gpu::Buffer* previewIndices = nullptr; // Temporary face/UV island inspection only.
     u32 previewCount = 0;
+    // Other slots of the same model, each with its own previewIndices (preview on a real part).
+    const std::vector<MeshMaterial>* context = nullptr;
+    bool sceneRelief = true;            // reads the scene's POM and optics, false: a plain material of the model
+    gpu::Texture* pomHeight = nullptr;  // reduced copy of the scene's POM height
+    float bumpScale = 1;                // reduced / original texels, keeps the slope of a reduced height channel
     gpu::Texture* tex[(int)PbrChannel::Count] = {};
     gpu::Texture* iceMask = nullptr;
     float4 iceParams{}, iceTint{};

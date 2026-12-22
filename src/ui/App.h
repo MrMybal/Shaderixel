@@ -31,6 +31,7 @@
 #include "ui/CodeEdit.h"
 #include "ui/Documentation.h"
 #include "doc/ShapePaths.h"
+#include "ui/PartPreview.h"
 
 #include <mutex>
 
@@ -549,7 +550,8 @@ private:
     std::string exportUnrealDir;  // --export-unreal <folder>
     bool unrealDialog = false;
     Json UnrealSettings(Document& d);
-    std::string ExportForUnreal(DocView& v, const std::string& folder, bool materialOnly = false);
+    // published: the final folder when the package is written elsewhere first.
+    std::string ExportForUnreal(DocView& v, const std::string& folder, bool materialOnly = false, const std::string& published = {});
     void DrawUnrealExportDialog();
     void DrawLayoutSavePopup();
 
@@ -730,6 +732,28 @@ private:
     void RegisterToolApi();
     void RegisterDecalApi();
     void DrawDecals();
+    // The project's material on real parts (PartPreview.cpp)
+    void RegisterPartPreview();
+    // Every channel computed with its own effects: a render made while one still compiles shows a placeholder.
+    bool ChannelsReady(DocView& v);
+    u64 ChannelsHash(DocView& v);  // of the channels as evaluated last, 0 while an effect compiles
+    AiResult WhenChannelsReady(DocView& v, std::function<AiResult(DocView&)> run);
+    void DrawPartPreview();
+    void AddPreviewPart(const std::string& path);
+    PartEntry* PartFor(const std::string& path);
+    void DropChangedPart(const std::string& path);
+    void LightPart(PartModel& part, const DocView& v, const std::string& studio);
+    bool DrawPart(PartModel& part, DocView& v, gpu::Texture* target, const Rect& cell, u32 samples, bool parallax);
+    std::vector<PartEntry> parts;  // loaded models, the least recently used one leaves first
+    struct {
+        bool open = false, fit = true, relight = false;
+        std::vector<PartChoice> list;
+        int selected = 0, studio = 2;
+        u32 compare = 0;                    // project shown on the right, 0: none
+        const PartModel* framed = nullptr;  // the camera was placed for this model
+        gpu::TexturePtr target[2];
+        u64 drawn[2] = {};                  // what each target shows
+    } partPreview;
     void DrawDecalPublish();
     bool DrawPomSettings(PomSettings& pom);
     struct {

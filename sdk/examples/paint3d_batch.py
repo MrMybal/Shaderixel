@@ -62,6 +62,46 @@ def expand_intent(job):
     return item
 
 
+def fingerprint(job, through=None):
+    """Identify a job by its recipe and by the content of every file it names."""
+    files={}
+    def visit(value):
+        if isinstance(value,dict):
+            for v in value.values():
+                visit(v)
+        elif isinstance(value,list):
+            for v in value:
+                visit(v)
+        elif isinstance(value,str) and 3<len(value)<1024 and value not in files:
+            path=Path(value)
+            try:
+                if path.is_absolute() and path.is_file():
+                    files[value]=digest(path)
+            except OSError:
+                pass
+    visit(job)
+    recipe=json.dumps(dict(job=job,through=through),sort_keys=True,ensure_ascii=False)
+    return dict(recipe=hashlib.sha256(recipe.encode()).hexdigest(),inputs=files)
+
+
+def published(dest, current):
+    """Accept an existing output only if it is complete, unchanged and made from the same recipe and files."""
+    try:
+        report=json.loads((dest/'report.json').read_text('utf-8'))
+        files,known=report['files'],report.get('fingerprint')
+    except (OSError,ValueError,KeyError,TypeError):
+        raise FileExistsError(f'{dest} : dossier existant sans rapport de lot complet. Choisissez un autre dossier de sortie ou déplacez celui-ci.') from None
+    if not known:
+        raise FileExistsError(f'{dest} : sortie créée par une version qui n’enregistrait pas la recette. Elle ne peut pas être vérifiée.')
+    altered=[name for name,value in files.items() if not (dest/name).is_file() or digest(dest/name)!=value]
+    if altered:
+        raise FileExistsError(f'{dest} : sortie incomplète ou modifiée ({", ".join(altered[:5])}).')
+    if known!=current:
+        changed=[name for name in current['inputs'] if known['inputs'].get(name)!=current['inputs'][name]]
+        raise FileExistsError(f'{dest} : sortie faite avec '+('une autre recette' if known['recipe']!=current['recipe'] else
+                              'd’autres fichiers ('+', '.join(changed[:5])+')')+'. Choisissez un autre dossier de sortie.')
+
+
 def placement_plan(ids, seed):
     if not isinstance(ids,list) or not ids or not all(isinstance(s,str) and re.fullmatch('[a-zA-Z0-9_-]{1,80}',s) for s in ids):
         raise ValueError('Liste de placements non vide avec identifiants simples requise')
@@ -124,13 +164,13 @@ class Worker:
                 break
             message = result.stderr or result.stdout
             # Only repeat probes and readbacks. Never replay a timed-out write.
-            if op in ('api.status','paint3d.preview') and '"NotReady"' in message:
+            if op in ('api.status','paint3d.preview','paint3d.preview_parts') and '"NotReady"' in message:
                 time.sleep(.25)
                 continue
             raise RuntimeError(f'{op} : {message[:800]}')
         return json.loads(result.stdout) if op != 'download' else None
 
-    def execute(self, job, dest, final, log):
+    def execute(self, job, dest, final, log, job_id=None):
         self.deadline = time.monotonic() + float(job.get('timeout',180))
         while not self.descriptor.is_file():
             if self.process.poll() is not None or time.monotonic() >= self.deadline:
@@ -162,10 +202,28 @@ class Worker:
                 report['copy']=corrected_companion(Path(args['companion']),dest/filename)
                 report['copy']['path']=filename
             preflights.append(report)
+        atlas=None
+        embedded=[s.get('params',{}) for s in candidates if s.get('op')=='maps' and s.get('enabled',True) is not False]
+        if 'maps' in job:
+            embedded.append(job['maps'])
+        if any(entry.get('embedded') for entry in embedded) or job.get('atlas'):
+            # Known before any texture is allocated.
+            check=call('paint3d.check_source',path=job['source'])
+            log('source-preflight',report=check)
+            if job.get('atlas'):
+                if 'steps' in job or 'reproject' in job or not isinstance(job.get('maps'),dict) or not job['maps'].get('embedded'):
+                    raise ValueError('atlas accompagne maps.embedded, sans steps ni reproject')
+                if not check['paths']['reproject']:
+                    raise ValueError('Source non reprojetable : '+' '.join(check['issues']))
+                atlas=check
+            elif not check['paths']['import_maps']:
+                raise ValueError('Import direct impossible : '+' '.join(check['issues'])+
+                    (' Ajoutez "atlas": true pour déplier le modèle et y transférer ses matériaux. Le modèle livré aura de nouveaux UV.'
+                     if check['paths']['reproject'] else ''))
         log('import')
         options = dict(mesh='file',path=job['source'],name=job['id'],resolution=job.get('resolution',1024),
                        preserveUvs=job.get('preserveUvs',True))
-        if job.get('autoUv'):
+        if job.get('autoUv') or atlas:
             options.update(autoUv=True,preserveUvs=False)
         if job.get('canonicalCharacter'):
             if job.get('preserveUvs') or job.get('autoUv'):
@@ -179,6 +237,9 @@ class Worker:
                    mesh=info['mesh'],textureSets=info['textureSets'],udims=info['udims'],materials=info['materials'])
         if preflights:
             run["iceValidation"]=preflights
+        if atlas:
+            run['sourceCheck']=atlas
+            run.setdefault('warnings',[]).append('Matériaux réunis dans un atlas : livrez le modèle exporté avec ses nouveaux UV.')
         layers = {}
         outputs = []
 
@@ -248,6 +309,10 @@ class Worker:
                 run.setdefault('warnings',[]).append(
                     f"{op} — {result['degenerateTriangles']} triangles de surface UV nulle. "
                     "Contrôlez le dépliage et la géométrie des petites faces avant livraison.")
+            if result.get('reducedDetail',0)>.5:
+                run.setdefault('warnings',[]).append(
+                    f"{op} — l’atlas est au moins deux fois moins fin que les textures d’origine sur {result['reducedDetail']:.0%} de la surface. "
+                    "Augmentez la résolution, ou gardez les textures répétées dans le moteur.")
             if result['overlaps']:
                 run.setdefault('warnings',[]).append(
                     f"{op} — {result['overlaps']} pixels UV se chevauchent. "
@@ -276,8 +341,12 @@ class Worker:
                 steps.append(dict(op=op,params=params))
             if 'analyze' in job or 'validate' in job:
                 add('analyze',job.get('analyze',{}))
+            if atlas:
+                # The same surface: short rays, and a front limit so close parallel faces keep their own material.
+                add('reproject',{**dict(front=.002,back=.002,minDot=.25,padding=8),
+                                 **(job['atlas'] if isinstance(job['atlas'],dict) else {}),**job['maps'],'sourceMesh':job['source']})
             for key in ('reproject','maps'):
-                if key in job:
+                if key in job and not (atlas and key=='maps'):
                     add(key,job[key])
             for mask in job.get('corrections',[]):
                 add('mask',mask)
@@ -386,6 +455,10 @@ class Worker:
             run['steps'].append(dict(index=i,op=op,result=relocate(result)))
         recipe = {k:v for k,v in job.items() if k not in ('analyze','reproject','maps','corrections','layers','ice','pom','finish','environment','bake','generate')}
         recipe['steps']=steps
+        if atlas:  # already turned into a reproject step
+            recipe.pop('atlas')
+            recipe.pop('preserveUvs',None)
+            recipe['autoUv']=True
         if job.get('project'):
             log('save')
             name=job['id']+'.sx3d'
@@ -397,6 +470,18 @@ class Worker:
         if 'preview' in job:
             log('preview')
             view(job['preview'],'preview')
+        if 'parts' in job:
+            # The material on the real models, in one image: see paint3d.preview_parts.
+            log('parts')
+            spec=job['parts'] if isinstance(job['parts'],dict) else dict(parts=job['parts'])
+            spec=dict(spec,parts=[dict(path=item) if isinstance(item,str) else item for item in spec.get('parts',[])])
+            result=call('paint3d.preview_parts',**spec)
+            call('download',uri=result['reference']['uri'],file=dest/'parts.png')
+            run['parts']=result['settings']
+            outputs.append('parts.png')
+            for item in result['settings']['parts']:
+                for text in item.get('warnings',[]):
+                    run.setdefault('warnings',[]).append(f"{item['label']} — {text}")
         if 'review' in job:
             spec=job['review']
             defaults=dict(width=512,height=512,yaw=.65,pitch=.25,exposure=0,lightYaw=.8,lightPitch=.9,lightIntensity=1.6)
@@ -464,6 +549,7 @@ class Worker:
             manifest=relocate(json.loads(path.read_text('utf-8')))
             if job.get('project'):
                 manifest['source'] = str(final/(job['id']+'.sx3d'))
+                manifest['sourceRelative'] = Path(os.path.relpath(final/(job['id']+'.sx3d'),final/path.parent.relative_to(dest))).as_posix()
             write(path,manifest)
             run['unreal']=relocate(result)
             outputs.append(path.relative_to(dest).as_posix())
@@ -508,6 +594,7 @@ class Worker:
             if path.is_file():
                 run['files'][path.relative_to(dest).as_posix()]=digest(path)
         run['sourceHash']=digest(Path(job['source']))
+        run['fingerprint']=job_id
         write(dest/'recipe.json',[recipe])
         write(dest/'report.json',run)
 
@@ -570,7 +657,7 @@ def contact_sheet(path,title,views,comparisons=()):
                     f'<h1>{title}</h1><main>{"".join(cells)}</main></html>',encoding='utf-8')
 
 
-def run(app, jobs, out, retry, through=None):
+def run(app, jobs, out, retry, through=None, resume=False):
     out.mkdir(parents=True,exist_ok=True)
     journal = out/'jobs.jsonl'
     previous = {}
@@ -578,8 +665,13 @@ def run(app, jobs, out, retry, through=None):
         for line in journal.read_text('utf-8').splitlines():
             entry = json.loads(line)
             previous[entry['id']] = entry['state']
+    elif resume and journal.exists():
+        # A stopped run may leave an unfinished line.
+        if not journal.read_bytes().endswith(b'\n'):
+            with journal.open('a',encoding='utf-8') as report:
+                report.write('\n')
     elif journal.exists():
-        raise ValueError('Journal existant. Utilisez --retry-failed ou un nouveau répertoire.')
+        raise ValueError('Journal existant. Utilisez --resume, --retry-failed ou un nouveau répertoire.')
     if isinstance(jobs,dict):
         jobs=[jobs]
     jobs=[expand_intent(j) for j in jobs]
@@ -588,7 +680,7 @@ def run(app, jobs, out, retry, through=None):
         raise ValueError('Identifiants uniques requis (lettres, chiffres, tiret, soulignement)')
     worker = None
     failed = 0
-    with journal.open('a' if retry else 'x',encoding='utf-8') as report, tempfile.TemporaryDirectory(prefix='shaderixel-jobs-') as tmp:
+    with journal.open('a' if retry or resume else 'x',encoding='utf-8') as report, tempfile.TemporaryDirectory(prefix='shaderixel-jobs-') as tmp:
         try:
             for job in jobs:
                 key = job['id']
@@ -605,8 +697,12 @@ def run(app, jobs, out, retry, through=None):
                     path = Path(job['source'])
                     if not path.is_absolute() or not path.is_file():
                         raise ValueError(f'Source absente ou non absolue : {path}')
+                    current=fingerprint(job,through)
                     if dest.exists():
-                        raise FileExistsError(dest)
+                        published(dest,current)
+                        log('reused',progress=1)
+                        print(key,'reused',flush=True)
+                        continue
                     if worker is None:
                         worker = Worker(app,Path(tempfile.mkdtemp(dir=tmp)))
                     # Do not publish a partially written job. On Windows rename
@@ -615,7 +711,7 @@ def run(app, jobs, out, retry, through=None):
                         work = Path(stage)/key
                         work.mkdir()
                         worker.through=through
-                        worker.execute(job,work,dest,log)
+                        worker.execute(job,work,dest,log,current)
                         work.rename(dest)
                 except (Exception,KeyboardInterrupt) as error:
                     failed += 1
@@ -638,7 +734,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('jobs',type=Path)
     parser.add_argument('output',type=Path)
-    parser.add_argument('--retry-failed',action='store_true')
+    again=parser.add_mutually_exclusive_group()
+    again.add_argument('--retry-failed',action='store_true')
+    again.add_argument('--resume',action='store_true',help='Vérifier et réutiliser les sorties complètes, créer les autres')
     parser.add_argument('--through',type=int,help='Rejouer les N premières étapes et produire les sorties')
     args = parser.parse_args()
-    raise SystemExit(run(installation(),json.loads(args.jobs.read_text('utf-8-sig')),args.output.resolve(),args.retry_failed,args.through))
+    raise SystemExit(run(installation(),json.loads(args.jobs.read_text('utf-8-sig')),args.output.resolve(),args.retry_failed,args.through,args.resume))

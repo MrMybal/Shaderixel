@@ -1215,6 +1215,7 @@ inline constexpr ManualUiText kManualPanelTopics[] = {
     {"Explorateur API", "plugins_bridge"},
     {"Publier un décalque MeshShade", "paint3d"},
     {"Décalques 3D", "paint3d"},
+    {"Essai sur pièces", "paint3d"},
     {"Matériau du pinceau", "paint3d"},
     {"Rendu", "rendering"},
     {"Scène de rendu", "rendering"},

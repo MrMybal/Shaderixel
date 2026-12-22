@@ -197,6 +197,8 @@ void App::DrawView3D() {
                 flow(ImGui::CalcTextSize(rt).x + 8 * dpi);
                 ImGui::TextDisabled("%s", rt);
             }
+            if (button("Essai sur pièces...")) partPreview.open = true;
+            ui::HelpTooltip("Voir la matière de ce projet sur un autre modèle, avec ses vrais UV et sa vraie échelle");
             if (icon("rendercam", ui::IconRenderSettings, "Rendu et caméra... (lumières, post-traitement, focale)")) ImGui::OpenPopup("##view3drender");
             if (icon("turntable", ui::IconTurntable, "Turntable...\nExporter une vidéo (MP4) ou des images du modèle qui tourne sur lui-même.")) turntable.open = true;
             if (ImGui::BeginPopup("##view3drender")) {

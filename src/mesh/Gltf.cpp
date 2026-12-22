@@ -246,15 +246,21 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
         const Json& strength = m["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"];
         if (!strength.IsNull()) info.emissive = info.emissive * std::max(0.f, strength.F(1));
         const std::string slotName = info.name.empty() ? "matériau " + std::to_string(out.materials.size() + 1) : info.name;
+        info.pbrFactors = true;
         // The maps are read on the first UV set, without tiling: a map meant otherwise would land in the wrong place.
-        auto usable = [&](const Json& texture, const char* role) {
+        auto usable = [&](const Json& texture, const char* role, MeshMaterialInfo::TiledMap* tiled = nullptr) {
             if (texture["index"].I(-1) < 0) return false;
             const Json& tr = texture["extensions"]["KHR_texture_transform"];
             const int uv = tr["texCoord"].I(texture["texCoord"].I(0));
             if (uv != 0) { note(slotName + " : carte " + role + " ignorée (jeu d’UV " + std::to_string(uv) + ")"); return false; }
             if (tr["rotation"].F(0) != 0 || (tr.Has("scale") && (tr["scale"].At(0).F(1) != 1 || tr["scale"].At(1).F(1) != 1)) ||
                 (tr.Has("offset") && (tr["offset"].At(0).F(0) != 0 || tr["offset"].At(1).F(0) != 0))) {
-                note(slotName + " : carte " + role + " ignorée (répétition ou décalage de texture)");
+                if (tiled && tr["rotation"].F(0) == 0) {  // kept for a transfer to an atlas
+                    if (tr.Has("scale")) tiled->scale = {tr["scale"].At(0).F(1), tr["scale"].At(1).F(1)};
+                    if (tr.Has("offset")) tiled->offset = {tr["offset"].At(0).F(0), tr["offset"].At(1).F(0)};
+                    note(slotName + " : carte " + role + " répétée ou décalée, disponible avec paint3d.reproject");
+                    tiled->data = std::make_shared<const std::vector<u8>>();
+                } else note(slotName + " : carte " + role + " ignorée (répétition ou décalage de texture)");
                 return false;
             }
             return true;
@@ -284,14 +290,22 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
             }
             return nullptr;
         };
-        auto read = [&](const Json& texture, const char* role) { return usable(texture, role) ? embedded(texture, nullptr) : nullptr; };
-        if (usable(pbr["baseColorTexture"], "couleur"))
+        auto read = [&](const Json& texture, const char* role, MeshMaterialInfo::TiledMap* tiled = nullptr) -> std::shared_ptr<const std::vector<u8>> {
+            if (usable(texture, role, tiled)) return embedded(texture, nullptr);
+            if (tiled && tiled->data) tiled->data = embedded(texture, nullptr);
+            return nullptr;
+        };
+        if (usable(pbr["baseColorTexture"], "couleur", &info.tiledBaseColor)) {
             if (auto data = embedded(pbr["baseColorTexture"], &info.baseColorPath)) info.baseColorData = *data;
-        info.normalData = read(m["normalTexture"], "normale");
-        info.metalRoughData = read(pbr["metallicRoughnessTexture"], "métal/rugosité");
-        info.packedOcclusion = info.metalRoughData && m["occlusionTexture"]["index"].I(-1) >= 0 &&
+        } else if (info.tiledBaseColor.data) info.tiledBaseColor.data = embedded(pbr["baseColorTexture"], nullptr);
+        info.normalData = read(m["normalTexture"], "normale", &info.tiledNormal);
+        info.metalRoughData = read(pbr["metallicRoughnessTexture"], "métal/rugosité", &info.tiledMetalRough);
+        info.normalScale = m["normalTexture"]["scale"].F(1);
+        const bool sharedOcclusion = m["occlusionTexture"]["index"].I(-1) >= 0 &&
             m["occlusionTexture"]["index"].I() == pbr["metallicRoughnessTexture"]["index"].I(-1);
-        if (!info.packedOcclusion) info.occlusionData = read(m["occlusionTexture"], "occlusion");
+        info.packedOcclusion = info.metalRoughData && sharedOcclusion;
+        info.tiledPackedOcclusion = info.tiledMetalRough.data && sharedOcclusion;
+        if (!info.packedOcclusion && !info.tiledPackedOcclusion) info.occlusionData = read(m["occlusionTexture"], "occlusion");
         info.emissiveData = read(m["emissiveTexture"], "émissive");
         if (m["normalTexture"]["scale"].F(1) != 1) note(slotName + " : intensité de normale non reprise");
         if (m["occlusionTexture"]["strength"].F(1) != 1) note(slotName + " : intensité d’occlusion non reprise");

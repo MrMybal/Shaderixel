@@ -1,6 +1,6 @@
 // Resolve the post-processed preview in linear light. The raster buffer is sRGB.
 #include "common.slang"
-cbuffer Root : register(b0) { uint2 gSize; uint gFactor; };
+cbuffer Root : register(b0) { uint2 gSize; uint gFactor, gPad; uint2 gOrigin; };
 Texture2D<float4> gImage : register(t0);
 RWTexture2D<float4> gOut : register(u0);
 
@@ -14,5 +14,5 @@ void main(uint3 id : SV_DispatchThreadID)
         sum+=float4(SrgbToLinear(p.rgb),p.a);
     }
     sum/=float(gFactor*gFactor);
-    gOut[id.xy]=float4(LinearToSrgb(sum.rgb),sum.a);
+    gOut[gOrigin+id.xy]=float4(LinearToSrgb(sum.rgb),sum.a);
 }
