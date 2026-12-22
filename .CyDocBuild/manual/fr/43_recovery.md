@@ -5,7 +5,7 @@ description: Trouver la cause d’un résultat vide, récupérer le travail modi
 section: Manuel
 order: 42
 parent: troubleshooting
-sourceRevision: dc27b328d5fbd7b1
+sourceRevision: bd321a2cbf6a2fe7
 ---
 
 Commencez par le contrôle le plus simple qui distingue les causes probables. Préservez le fichier natif avant les essais destructifs. Annulation, instantanés, exports et versions natives ont des rôles différents.
@@ -49,6 +49,8 @@ Réduisez aperçu, rayons coûteux, taille/densité des touches, échantillons d
 Effacez les résultats obsolètes pour revenir au calcul direct. Les sources IA/upscale complètes peuvent dépasser l’aperçu. Le rendu CPU est une alternative de présentation, pas une commande exécutant tous les shaders image sur le processeur.
 
 ## Récupération des fichiers et de l’environnement {#file-and-environment-recovery}
+
+[Récupérer les documents non enregistrés après un arrêt brutal](doc:documents#recover-work)
 
 - Enregistrez une nouvelle version native avant UV, fusion, aplatissement ou réinitialisation complexes.
 - Annuler une fermeture/mise à jour garde le travail ouvert ; un export terminé ne prouve pas l’enregistrement du projet.

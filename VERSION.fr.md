@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.1.0-alpha.20261222 · Essai sur pièces, textures de personnages et récupération
+
+- Dans Paint 3D, **Essai sur pièces** compare un matériau sur huit modèles au maximum, avec leurs UV et leur échelle. Vérifiez la taille d’une répétition et la densité de texels avant l’export.
+- Inspectez les modèles texturés avec `paint3d.check_source`. La reprojection tient compte des UV répétées, des facteurs de matériau glTF, de l’échelle et du décalage des textures. Pour remplacer une carte liée en conservant les calques et leurs corrections, utilisez `replace=true`.
+- Générez la peau et les iris sur quatre tuiles UDIM canoniques. La commande `ShaderixelCli --headless list` présente les outils de personnages, dont l’export des cartes de rides pour Unreal. Le traitement des photos UV demande une instance locale de ComfyUI et un modèle compatible.
+- Après un arrêt brutal, choisissez **Récupérer**, vérifiez chaque document et enregistrez-le sous un nouveau nom. Le réglage **Affichage → Sauvegarde automatique** est fixé à cinq minutes par défaut.
+- **Gardez une copie de vos projets importants avant de les enregistrer.** Les projets avec cartes intégrées ou couleurs de sommets peuvent passer au format v4, illisible par les anciennes versions. Pour reprendre un lot et réutiliser les résultats complets et inchangés, ajoutez `--resume`.
+
+[Téléchargements et empreintes SHA-256](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261222)
+
 ## 0.1.0-alpha.20261216 · Atelier de surfaces et reconnaissance des pièces
 
 - L’atelier Paint 3D identifie les composants et propose des matériaux, de l’usure fonctionnelle, des marquages et des trappes en relief. Les réseaux ramifiés, les fibres, les colonies et les excroissances complètent les outils organiques.

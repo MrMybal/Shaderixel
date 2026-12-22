@@ -5,7 +5,7 @@ description: Ce répertoire couvre tous les panneaux de Fenêtre > Panneaux et l
 section: Manuel
 order: 43
 parent: workspace
-sourceRevision: 19ee905c49d24019
+sourceRevision: 5ac35ffc4b2941db
 ---
 
 Ce répertoire couvre tous les panneaux de Fenêtre > Panneaux et les dialogues utilisateur directement nommés. Chaque entrée explique son rôle et renvoie à la procédure. F1 suit le panneau actif, avec des fiches plus précises pour outils, nœuds, pinceaux et étapes d’action sélectionnés.
@@ -45,6 +45,12 @@ Modifiez graphes par pixel ou code, compilez et prévisualisez. Un nœud de shad
 Inspectez et peignez modèle UV, canal et éclairage. F1 suit aussi l’outil actif.
 
 [Ouvrir le guide de cette fonction](doc:paint3d)
+
+## Essai sur pièces {#try-on-parts}
+
+Montrez la matière du projet sur un autre modèle, avec ses vrais UV, sa taille et ses autres matériaux. Ni le projet ni le fichier du modèle ne changent. Choisissez les matériaux, la taille du motif et la lumière, et comparez deux projets ouverts côte à côte.
+
+[Ouvrir le guide de cette fonction](doc:paint3d#try-on-parts)
 
 ## Propriétés {#properties}
 

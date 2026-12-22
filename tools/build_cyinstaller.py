@@ -71,7 +71,6 @@ def stage_payload(package, build, stage, crt=None):
     shutil.copy2(ROOT / '.cyinstaller/assets/CyInstaller-LICENSE', stage / 'licences/cyinstaller/LICENSE')
     for name in ('VERSION', 'VERSION.md', 'VERSION.fr.md', 'LICENSE', 'CHANGELOG.md'):
         shutil.copy2(ROOT / name, stage / name)
-    shutil.copy2(ROOT / 'docs/ASSISTANT_MCP.fr.md', stage / 'Assistant-MCP.fr.md')
     shutil.copy2(ROOT / 'docs/PRESETS.md', stage / 'PRESETS.md')
     shutil.copytree(build / 'cymcp-licenses', stage / 'licences/cymcp', dirs_exist_ok=True)
     shutil.copytree(build / 'cymodelhub-licenses', stage / 'licences/cymodelhub', dirs_exist_ok=True)

@@ -5,7 +5,7 @@ description: This directory covers every panel in Window > Panels and the applic
 section: Handbook
 order: 43
 parent: workspace
-revision: 19ee905c49d24019
+revision: 5ac35ffc4b2941db
 ---
 
 This directory covers every panel in Window > Panels and the application's directly named user dialogs. Each entry explains its role and links to the corresponding workflow. F1 follows the focused panel, with more specific references for selected tools, nodes, brushes and action steps.
@@ -46,6 +46,12 @@ Edit per-pixel shader graphs or code, compile and preview. A selected shader nod
 Inspect and paint a UV-mapped model, its material channel and lighting. F1 also follows the active tool.
 
 [Open the workflow guide](doc:paint3d)
+
+## Try on parts {#try-on-parts}
+
+Show the project's material on another model, with its real UVs, size and other materials. Neither the project nor the model file changes. Choose the slots, the size of the motif and the light, and compare two open projects side by side.
+
+[Open the workflow guide](doc:paint3d#try-on-parts)
 
 ## Properties {#properties}
 

@@ -97,10 +97,8 @@ def stage_payload(build, destination, slang):
     for name in ('LICENSE', 'VERSION', 'CHANGELOG.md'):
         shutil.copyfile(ROOT / name, destination / name)
     shutil.copyfile(ROOT / 'assets/logo.png', destination / 'logo.png')
-    copy_readme(destination)
-    for source, name in (('docs/ASSISTANT_MCP.fr.md', 'Assistant-MCP.fr.md'),
-                         ('docs/CYMODELHUB.fr.md', 'CyModelHub.fr.md')):
-        shutil.copyfile(ROOT/source, destination/name)
+    copy_readme(destination, unreal_dir='Unreal/ShaderixelLink')
+    shutil.copyfile(ROOT / 'docs/CYMODELHUB.fr.md', destination / 'CyModelHub.fr.md')
     licenses = destination / 'licences'
     licenses.mkdir(exist_ok=True)
     (licenses/'cyinstaller').mkdir()

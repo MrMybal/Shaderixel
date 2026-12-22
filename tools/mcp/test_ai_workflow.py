@@ -299,6 +299,11 @@ def recovery(app, exe):
     call = Worker(app, exe, root, SX_TEST_AUTOSAVE='1')
     try:
         call.ready()
+        # MCP can answer before the eighth startup frame, when recovery runs.
+        end = time.monotonic() + 30
+        while not call('document.list')['documents']:
+            assert time.monotonic() < end, 'the recovery copy was not reopened'
+            time.sleep(.2)
         info = call('document.info')
         assert info['name'] == 'Precious' and [l['name'] for l in info['layers']] == layers, info
         call('document.save', path=str(root / 'saved.sxl'))

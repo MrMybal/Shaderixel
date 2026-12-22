@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.1.0-alpha.20261222 · Material previews, character textures and recovery
+
+- Use **Try on parts** in Paint 3D to compare a material on up to eight models with their own UVs and scale. Check the size of one repeat and the texel density before exporting.
+- Inspect textured models with `paint3d.check_source`. Reprojection now handles repeated UVs, glTF material factors and texture scale and offset. Replace linked maps with `replace=true` to keep layers and reapply corrections.
+- Generate skin and iris textures across four canonical UDIM tiles. Run `ShaderixelCli --headless list` for the character tools and export wrinkle maps for Unreal. UV photo processing requires a local ComfyUI instance and a compatible checkpoint.
+- After an unexpected shutdown, select **Recover**, review each document and save it under a new name. **View → Automatic save** defaults to five minutes.
+- **Keep a copy of important projects before saving.** Projects with embedded maps or vertex colors can use format v4, which older builds cannot open. Batch jobs can use `--resume` to reuse completed, unchanged results.
+
+[Downloads and SHA-256 checksums](https://github.com/MrMybal/Shaderixel/releases/tag/v0.1.0-alpha.20261222)
+
 ## 0.1.0-alpha.20261216 · Surface workshop and part recognition
 
 - Paint 3D identifies components and proposes materials, functional wear, markings and recessed hatches. Organic tools add branching networks, fibers, colonies and mesh growth.

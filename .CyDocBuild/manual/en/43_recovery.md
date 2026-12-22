@@ -5,7 +5,7 @@ description: Find a blank result’s cause, restore editable work and reduce mem
 section: Handbook
 order: 42
 parent: troubleshooting
-revision: dc27b328d5fbd7b1
+revision: bd321a2cbf6a2fe7
 ---
 
 Start with the smallest check that distinguishes the likely causes. Preserve the editable file before destructive experiments. Undo, snapshots, exported images and saved native versions serve different purposes.
@@ -49,6 +49,8 @@ Reduce preview size, expensive blur/sampling radii, brush size/dab density, rend
 Clear obsolete retained results if live recomputation is wanted. Full-resolution AI/upscale sources may be larger than the graph preview. CPU rendering is an alternative for presentation rendering, not a switch that runs every image shader on the CPU.
 
 ## File and environment recovery {#file-and-environment-recovery}
+
+[Recover unsaved documents after a crash](doc:documents#recover-work)
 
 - Save a new native version before repacking UVs, merging, flattening or resetting a complex setup.
 - If closing/updating prompts about unsaved work, Cancel keeps it open; do not assume a project has been saved merely because an export completed.

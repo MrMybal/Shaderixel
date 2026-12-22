@@ -7,7 +7,7 @@ order: 2
 parent: getting-started
 previous: workspace
 next: layers
-revision: 68f1807994532397
+revision: 9b7c33253ad99a15
 ---
 
 A native .sxl file stores an editable image document. Paint 3D projects use .sx3d. A flattened export is a delivery image; it does not replace the editable project.
@@ -29,6 +29,14 @@ Ctrl+S saves; Ctrl+Shift+S chooses another path. A changed document has an unsav
 Save before running export tools with relative filenames: they resolve beside the saved document. An unsaved document uses exports/ beside the executable.
 
 A linked smart object still depends on its external source. Moving only the parent document does not relocate that source. Embed content for a self-contained handoff.
+
+## Recover unsaved work {#recover-work}
+
+Shaderixel keeps a separate recovery copy of each modified document. Under **View → Automatic save**, choose an interval from 1 to 60 minutes. The default is 5 minutes. Set it to 0 to turn recovery copies off.
+
+After an unexpected shutdown, check the times in **Recovered documents**. Choose **Recover** to reopen the copies, then use **Save As** to keep both versions. **Later** keeps the copies for the next launch. **Delete these copies** discards them. Changes made after the last automatic copy may be lost.
+
+Keep a backup before saving projects with embedded maps or vertex colors. These can use format v4, which older builds cannot open.
 
 ## Templates and precision {#templates-and-precision}
 

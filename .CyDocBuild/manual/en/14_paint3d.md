@@ -4,7 +4,7 @@ title: Paint 3D, materials and baking
 description: Create a Paint 3D project from File.
 section: Create / 3D painting
 order: 120
-revision: 4a383d092b35cc7d
+revision: de3a1eb90456f082
 ---
 
 Create a Paint 3D project from File. Import a supported mesh or choose a primitive. Inspect UVs and texture resolution before detailed painting.
@@ -25,6 +25,14 @@ Create a Paint 3D project from File. Import a supported mesh or choose a primiti
 Start with a full base layer, then localize paint/wear, cavity dirt and directional dust. Roughness and metalness are numbers rather than cosmetic RGB tints. Follow-layer masks can anchor on, at the edge of, around or away from another layer; preserve that relationship when reordering.
 
 For image fills, inspect UV/triplanar mapping, scale, rotation and offsets. Baked photo lighting may look plausible in base color while giving incorrect roughness/height estimates. Inspect individual channels under neutral lighting.
+
+## Try a material on parts {#try-on-parts}
+
+Open the material project and choose **Try on parts** in the 3D view. Add models, select the material slots to preview and compare them under the same lighting. Check the size of one repeat and the texels per meter. Zoom in on a seam, then zoom out to judge repetition across the whole part. The preview leaves the models unchanged.
+
+For models with repeated UVs, use `paint3d.check_source` to inspect the source before importing. If you reproject onto a fresh atlas, export the mesh with the new UVs alongside the textures.
+
+For character work, use `ShaderixelCli --headless list` to find the skin, iris, UV photo and character export operations. Procedural generation works offline. UV photo processing needs local ComfyUI and a compatible checkpoint.
 
 ## Channels and materials {#channels-and-materials}
 

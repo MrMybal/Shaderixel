@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.0-alpha.20261222] - 2026-12-22
+<!-- cyinstaller: severity=recommended -->
+### Added
+- Try materials on up to eight models with real UVs, scale and texel density in Paint 3D or with paint3d.preview_parts.
+- Generate skin, irises and wrinkle maps for character packs through the CLI and MCP. Process UV photos with local ComfyUI.
+- Recover unsaved documents after a crash. Adjust the automatic save interval in View.
+- Inspect source materials with paint3d.check_source, target an open document by ID and resume completed batch jobs.
+### Fixed
+- Reproject repeated UVs and transformed glTF textures, replace linked maps while retaining corrections, and handle sparse glTF data.
+- Wait for pending effects and masks before rendering and exporting. Preserve earlier undo steps and finish pending writes on exit.
+- Export opacity to Unreal and keep the project link relative to the manifest.
+### Compatibility
+- Back up projects before saving. Embedded maps and vertex colors can use format v4, which older builds cannot read.
+- Procedural character generation works offline. UV photo processing requires a local ComfyUI checkpoint.
+
 ## [0.1.0-alpha.20261216] - 2026-12-16
 <!-- cyinstaller: severity=recommended -->
 ### Added

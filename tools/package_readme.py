@@ -12,8 +12,16 @@ README_IMAGES = ('assets/logo.png', 'website/media/ui-toolkit.webp') + tuple(
 )
 
 
-def copy_readme(destination):
+def copy_readme(destination, *, unreal_dir='Unreal/Sources/ShaderixelLink'):
     destination = Path(destination)
+    # Both guides live at the package root, beside the installed SDK.
+    guide = (ROOT / 'docs/ASSISTANT_MCP.fr.md').read_text(encoding='utf-8')
+    guide = guide.replace('](../sdk/', '](SDK/').replace('](../unreal/ShaderixelLink/', f']({unreal_dir}/')
+    guide = guide.replace('](../examples/mcp-settings.json)', '](SDK/examples/mcp-settings.json)')
+    (destination / 'Assistant-MCP.fr.md').write_text(guide, encoding='utf-8', newline='\n')
+    shutil.copy2(ROOT / 'docs/AI_GUIDE.md', destination / 'Assistant-MCP.md')
+    (destination / 'SDK/examples').mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / 'examples/mcp-settings.json', destination / 'SDK/examples/mcp-settings.json')
     for language in ("en", "fr"):
         source = ROOT / "docs" / ("CYINSTALLER.md" if language == "en" else "CYINSTALLER.fr.md")
         text = source.read_text(encoding='utf-8')
@@ -37,7 +45,8 @@ def copy_readme(destination):
         if relative.endswith('.md'):
             # In a package the repository's examples/ documents live in Exemples/2D.
             text = target.read_text(encoding='utf-8')
-            text = text.replace('](examples/', '](Exemples/2D/')
+            text = text.replace('](examples/', '](Exemples/2D/').replace('](sdk/', '](SDK/')
+            text = text.replace('](docs/AI_GUIDE.md)', '](Assistant-MCP.md)')
             text = text.replace('](docs/ASSISTANT_MCP.fr.md)', '](Assistant-MCP.fr.md)')
             text = text.replace('](docs/CYINSTALLER.fr.md)', '](CyInstaller.fr.md)')
             text = text.replace('](docs/CYINSTALLER.md)', '](CyInstaller.md)')

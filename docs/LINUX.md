@@ -149,7 +149,7 @@ Network discovery remains CyMCPHub's responsibility.
   works; saved Windows Ink/Wintab preferences are retained.
 - Supply a monitor ICC profile explicitly through SX_MONITOR_ICC; automatic
   monitor-profile detection is not implemented.
-- Resave old v1 XPRESS projects on Windows. Current v2/v3 documents are portable.
+- Resave old v1 XPRESS projects on Windows. Formats v2 through v4 are portable. Keep a copy before saving embedded maps or vertex colors in v4 if you still use older versions.
 - WSL/Xvfb validation does not establish hardware GPU, Wayland, tablet or Unreal
   Editor compatibility, or real neural inference. Full HEIC/AVIF and RAW validation
   still requires representative files.

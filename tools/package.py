@@ -429,10 +429,8 @@ def main():
         shutil.rmtree(dist)
     os.makedirs(dist)
     for f in os.listdir(BUILD):
-        if f.lower().endswith(('.exe', '.dll')) and f not in ('ShaderixelMcpGatewayTests.exe', 'ShaderixelMcpProbe.exe'):
+        if f.lower().endswith('.dll') or f in ('Shaderixel.exe', 'ShaderixelVk.exe', 'ShaderixelCli.exe'):
             shutil.copy2(os.path.join(BUILD, f), dist)
-    copy_readme(dist)
-    shutil.copy2(os.path.join(ROOT, 'docs', 'ASSISTANT_MCP.fr.md'), os.path.join(dist, 'Assistant-MCP.fr.md'))
     copy_manual(dist)
     shutil.copytree(os.path.join(ROOT, 'docs', 'screenshots'), os.path.join(dist, 'docs', 'screenshots'))
     # Reviewed UI guides and self-contained documents, with package-relative links.
@@ -471,6 +469,7 @@ def main():
     if os.path.isdir(built_plugins):
         shutil.copytree(built_plugins, os.path.join(dist, 'plugins'), ignore=shutil.ignore_patterns('*.pdb', '*.ilk', '*.lib', '*.exp', '__pycache__'))
     shutil.copytree(os.path.join(ROOT, 'sdk'), os.path.join(dist, 'SDK'), ignore=shutil.ignore_patterns('__pycache__', 'build'))
+    copy_readme(dist)
     shutil.copy2(os.path.join(ROOT, 'docs', 'PLUGINS.md'), os.path.join(dist, 'SDK', 'LISEZMOI_Plugins.md'))
     # Python helpers run by the app (Select > Subject).
     shutil.copytree(os.path.join(ROOT, 'tools', 'ai'), os.path.join(dist, 'ai'))

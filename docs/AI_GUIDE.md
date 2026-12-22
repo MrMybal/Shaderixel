@@ -1,5 +1,21 @@
 # Shaderixel assistant guide
 
+## Character textures without an editor
+
+Run `ShaderixelCli --headless list` and inspect the inputs with
+`ShaderixelCli --headless describe character.generate_skin`. Use a new absolute
+output directory for every operation. Start with a small preview, for example
+`{"output":"D:/Renders/Ada/Base","resolution":256,"style":"realistic"}`.
+Pass the JSON on standard input to `ShaderixelCli --headless invoke character.generate_skin -`.
+On Linux, use an absolute Linux path and the native `ShaderixelCli` executable.
+
+Use `character.generate_iris` to replace the eyes on tile 1003. Pass the base
+pack as `source` and the iris pack as `eyes` to `character.export_cychar_textures`.
+Keep the resolution and UV layout identical. Only `character.delight_photo_uv`
+needs a local ComfyUI service and a compatible checkpoint.
+
+## Paint 3D in an open editor
+
 For Paint 3D work, call `api.status` before editing. A successful `list` only
 checks the operation registry. Check `busy`, `phase` and `progress` even if
 `ready` is true. Read `paint3d.info` for the available embedded maps, source

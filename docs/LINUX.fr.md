@@ -152,7 +152,7 @@ Shaderixel ; la découverte réseau reste le rôle de CyMCPHub.
 - Profil ICC du moniteur fourni explicitement par `SX_MONITOR_ICC` ; détection
   automatique du profil d'écran non implémentée.
 - Les anciens projets v1 XPRESS doivent être réenregistrés sous Windows. Les
-  formats récents v2/v3 sont portables.
+  formats v2 à v4 sont portables. Si vous utilisez encore une ancienne version, gardez une copie avant d’enregistrer des cartes intégrées ou des couleurs de sommets en v4.
 - Pas de validation matérielle d'un GPU, de Wayland, d'une tablette, d'Unreal
   Editor ni de vraie inférence IA dans WSL/Xvfb. Les décodeurs HEIC/AVIF et RAW
   demandent encore des fichiers représentatifs pour une validation complète.

@@ -4,7 +4,7 @@ title: Paint 3D, matériaux et cuisson
 description: 1.
 section: Créer / Peinture 3D
 order: 120
-sourceRevision: 4a383d092b35cc7d
+sourceRevision: de3a1eb90456f082
 ---
 
 ```image
@@ -25,6 +25,14 @@ Commencez par une couche pleine puis localisez peinture/usure, saleté des creux
 Pour un remplissage image, contrôlez UV/triplanaire, échelle, rotation et décalages. Une photo éclairée peut sembler plausible en couleur mais donner des estimations de hauteur/rugosité incorrectes. Inspectez les canaux sous lumière neutre.
 
 Créez un projet Paint 3D depuis Fichier. Importez un maillage compatible ou choisissez une primitive. Inspectez UV et résolution avant la peinture détaillée.
+
+## Essayer un matériau sur des pièces {#try-on-parts}
+
+Ouvrez le projet du matériau et choisissez **Essai sur pièces** dans la vue 3D. Ajoutez des modèles, sélectionnez les emplacements du matériau à tester et comparez les pièces sous le même éclairage. Vérifiez la taille d’une répétition et le nombre de texels par mètre. Zoomez sur une couture puis reculez pour juger la répétition sur la pièce entière. L’aperçu laisse les modèles intacts.
+
+Pour un modèle avec des UV répétées, utilisez `paint3d.check_source` avant l’import. Si vous reprojetez les textures sur un nouvel atlas, exportez aussi le maillage avec ses nouvelles UV.
+
+Pour les personnages, lancez `ShaderixelCli --headless list` pour identifier les opérations de peau, d’iris, de photo UV et d’export. La génération procédurale fonctionne hors ligne. Le traitement des photos UV nécessite ComfyUI en local et un modèle compatible.
 
 ## Canaux et matériaux {#channels-and-materials}
 

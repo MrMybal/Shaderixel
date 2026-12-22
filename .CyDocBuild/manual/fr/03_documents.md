@@ -7,7 +7,7 @@ order: 2
 parent: getting-started
 previous: workspace
 next: layers
-sourceRevision: 68f1807994532397
+sourceRevision: 9b7c33253ad99a15
 ---
 
 Gardez un original natif pour l’édition et des exports distincts clairement nommés. Enregistrer sous change aussi la base des exports relatifs du graphe. Un exemple d’exercice livré s’ouvre comme copie non enregistrée : Enregistrer demande une destination.
@@ -29,6 +29,14 @@ Ctrl+S enregistre ; Ctrl+Maj+S choisit un autre chemin. Le document modifié por
 Enregistrez avant d'exécuter un outil utilisant des noms d'export relatifs : ils se résolvent à côté du document. Sans document enregistré, ils utilisent exports/ à côté de l'exécutable.
 
 Un objet dynamique lié dépend toujours de son fichier source. Déplacer le document parent ne déplace pas cette source ; incorporez le contenu pour un échange autonome.
+
+## Récupérer un travail non enregistré {#recover-work}
+
+Shaderixel conserve une copie de secours distincte de chaque document modifié. Dans **Affichage → Sauvegarde automatique**, choisissez un intervalle de 1 à 60 minutes. La valeur par défaut est de 5 minutes. Réglez-la sur 0 pour désactiver les copies.
+
+Après un arrêt brutal, vérifiez les horaires dans **Documents récupérés**. Choisissez **Récupérer** pour rouvrir les copies, puis **Enregistrer sous** pour conserver les deux versions. **Plus tard** garde les copies pour le prochain démarrage. **Supprimer ces copies** les efface. Les modifications postérieures à la dernière copie peuvent être perdues.
+
+Gardez une sauvegarde avant d’enregistrer un projet avec des cartes intégrées ou des couleurs de sommets. Il peut passer au format v4, illisible par les anciennes versions.
 
 ## Modèles et précision {#templates-and-precision}
 
