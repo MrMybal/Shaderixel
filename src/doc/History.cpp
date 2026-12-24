@@ -40,6 +40,7 @@ std::vector<u8> Unshuffle(const std::vector<u8>& in, u32 bpp) {
 
 u64 (*History::Gesture)() = nullptr;
 bool (*History::UserActing)() = nullptr;
+std::function<void(History&, const DocState&)> History::BeforeState;
 
 void History::BeginGroup() {
     if (groupDepth++ != externalDepth) return;
@@ -186,6 +187,7 @@ void History::Account(const Entry& e, int sign) {
 }
 
 void History::PushState(const std::string& label, const DocState& before, const DocState& after) {
+    if (BeforeState) BeforeState(*this, before);
     Entry e;
     e.label = label;
     e.before = before;

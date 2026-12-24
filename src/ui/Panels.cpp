@@ -276,6 +276,7 @@ void App::DrawLayers() {
     ImGui::BeginChild("##layerlist", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() - 4), ImGuiChildFlags_Borders);
     auto& layers = d.S().layers;
     Id dragId = 0, dropTarget = 0;
+    Id writeText = 0;
     std::pair<Id, std::string> fxDrop;  // effect dropped on a layer row
     bool dropInto = false;
     auto hiddenByCollapse = [&](const Layer& l) {
@@ -360,6 +361,7 @@ void App::DrawLayers() {
                 d.S().editMask = false;
                 if (group && ImGui::IsMouseDoubleClicked(0)) l.collapsed = !l.collapsed;
                 if (l.kind == LayerKind::Smart && ImGui::IsMouseDoubleClicked(0)) smartEditRequest = l.id;
+                if (l.kind == LayerKind::Text && !l.locked && ImGui::IsMouseDoubleClicked(0)) writeText = l.id;
             }
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
@@ -508,6 +510,11 @@ void App::DrawLayers() {
     }
     ImGui::Dummy(ImVec2(1, 1));
     ImGui::EndChild();
+    if (const Layer* tl = writeText ? d.FindLayer(writeText) : nullptr) {
+        // Double click on a text: written on the image, all selected.
+        ImGui::SetWindowFocus("Canevas");
+        BeginTextEdit(*v, writeText, 0, Utf8Length(tl->text.content));
+    }
     if (smartEditRequest) {
         if (Layer* sl = d.FindLayer(smartEditRequest)) EditSmartContents(*v, *sl);
         smartEditRequest = 0;
@@ -1243,19 +1250,40 @@ void App::DrawBrush() {
         ImGui::TextDisabled("Glisser : tracer (Maj : proportions). Déplacement (V) pour bouger.");
     } else if (tool == Tool::Text) {
         ImGui::SeparatorText("Texte");
-        ImGui::TextWrapped("Clic : nouveau calque de texte. Le texte se modifie dans Propriétés ; outil Déplacement pour le placer.");
-        ImGui::SliderFloat("Taille", &textDefaults.size, 4, 1000, "%.0f px", ImGuiSliderFlags_Logarithmic);
-        ImGui::Combo("Alignement", &textDefaults.align, "Gauche\0Centre\0Droite\0");
-        std::string fname = textDefaults.font.empty() ? "segoeui" : PathUtf8(Utf8Path(textDefaults.font).stem());
+        // The active text, or the next ones.
+        DocView* tv = Active();
+        Layer* tl = tv && tv->doc->Mode() == DocMode::Layers ? tv->doc->ActiveLayer() : nullptr;
+        if (tl && (tl->kind != LayerKind::Text || tl->locked)) tl = nullptr;
+        TextStyle& ts = tl ? tl->text : textDefaults;
+        auto track = [&](const char* label) { if (tl) TrackUndo(label); };
+        std::string fname = ts.font.empty() ? "segoeui" : PathUtf8(Utf8Path(ts.font).stem());
         if (ImGui::BeginCombo("Police", fname.c_str(), ImGuiComboFlags_HeightLarge)) {
             ImGui::InputTextWithHint("##ff", "Filtrer...", fontFilter, sizeof(fontFilter));
             for (auto& f : SystemFonts()) {
                 if (fontFilter[0] && f.name.find(fontFilter) == std::string::npos) continue;
-                if (ImGui::Selectable(f.name.c_str(), f.path == textDefaults.font)) textDefaults.font = f.path;
+                if (ImGui::Selectable(f.name.c_str(), f.path == ts.font)) {
+                    ts.font = textDefaults.font = f.path;
+                    if (tl) { tv->history.PushState("Police", frameBefore, tv->doc->S()); tv->doc->dirty = true; }
+                }
             }
             ImGui::EndCombo();
         }
-        ImGui::TextDisabled("Couleur : premier plan.");
+        if (ImGui::SliderFloat("Taille", &ts.size, 4, 2000, "%.0f px", ImGuiSliderFlags_Logarithmic)) {
+            textDefaults.size = ts.size;
+            if (tl) tv->doc->dirty = true;
+        }
+        track("Taille du texte");
+        if (ImGui::Combo("Alignement", &ts.align, "Gauche\0Centre\0Droite\0")) {
+            textDefaults.align = ts.align;
+            if (tl) { tv->history.PushState("Alignement", frameBefore, tv->doc->S()); tv->doc->dirty = true; }
+        }
+        if (tl) {
+            if (ImGui::ColorEdit4("Couleur", &ts.color.x, ImGuiColorEditFlags_AlphaBar)) tv->doc->dirty = true;
+            track("Couleur du texte");
+        } else {
+            ImGui::TextDisabled("Couleur : premier plan.");
+        }
+        ImGui::TextWrapped("Clic : écrire sur l'image ou modifier un texte. Double-clic : choisir un mot. Ctrl+glisser : déplacer. Échap ou clic à côté : terminer.");
     } else if (tool == Tool::Crop) {
         ImGui::SeparatorText("Recadrage");
         ImGui::TextWrapped("Tracez le cadre (Maj : carré), puis Entrée ou double-clic pour recadrer. Échap : annuler. Le cadre peut dépasser l'image pour agrandir la zone de travail.");

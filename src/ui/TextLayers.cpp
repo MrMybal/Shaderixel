@@ -51,6 +51,16 @@ void App::SyncTextLayers(DocView& v) {
     (void)any;
 }
 
+// Corners of a box of the layer once its Transform filter is applied; false without one.
+bool App::PlacedFrame(const Document& d, const Layer& l, const Rect& r, float2 corners[4]) const {
+    float2 q[4];
+    if (!TextQuad(d, l, q)) return false;
+    const float2 ax = (q[1] - q[0]) * (1.0f / d.Width()), ay = (q[3] - q[0]) * (1.0f / d.Height());
+    const float2 in[4] = {{(float)r.x0, (float)r.y0}, {(float)r.x1, (float)r.y0}, {(float)r.x1, (float)r.y1}, {(float)r.x0, (float)r.y1}};
+    for (int i = 0; i < 4; ++i) corners[i] = q[0] + ax * in[i].x + ay * in[i].y;
+    return true;
+}
+
 void App::TextInput(DocView& v, ImVec2 canvasMin, bool hovered) {
     ImGuiIO& io = ImGui::GetIO();
     Document& d = *v.doc;
@@ -142,8 +152,9 @@ void App::TextInput(DocView& v, ImVec2 canvasMin, bool hovered) {
             if (io.KeyShift) { if (std::abs(dd.x) > std::abs(dd.y)) dd.y = 0; else dd.x = 0; }
             if (sg.vectorDrag) dd = SmartGuidesVector(v, dd, io.KeyShift);  // (lined up on the other layers)
             dd = {std::round(dd.x), std::round(dd.y)};  // (whole pixels: the chosen layers that follow move by the same)
-            float2 step = {shapeRectStart.x + dd.x - al->shape.rect.x, shapeRectStart.y + dd.y - al->shape.rect.y};
-            al->shape.rect = {shapeRectStart.x + dd.x, shapeRectStart.y + dd.y, shapeRectStart.z + dd.x, shapeRectStart.w + dd.y};
+            const float2 own = BeforeTransform(d, *al, dd);
+            float2 step = {shapeRectStart.x + own.x - al->shape.rect.x, shapeRectStart.y + own.y - al->shape.rect.y};
+            al->shape.rect = {shapeRectStart.x + own.x, shapeRectStart.y + own.y, shapeRectStart.z + own.x, shapeRectStart.w + own.y};
             for (auto& p : al->shape.parts) p.rect = {p.rect.x + step.x, p.rect.y + step.y, p.rect.z + step.x, p.rect.w + step.y};
             carry.delta = dd;
             if (!ImGui::IsMouseDown(0)) {
@@ -159,6 +170,28 @@ void App::TextInput(DocView& v, ImVec2 canvasMin, bool hovered) {
         }
         return;
     }
+    if (tool == Tool::Text && !textDragging) {
+        // Ctrl moves the text under the cursor; anything else writes.
+        if (!io.KeyCtrl) { TextToolInput(v, canvasMin, hovered); return; }
+        if (hovered && ImGui::IsMouseClicked(0)) {
+            FlushTextEdit();
+            Layer* under = TextAt(v, ScreenToDoc(v, canvasMin, io.MousePos));
+            if (!under || under->locked) return;
+            if (under->id != d.S().activeLayer) {
+                EndTextEdit();
+                d.S().activeLayer = under->id;
+            }
+            al = d.ActiveLayer();
+        }
+    } else if (tool == Tool::Move && hovered && ImGui::IsMouseDoubleClicked(0) && al && al->kind == LayerKind::Text && !al->locked &&
+               TextAt(v, ScreenToDoc(v, canvasMin, io.MousePos)) == al) {
+        // Double click: the text is written, as in the layer list.
+        textDragging = false;
+        sg.vectorDrag = false;
+        editBefore.reset();
+        BeginTextEdit(v, al->id, 0, Utf8Length(al->text.content));
+        return;
+    }
     bool onActiveText = false;
     if (al && al->kind == LayerKind::Text) {
         auto it = v.textRects.find(al->surface);
@@ -168,7 +201,7 @@ void App::TextInput(DocView& v, ImVec2 canvasMin, bool hovered) {
         }
     }
     if (hovered && ImGui::IsMouseClicked(0)) {
-        if (tool == Tool::Move || onActiveText) {
+        if (tool == Tool::Move || tool == Tool::Text) {
             if (al && al->kind == LayerKind::Text) {
                 textDragging = true;
                 textDragStart = dp;
@@ -178,42 +211,15 @@ void App::TextInput(DocView& v, ImVec2 canvasMin, bool hovered) {
                     SmartGuidesCollect(v, 0, 0);  // (the active layer is never its own target)
                     auto tr = v.textRects.find(al->surface);
                     sg.vectorStart = tr != v.textRects.end() ? tr->second : Rect{};
+                    if (float2 q[4]; !sg.vectorStart.Empty() && PlacedFrame(d, *al, sg.vectorStart, q)) {
+                        const auto [x0, x1] = std::minmax({q[0].x, q[1].x, q[2].x, q[3].x});
+                        const auto [y0, y1] = std::minmax({q[0].y, q[1].y, q[2].y, q[3].y});
+                        sg.vectorStart = {(int)std::floor(x0), (int)std::floor(y0), (int)std::ceil(x1), (int)std::ceil(y1)};
+                    }
                     sg.vectorDrag = true;
                 }
                 CarryBegin(v);  // (the other chosen layers follow)
             }
-            if (tool == Tool::Text) focusTextEdit = true;
-        } else {
-            Edit e(d, v.history, "Nouveau texte");
-            TextStyle s = textDefaults;
-            s.color = fg;
-            s.pos = {std::round(dp.x), std::round(dp.y)};
-            // Click on the active path: the text follows it.
-            if (VectorPath* vp = ActivePath(d)) {
-                auto polys = FlattenPath(*vp, 0.5f);
-                if (!polys.empty() && polys[0].size() >= 2) {
-                    const auto& pl = polys[0];
-                    float best = 1e30f, at = 0, acc = 0;
-                    for (size_t i = 1; i < pl.size(); ++i) {
-                        float2 a = pl[i - 1], b = pl[i], ab = b - a;
-                        float len = Length(ab);
-                        float tt = len > 0 ? std::clamp(((dp.x - a.x) * ab.x + (dp.y - a.y) * ab.y) / (len * len), 0.0f, 1.0f) : 0.0f;
-                        float dd = Length(dp - (a + ab * tt));
-                        if (dd < best) { best = dd; at = acc + len * tt; }
-                        acc += len;
-                    }
-                    if (best * v.zoom < 10.0f) {
-                        s.path = pl;
-                        s.pathOffset = at;
-                        Status("Texte sur le tracé « " + vp->name + " » (Propriétés : décalage, côté)");
-                    }
-                }
-            }
-            if (s.content.empty()) s.content = "Texte";
-            d.AddTextLayer(s);
-            e.Commit();
-            focusTextEdit = true;
-            FocusPanel("Propriétés");
         }
     }
     if (textDragging) {
@@ -222,8 +228,12 @@ void App::TextInput(DocView& v, ImVec2 canvasMin, bool hovered) {
             float2 delta = dp - textDragStart;
             if (io.KeyShift) { if (std::abs(delta.x) > std::abs(delta.y)) delta.y = 0; else delta.x = 0; }
             if (sg.vectorDrag) delta = SmartGuidesVector(v, delta, io.KeyShift);  // (lined up on the other layers)
-            l->text.pos = {std::round(textPosStart.x + delta.x), std::round(textPosStart.y + delta.y)};
-            carry.delta = l->text.pos - textPosStart;
+            delta = {std::round(delta.x), std::round(delta.y)};
+            float2 q[4];
+            const float2 own = BeforeTransform(d, *l, delta);
+            l->text.pos = textPosStart + own;
+            if (!TextQuad(d, *l, q)) l->text.pos = {std::round(l->text.pos.x), std::round(l->text.pos.y)};
+            carry.delta = delta;
         }
         if (!ImGui::IsMouseDown(0)) {
             textDragging = false;
@@ -235,27 +245,32 @@ void App::TextInput(DocView& v, ImVec2 canvasMin, bool hovered) {
             v.history.EndGroup();
         }
     }
-    if (hovered && tool == Tool::Text) ImGui::SetMouseCursor(onActiveText ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_TextInput);
+    if (hovered && tool == Tool::Text) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
 }
 
 void App::TextOverlay(DocView& v, ImVec2 canvasMin, ImDrawList* dl) {
+    TextEditOverlay(v, canvasMin, dl);
     Document& d = *v.doc;
     Layer* al = d.ActiveLayer();
     if (!al || (al->kind != LayerKind::Text && al->kind != LayerKind::Shape) || (tool != Tool::Text && tool != Tool::Move && tool != Tool::Shape)) return;
     auto it = v.textRects.find(al->surface);
     if (it == v.textRects.end() || it->second.Empty()) return;
     const Rect& r = it->second;
-    ImVec2 a(canvasMin.x + v.pan.x + r.x0 * v.zoom, canvasMin.y + v.pan.y + r.y0 * v.zoom);
-    ImVec2 b(canvasMin.x + v.pan.x + r.x1 * v.zoom, canvasMin.y + v.pan.y + r.y1 * v.zoom);
-    dl->AddRect(a, b, cyui::palette().info, 0, 0, 1.0f);
+    auto screen = [&](float2 p) { return ImVec2(canvasMin.x + v.pan.x + p.x * v.zoom, canvasMin.y + v.pan.y + p.y * v.zoom); };
+    float2 doc[4], frame[4];
+    const bool moved = PlacedFrame(d, *al, r, frame) && TextQuad(d, *al, doc);
+    auto placed = [&](float2 p) {
+        return screen(moved ? doc[0] + (doc[1] - doc[0]) * (p.x / d.Width()) + (doc[3] - doc[0]) * (p.y / d.Height()) : p);
+    };
+    if (moved) dl->AddQuad(screen(frame[0]), screen(frame[1]), screen(frame[2]), screen(frame[3]), cyui::palette().info, 1.0f);
+    else dl->AddRect(screen({(float)r.x0, (float)r.y0}), screen({(float)r.x1, (float)r.y1}), cyui::palette().info, 0, 0, 1.0f);
     if (al->kind == LayerKind::Text && al->text.path.size() >= 2) {
         std::vector<ImVec2> pts;
-        for (auto& p : al->text.path) pts.push_back(ImVec2(canvasMin.x + v.pan.x + p.x * v.zoom, canvasMin.y + v.pan.y + p.y * v.zoom));
+        for (auto& p : al->text.path) pts.push_back(placed(p));
         dl->AddPolyline(pts.data(), (int)pts.size(), IM_COL32(120, 180, 255, 200), 0, 1.5f);
     }
     if (al->kind == LayerKind::Text) {
-        ImVec2 anchor(canvasMin.x + v.pan.x + al->text.pos.x * v.zoom, canvasMin.y + v.pan.y + al->text.pos.y * v.zoom);
-        dl->AddCircleFilled(anchor, 3.5f, cyui::palette().info);
+        dl->AddCircleFilled(placed(al->text.pos), 3.5f, cyui::palette().info);
     }
 }
 
@@ -264,10 +279,6 @@ void App::TextPropertiesUI(DocView& v, Layer& l) {
     TextStyle& t = l.text;
     bool changed = false;
     ImGui::SeparatorText("Texte");
-    if (focusTextEdit) {
-        ImGui::SetKeyboardFocusHere();
-        focusTextEdit = false;
-    }
     const std::string oldContent = t.content;
     bool edited = ImGui::InputTextMultiline("##content", &t.content, ImVec2(-1, 90 * dpi));
     if (ImGuiInputTextState* st = ImGui::GetInputTextState(ImGui::GetItemID())) {
@@ -278,38 +289,8 @@ void App::TextPropertiesUI(DocView& v, Layer& l) {
         textSelLayer = l.id;
     }
     if (edited) {
-        // Runs follow the edit (common prefix / suffix).
-        auto oc = Utf8Length(oldContent), nc = Utf8Length(t.content);
-        size_t pre = 0;
-        while (pre < oldContent.size() && pre < t.content.size() && oldContent[pre] == t.content[pre]) ++pre;
-        int preCp = Utf8CodepointIndex(oldContent, (int)pre);
-        int delta = nc - oc;
-        for (auto& r : t.runs) {
-            if (r.start >= preCp) r.start = std::max(preCp, r.start + delta);
-            if (r.end > preCp) r.end = std::max(preCp, r.end + delta);
-        }
-        std::erase_if(t.runs, [](const TextRun& r) { return r.end <= r.start; });
-        // Paragraph styles (one per paragraph) follow too: paragraphs added or removed by the edit
-        // are inserted / erased after the paragraph where it starts (new ones inherit its style).
-        {
-            const auto nl = [](const std::string& s, size_t from, size_t to) { return (int)std::count(s.begin() + from, s.begin() + to, '\n'); };
-            const int dn = nl(t.content, 0, t.content.size()) - nl(oldContent, 0, oldContent.size());
-            const size_t para = (size_t)nl(oldContent, 0, pre);
-            auto& ps = t.paraStyles;
-            if (dn > 0 && para < ps.size()) {
-                const Id inherit = ps[para];
-                ps.insert(ps.begin() + para + 1, (size_t)dn, inherit);
-            } else if (dn < 0 && para + 1 < ps.size()) {
-                ps.erase(ps.begin() + para + 1, ps.begin() + std::min(ps.size(), para + 1 + (size_t)-dn));
-            }
-        }
+        TextContentChanged(l, oldContent);
         changed = true;
-        // Layer name: first line, at most 32 bytes cut on a UTF-8 character boundary.
-        size_t cut = std::min<size_t>(t.content.find('\n'), 32);
-        if (cut < t.content.size())
-            while (cut > 0 && ((unsigned char)t.content[cut] & 0xC0) == 0x80) --cut;
-        std::string first = t.content.substr(0, cut);
-        if (!first.empty()) l.name = first;
     }
     TrackUndo("Modifier le texte");
     std::string fname = t.font.empty() ? "segoeui" : PathUtf8(Utf8Path(t.font).stem());

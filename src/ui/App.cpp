@@ -1597,6 +1597,12 @@ void App::DrawExamplesMenu() {
 void App::Undo() {
     DocView* v = Active();
     if (!v || stroking) return;
+    std::string typed;
+    if (const Layer* l = TextEditLayer(*v)) {
+        if (textEdit.created && l->text.content.empty()) { EndTextEdit(); return; }  // (nothing typed: nothing to undo)
+        FlushTextEdit();
+        typed = l->text.content;
+    }
     pen.drawing = false;  // the subpath being drawn may be the step undone
     if (sim.view == v) { FinishParticles(false); return; }
     if (fluidRun.active) FluidFinish(true);  // the wet paint becomes the last step (undone here)
@@ -1605,6 +1611,7 @@ void App::Undo() {
     const auto chosen = v->doc->S().layerSel;  // (choosing layers is not a step: the choice stays)
     v->history.Undo(*v->doc, *ctx);
     KeepLayerChoice(*v->doc, chosen);
+    if (textEdit.layer) TextEditRestored(typed);
     if (w != v->doc->Width() || h != v->doc->Height()) v->fitPending = true;
 }
 
@@ -1612,12 +1619,18 @@ void App::Redo() {
     DocView* v = Active();
     if (!v || stroking || xf.active) return;
     if (sim.view == v) { FinishParticles(false); return; }
+    std::string typed;
+    if (const Layer* l = TextEditLayer(*v)) {
+        FlushTextEdit();
+        typed = l->text.content;
+    }
     pen.drawing = false;
     if (fluidRun.active) FluidFinish(true);
     u32 w = v->doc->Width(), h = v->doc->Height();
     const auto chosen = v->doc->S().layerSel;
     v->history.Redo(*v->doc, *ctx);
     KeepLayerChoice(*v->doc, chosen);
+    if (textEdit.layer) TextEditRestored(typed);
     if (w != v->doc->Width() || h != v->doc->Height()) v->fitPending = true;
 }
 
@@ -2184,8 +2197,11 @@ void App::EffectMenu(const std::function<void(const std::string&)>& onPick, bool
 void App::HandleShortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_F1,false)) ui::DocumentationShortcut(documentation, DocumentationTopic());
     ImGuiIO& io = ImGui::GetIO();
-    spaceHeld = !io.WantTextInput && ImGui::IsKeyDown(ImGuiKey_Space);
-    if (io.WantTextInput || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
+    const bool writing = textEdit.layer != 0;
+    const int text = TextEditKeys();  // (the text on the image takes the keyboard)
+    spaceHeld = !writing && !io.WantTextInput && ImGui::IsKeyDown(ImGuiKey_Space);
+    if (text == 1) return;
+    if ((io.WantTextInput && text != 2) || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return;
     DocView* v = Active();
     bool ctrl = io.KeyCtrl, shift = io.KeyShift, alt = io.KeyAlt;
     auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
@@ -2524,17 +2540,16 @@ void App::DrawStatusBar() {
                 const float vFrac = vTotal ? (float)((double)vUsed / (double)vTotal) : -1.0f;
                 snprintf(right, sizeof(right), "%s   %.0f i/s   v%s", gd.AdapterName().c_str(), ImGui::GetIO().Framerate, updates::Version);
                 // Zone toggles (Tab / Maj+Tab), left of the gauges and the GPU name.
-                static float gaugesW = 0;  // measured on the previous frame
+                static float blockW = 0;  // toggles and gauges, measured on the previous frame
                 const char* tb = hideBottom ? "Afficher le graphe" : "Masquer le graphe";
                 const char* tr = hideRight ? "Afficher les panneaux" : "Masquer les panneaux";
-                float bw = ImGui::CalcTextSize(tb).x + ImGui::CalcTextSize(tr).x + ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x * 2;
-                ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::CalcTextSize(right).x - 48 - bw - gaugesW);
+                ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::CalcTextSize(right).x - 24 - blockW);
+                const float blockX = ImGui::GetCursorScreenPos().x;
                 if (ImGui::SmallButton(tb)) hideBottom = !hideBottom;
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Zone du bas (graphe, éditeur d'effets) - Tab");
                 if (ImGui::SmallButton(tr)) hideRight = !hideRight;
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Colonne de droite (onglets, calques) - Maj+Tab");
                 ImGui::Dummy(ImVec2(8, 0));
-                const float gx = ImGui::GetCursorScreenPos().x;
                 char val[64];
                 if (load.gpu >= 0) snprintf(val, sizeof(val), "%d %%", (int)(load.gpu * 100 + 0.5f));
                 else snprintf(val, sizeof(val), "-");
@@ -2564,7 +2579,7 @@ void App::DrawStatusBar() {
                     ImGui::TextDisabled("Quand la carte est pleine, les données passent en mémoire système et tout ralentit.");
                     ImGui::EndTooltip();
                 }
-                gaugesW = ImGui::GetItemRectMax().x - gx;
+                blockW = ImGui::GetCursorScreenPos().x - blockX;
                 ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::CalcTextSize(right).x - 16);
                 ImGui::TextDisabled("%s", right);
             } else {
@@ -2799,6 +2814,7 @@ void App::SaveCurrent(bool saveAs) {
     DocView* v = Active();
     if (!v) return;
     if (xf.active && xf.view == v) TransformCommit(*v);
+    FlushTextEdit();
     if (v->smartLink.parent) {
         // Inner document of a smart object: saving = updating the object (already live).
         v->smartLink.syncKey = 0;

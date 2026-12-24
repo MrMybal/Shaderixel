@@ -87,6 +87,15 @@ int Utf8CodepointIndex(const std::string& s, int byteOffset) {
     return n;
 }
 
+int Utf8ByteOffset(const std::string& s, int codepoint) {
+    int i = 0;
+    for (const int size = (int)s.size(); i < size; ++i)
+        if (((unsigned char)s[i] & 0xC0) != 0x80 && codepoint-- <= 0) break;
+    return i;
+}
+
+std::vector<u32> Utf8Codepoints(const std::string& s) { return DecodeUtf8(s); }
+
 u64 CharStyle::Hash() const {
     Hasher h;
     h.Pod(id);
@@ -218,7 +227,13 @@ struct Glyph {
     float adv = 0;          // advance (with tracking / kerning)
     float angle = 0;        // text on path: rotation of the glyph around its baseline center
     float cx = 0, cy = 0;   // text on path: baseline center
+    float along = 0;        // text on path: arc length where the glyph starts
     bool onPath = false, hidden = false;
+};
+
+struct TextLine {
+    int start = 0, end = 0;  // codepoints
+    float x = 0, top = 0, ascent = 0, height = 0;
 };
 
 // Polyline with cumulative lengths, sampled by arc length.
@@ -260,6 +275,79 @@ struct PathSampler {
 }  // namespace
 
 namespace {
+// Warp Text: where a point of the warped text (normalized coordinates of the text's box, -1..1) reads the straight text.
+// False where the warp folds the plane (a denominator reaching 0 or below gives mirrored copies).
+bool WarpSource(const TextStyle& t, float hw, float hh, float u, float v, float& us, float& vs) {
+    const float b = std::clamp(t.warpBend, -1.0f, 1.0f), hd = std::clamp(t.warpH, -1.0f, 1.0f), vd = std::clamp(t.warpV, -1.0f, 1.0f);
+    const float pi = 3.14159265f;
+    if (t.warpVertical) std::swap(u, v);
+    us = u;
+    vs = v;
+    bool fold = false;
+    auto safe = [&fold](float d) {
+        if (d <= 0.05f) fold = true;
+        return std::max(d, 0.05f);
+    };
+    const float ehw = t.warpVertical ? hh : hw, ehh = t.warpVertical ? hw : hh;  // half sizes in the warp's frame
+    switch (t.warp) {
+        case 1: vs = v + b * (1 - u * u); break;                                   // arc
+        case 2: vs = v - b * (1 - u * u) * (1 + v) * 0.5f; break;                  // arc lower
+        case 3: vs = v + b * (1 - u * u) * (1 - v) * 0.5f; break;                  // arc upper
+        case 4: vs = v + b * (1 - u * u); us = u * (1 + 0.35f * b * (1 - v) * 0.5f); break;  // arch
+        case 5: vs = v / safe(1 + b * (1 - u * u)); break;                         // bulge
+        case 6: vs = v + b * 0.5f * std::sin(pi * u); break;                       // flag
+        case 7: vs = v + b * 0.4f * std::sin(pi * (1.5f * u + 0.25f * v)); break;  // wave
+        case 8: vs = v / safe(1 + b * 0.8f * std::sin(pi * (u + 1) * 0.75f)); break;  // fish
+        case 9: vs = v + b * u; break;                                             // rise
+        case 10: us = u / safe(1 + b * (1 - v * v)); vs = v / safe(1 + b * (1 - u * u)); break;  // inflate
+        case 11: vs = v / safe(1 - b * 0.8f * (1 - u * u)); break;                 // squeeze
+        case 12: {                                                                 // twist
+            // In pixels (the box is rarely square), over a disc as wide as the box.
+            const float X = u * ehw, Y = v * ehh, R = std::max(hw, hh);
+            const float r = std::sqrt(X * X + Y * Y) / R, a = -b * pi * 0.5f * std::max(0.0f, 1 - r);
+            us = (std::cos(a) * X - std::sin(a) * Y) / ehw;
+            vs = (std::sin(a) * X + std::cos(a) * Y) / ehh;
+            break;
+        }
+        default: break;
+    }
+    // Distortions (perspective-like): one side larger than the other.
+    if (hd != 0) vs /= safe(1 + hd * us * 0.8f);
+    if (vd != 0) us /= safe(1 + vd * vs * 0.8f);
+    if (t.warpVertical) std::swap(us, vs);
+    return !fold;
+}
+
+// Where the warp puts a point of the straight text: WarpSource solved the other way (Newton), the warp
+// growing from none so that the point is followed instead of jumping to another solution.
+float2 WarpPoint(const TextStyle& t, const Rect& box, float2 p) {
+    const float hw = box.Width() * 0.5f, hh = box.Height() * 0.5f, cx = box.x0 + hw, cy = box.y0 + hh;
+    const float2 want = {(p.x - cx) / hw, (p.y - cy) / hh};
+    float2 q = want;
+    TextStyle w;
+    w.warp = t.warp;
+    w.warpVertical = t.warpVertical;
+    constexpr int kStages = 8, kSolve = 6;
+    for (int i = 0; i < kStages * kSolve; ++i) {
+        const float k = float(i / kSolve + 1) / kStages;
+        w.warpBend = t.warpBend * k;
+        w.warpH = t.warpH * k;
+        w.warpV = t.warpV * k;
+        float2 f, fu, fv;
+        const float e = 1e-3f;
+        WarpSource(w, hw, hh, q.x, q.y, f.x, f.y);
+        const float2 miss = f - want;
+        if (std::abs(miss.x) + std::abs(miss.y) < 1e-4f) continue;
+        WarpSource(w, hw, hh, q.x + e, q.y, fu.x, fu.y);
+        WarpSource(w, hw, hh, q.x, q.y + e, fv.x, fv.y);
+        const float a = (fu.x - f.x) / e, b = (fv.x - f.x) / e, c = (fu.y - f.y) / e, d = (fv.y - f.y) / e, det = a * d - b * c;
+        if (std::abs(det) < 1e-4f) continue;
+        q.x -= std::clamp((d * miss.x - b * miss.y) / det, -0.4f, 0.4f);
+        q.y -= std::clamp((a * miss.y - c * miss.x) / det, -0.4f, 0.4f);
+    }
+    return {cx + q.x * hw, cy + q.y * hh};
+}
+
 // Warp Text: every output pixel reads the straight text through the inverse warp (normalized coordinates of the
 // text's box, -1..1), bilinear on premultiplied colors; the result's box grows to hold the warped text.
 void WarpText(const TextStyle& t, std::vector<float>& rgba, Rect& rect, int docW, int docH) {
@@ -291,43 +379,8 @@ void WarpText(const TextStyle& t, std::vector<float>& rgba, Rect& rect, int docW
     };
     for (int py = 0; py < oh; ++py)
         for (int px = 0; px < ow; ++px) {
-            float u = (out.x0 + px + 0.5f - cx) / hw, v = (out.y0 + py + 0.5f - cy) / hh;
-            if (t.warpVertical) std::swap(u, v);
-            float us = u, vs = v;
-            // A denominator reaching 0 or below folds the plane (mirrored copies): such pixels stay empty.
-            bool fold = false;
-            auto safe = [&fold](float d) {
-                if (d <= 0.05f) fold = true;
-                return std::max(d, 0.05f);
-            };
-            const float ehw = t.warpVertical ? hh : hw, ehh = t.warpVertical ? hw : hh;  // half sizes in the warp's frame
-            switch (t.warp) {
-                case 1: vs = v + b * (1 - u * u); break;                                   // arc
-                case 2: vs = v - b * (1 - u * u) * (1 + v) * 0.5f; break;                  // arc lower
-                case 3: vs = v + b * (1 - u * u) * (1 - v) * 0.5f; break;                  // arc upper
-                case 4: vs = v + b * (1 - u * u); us = u * (1 + 0.35f * b * (1 - v) * 0.5f); break;  // arch
-                case 5: vs = v / safe(1 + b * (1 - u * u)); break;                         // bulge
-                case 6: vs = v + b * 0.5f * std::sin(pi * u); break;                       // flag
-                case 7: vs = v + b * 0.4f * std::sin(pi * (1.5f * u + 0.25f * v)); break;  // wave
-                case 8: vs = v / safe(1 + b * 0.8f * std::sin(pi * (u + 1) * 0.75f)); break;  // fish
-                case 9: vs = v + b * u; break;                                             // rise
-                case 10: us = u / safe(1 + b * (1 - v * v)); vs = v / safe(1 + b * (1 - u * u)); break;  // inflate
-                case 11: vs = v / safe(1 - b * 0.8f * (1 - u * u)); break;                 // squeeze
-                case 12: {                                                                 // twist
-                    // In pixels (the box is rarely square), over a disc as wide as the box.
-                    const float X = u * ehw, Y = v * ehh, R = std::max(hw, hh);
-                    const float r = std::sqrt(X * X + Y * Y) / R, a = -b * pi * 0.5f * std::max(0.0f, 1 - r);
-                    us = (std::cos(a) * X - std::sin(a) * Y) / ehw;
-                    vs = (std::sin(a) * X + std::cos(a) * Y) / ehh;
-                    break;
-                }
-                default: break;
-            }
-            // Distortions (perspective-like): one side larger than the other.
-            if (hd != 0) vs /= safe(1 + hd * us * 0.8f);
-            if (vd != 0) us /= safe(1 + vd * vs * 0.8f);
-            if (fold) continue;
-            if (t.warpVertical) std::swap(us, vs);
+            float us, vs;
+            if (!WarpSource(t, hw, hh, (out.x0 + px + 0.5f - cx) / hw, (out.y0 + py + 0.5f - cy) / hh, us, vs)) continue;  // (folded: empty)
             const float sx = us * hw + hw - 0.5f, sy = vs * hh + hh - 0.5f;
             if (sx < -1 || sy < -1 || sx > w || sy > h) continue;
             const int ix = (int)std::floor(sx), iy = (int)std::floor(sy);
@@ -372,7 +425,9 @@ bool RasterizeText(const TextStyle& t, int docW, int docH, std::vector<float>& r
     return true;
 }
 
-bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float>& rgba, Rect& rect, const TextStyleTable* styles, bool clip) {
+namespace {
+// Glyphs placed (before the warp) and lines of a text; one glyph per codepoint for text on a path (line breaks hidden).
+bool LayOutText(const TextStyle& t, const TextStyleTable* styles, std::vector<Glyph>& glyphs, std::vector<TextLine>& lines) {
     LoadedFont* baseFont = GetFont(t.font.empty() ? DefaultFontPath() : t.font);
     if (!baseFont && !t.font.empty()) baseFont = GetFont(DefaultFontPath());  // font file missing / unreadable
     if (!baseFont) return false;
@@ -428,7 +483,6 @@ bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float
         return (u32)wc;
     };
 
-    std::vector<Glyph> glyphs;
     float y = t.pos.y;
     const bool onPath = t.path.size() >= 2;
     for (size_t pi = 0; pi < paras.size(); ++pi) {
@@ -464,6 +518,7 @@ bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float
         float indent = ps ? ps->indentLeft + ps->indentFirst : 0.0f;
         float x = t.pos.x + indent - (align == 1 ? width * 0.5f : align == 2 ? width : 0.0f);
         float baseline = y + maxAsc;
+        lines.push_back({paras[pi].start, paras[pi].end, x, y, maxAsc, maxH});
         for (auto& g : line) {
             g.x = x;
             g.y = baseline - g.a.baseline;
@@ -494,6 +549,7 @@ bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float
         float s = t.pathOffset - (t.align == 1 ? total * 0.5f : t.align == 2 ? total : 0.0f);
         for (auto& g : glyphs) {
             float2 pos, tan;
+            g.along = s;
             float mid = s + g.adv * 0.5f;
             if (!ps.At(mid, pos, tan)) g.hidden = true;
             g.onPath = true;
@@ -504,8 +560,11 @@ bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float
             s += g.adv;
         }
     }
+    return true;
+}
 
-    // Bounds.
+// Box of the inked glyphs, not limited to the document; false without any.
+bool TextBounds(const std::vector<Glyph>& glyphs, Rect& rect) {
     float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
     auto grow = [&](float x, float yy) { minX = std::min(minX, x); minY = std::min(minY, yy); maxX = std::max(maxX, x); maxY = std::max(maxY, yy); };
     for (auto& g : glyphs) {
@@ -523,10 +582,60 @@ bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float
             if (g.a.underline) grow(g.x + g.adv, g.y + g.a.size * 0.15f);
         }
     }
+    if (minX > maxX) { rect = {}; return false; }
     rect = Rect{(int)minX - 2, (int)minY - 2, (int)maxX + 2, (int)maxY + 2};
+    return true;
+}
+}  // namespace
+
+std::vector<TextCaret> TextCarets(const TextStyle& t, const TextStyleTable* styles) {
+    std::vector<Glyph> glyphs;
+    std::vector<TextLine> lines;
+    std::vector<TextCaret> carets;
+    if (!LayOutText(t, styles, glyphs, lines)) return carets;
+    if (t.path.size() >= 2) {
+        std::vector<float2> pts = t.path;
+        if (t.pathFlip) std::reverse(pts.begin(), pts.end());
+        const PathSampler path(pts);
+        const float ascent = lines[0].ascent, descent = lines[0].height - ascent;
+        auto put = [&](float along) {
+            float2 pos, tan;
+            if (!path.At(std::clamp(along, 0.0f, path.Total()), pos, tan)) { pos = pts[0]; tan = {1, 0}; }
+            const float2 up = {tan.y, -tan.x};
+            carets.push_back({pos + up * ascent, pos + up * ((ascent - descent) * 0.5f), pos - up * descent, 0});
+        };
+        for (const auto& g : glyphs) put(g.along);
+        put(glyphs.empty() ? t.pathOffset : glyphs.back().along + glyphs.back().adv);
+        return carets;
+    }
+    Rect box;
+    const bool warp = t.warp > 0 && TextBounds(glyphs, box);
+    size_t g = 0;
+    for (int k = 0; k < (int)lines.size(); ++k) {
+        const TextLine& l = lines[k];
+        float x = l.x;
+        for (int i = l.start; i <= l.end; ++i) {
+            TextCaret c{{x, l.top}, {x, l.top + l.height * 0.5f}, {x, l.top + l.height}, k};
+            if (warp) {
+                c.top = WarpPoint(t, box, c.top);
+                c.mid = WarpPoint(t, box, c.mid);
+                c.bottom = WarpPoint(t, box, c.bottom);
+            }
+            carets.push_back(c);
+            if (i < l.end) x += glyphs[g++].adv;
+        }
+    }
+    return carets;
+}
+
+bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float>& rgba, Rect& rect, const TextStyleTable* styles, bool clip) {
+    std::vector<Glyph> glyphs;
+    std::vector<TextLine> lines;
+    if (!LayOutText(t, styles, glyphs, lines)) return false;
+    const bool inked = TextBounds(glyphs, rect);
     if (clip) rect = rect.Clipped(docW, docH);
     rgba.clear();
-    if (glyphs.empty() || rect.Empty() || minX > maxX) return true;
+    if (!inked || rect.Empty()) return true;
     const int w = rect.Width(), h = rect.Height();
     // Premultiplied linear accumulation (over), straight at the end.
     std::vector<float> acc((size_t)w * h * 4, 0.0f);

@@ -1,16 +1,23 @@
 ---
 id: text-shapes
 title: Texte, formes et géométrie booléenne
-description: Choisissez Texte (T), cliquez pour créer le calque puis saisissez le contenu dans Propriétés.
+description: Choisissez Texte (T), cliquez dans l'image et écrivez. Cliquez un texte existant pour le modifier sur place.
 section: Manuel
 order: 24
 parent: layers
-sourceRevision: 7b75f4ecbc5653d9
+sourceRevision: b53f0af1420dc1d7
 ---
 
 ## Texte éditable {#editable-text}
 
-Choisissez Texte (T), cliquez pour créer le calque puis saisissez le contenu dans Propriétés. Cliquer un texte existant l'édite. Réglez police, taille, couleur, alignement et interligne avant le placement.
+Choisissez Texte (T), cliquez dans l'image et écrivez. Entrée passe à la ligne. Cliquez un texte existant pour y placer le curseur. Un double-clic sur un calque de texte dans Calques, ou sur son texte avec l'outil Déplacement, l'ouvre aussi.
+
+- Glissez, utilisez Maj+flèches ou Maj+clic pour sélectionner ; le double-clic choisit un mot, le triple clic une ligne, Ctrl+A tout le texte.
+- Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z et Ctrl+Y agissent sur le texte pendant l'écriture. Les lettres sont écrites au lieu de choisir un outil.
+- Échap, Ctrl+Entrée ou un clic à côté du texte termine et le conserve. Un texte laissé vide est retiré.
+- Ctrl+glisser déplace le texte sans changer d'outil.
+
+Police, taille, couleur et alignement sont dans les options de l'outil ; Propriétés contient aussi l'interligne, l'approche, la déformation et le texte sur un tracé. Ces réglages portent sur tout le calque. Les lignes ne se coupent que là où vous appuyez sur Entrée : le texte ne s'adapte pas à un cadre.
 
 Gardez le texte éditable pour corriger orthographe et mise en page. Un dégradé écrêté au-dessus colore les glyphes via leur couverture. Les filtres agissent sur le rendu sans changer le contenu.
 

@@ -411,12 +411,14 @@ endif()
 option(SX_BUILD_UI_TESTS "Build Shaderixel's CyUI integration tests" OFF)
 if(SX_BUILD_UI_TESTS)
     enable_testing()
-    add_executable(ShaderixelTextureExportTests tests/TextureExport.cpp src/io/TextureExportPlan.cpp
+    add_executable(ShaderixelTextureExportTests tests/TextureExport.cpp tests/TextCarets.cpp src/io/TextureExportPlan.cpp src/io/TextRaster.cpp
         src/core/Common.cpp src/mesh/Mesh.cpp src/mesh/MeshTileSize.cpp src/mesh/UvUnwrap.cpp)
-    target_include_directories(ShaderixelTextureExportTests PRIVATE ${CMAKE_SOURCE_DIR}/src ${IMGUI_DIR})
+    target_include_directories(ShaderixelTextureExportTests PRIVATE ${CMAKE_SOURCE_DIR}/src ${IMGUI_DIR} ${EXT}/stb)
     target_compile_definitions(ShaderixelTextureExportTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(ShaderixelTextureExportTests PRIVATE xatlas)
+    target_compile_options(ShaderixelTextureExportTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     add_test(NAME shaderixel_texture_export COMMAND ShaderixelTextureExportTests)
+    add_test(NAME shaderixel_text COMMAND ShaderixelTextureExportTests text)
     add_executable(ShaderixelUiTests tests/CyUiIntegration.cpp
         src/ui/CodeEdit.cpp src/ui/Theme.cpp src/ui/ToneCurve.cpp src/ui/Dimensions.cpp src/ui/BlendIf.cpp
         tests/NumericEntry.cpp tests/Documentation.cpp src/ui/Documentation.cpp)

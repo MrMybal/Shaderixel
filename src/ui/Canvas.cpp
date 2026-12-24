@@ -99,6 +99,7 @@ const ToolInfo& Info(Tool t) {
 
 void App::ChooseTool(Tool t) {
     if (xf.active && xf.view) TransformCommit(*xf.view);
+    if (t != Tool::Text) EndTextEdit();
     tool = t;
 }
 
@@ -169,18 +170,57 @@ void App::DrawToolbar() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6 * dpi, 8 * dpi));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4 * dpi, 3 * dpi));
     if (ImGui::Begin("Outils", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoTitleBar)) {
-        float size = std::min(ImGui::GetContentRegionAvail().x, 38.0f * dpi);
+        // The column follows the scale of the screen (a layout saved on another one, a window moved between screens).
+        if (ImGuiDockNode* n = ImGui::GetWindowDockNode(); n && n->ParentNode && n->ParentNode->SplitAxis == ImGuiAxis_X &&
+            (n->MergedFlags & ImGuiDockNodeFlags_NoTabBar)) {
+            n->SetLocalFlags(n->LocalFlags | ImGuiDockNodeFlags_NoResizeX);  // (lost when a layout is read)
+            if (std::abs(n->Size.x - ToolbarWidth()) > 1.5f) {
+                n->Size.x = n->SizeRef.x = ToolbarWidth();
+                n->WantLockSizeOnce = true;
+            }
+        }
         // Every image tool, whichever view is worked in: the brush and the eraser paint in the texture (2D view) and on the
         // model (3D view) alike. The tools that only work on the model are in the 3D view's paint bar.
         auto only3D = [](Tool t) { return t == Tool::Projection || t == Tool::PolyFill || t == Tool::Particles; };
+        auto separated = [](size_t g) { return g == 1 || g == 5 || g == 17; };  // before transform, brushes, gradients
+        // Every tool stays visible: the buttons shrink with the height of the window (a 1080p screen, a scaled display,
+        // plugin tools), on two columns when that keeps them larger.
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        const float gapX = 2 * dpi, line = 3 * dpi;
+        float size = 0, gapY = 0;
+        int columns = 1;
+        for (int c = 1; c <= 2; ++c) {
+            int rows = 0, lines = 0, inSection = 0;
+            auto close = [&] { rows += (inSection + c - 1) / c; inSection = 0; };
+            for (size_t g = 0; g < kGroups.size(); ++g) {
+                if (only3D(kGroups[g][0])) continue;
+                if (separated(g)) { close(); ++lines; }
+                ++inSection;
+            }
+            close();
+            if (!pluginTools.empty()) { inSection = (int)pluginTools.size(); close(); ++lines; }
+            for (float gap : {3 * dpi, 1 * dpi}) {
+                // Below the buttons: the two colors (as wide as the column) and the swap button (half of it).
+                const float wide = std::min(room.x, 38 * dpi), colors = 1.5f * wide + 4 + 6 * dpi;
+                const float fit = std::floor((room.y - colors - lines * (line + gap) - rows * gap) / rows);
+                const float s = std::clamp(std::min((wide - (c - 1) * gapX) / c, fit), 14 * dpi, 38 * dpi);
+                if (s > size + 0.5f) { size = s; gapY = gap; columns = c; }
+            }
+        }
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gapX, gapY));
+        const float width = columns * size + (columns - 1) * gapX;
+        auto separator = [&] {
+            ImVec2 c = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(c.x + 4, c.y + 1), ImVec2(c.x + width - 4, c.y + 1), cyui::palette().line);
+            ImGui::Dummy(ImVec2(width, line));
+        };
+        int column = 0;
+        auto place = [&] { if (column++ % columns) ImGui::SameLine(); };
         for (size_t g = 0; g < kGroups.size(); ++g) {
             const auto& group = kGroups[g];
             if (only3D(group[0])) continue;
-            if (g == 1 || g == 5 || g == 17) {  // separators before transform, brushes, gradients
-                ImVec2 c = ImGui::GetCursorScreenPos();
-                ImGui::GetWindowDrawList()->AddLine(ImVec2(c.x + 4, c.y + 1), ImVec2(c.x + size - 4, c.y + 1), cyui::palette().line);
-                ImGui::Dummy(ImVec2(size, 3 * dpi));
-            }
+            if (separated(g)) { separator(); column = 0; }
+            place();
             Tool shown = group[0];
             bool inGroup = std::find(group.begin(), group.end(), tool) != group.end();
             if (inGroup) toolGroupChoice[g] = tool;
@@ -225,11 +265,11 @@ void App::DrawToolbar() {
         }
         if (!pluginTools.empty()) {
             // Tools of the plugins (Plugins > Outils too).
-            ImVec2 c = ImGui::GetCursorScreenPos();
-            ImGui::GetWindowDrawList()->AddLine(ImVec2(c.x + 4, c.y + 1), ImVec2(c.x + size - 4, c.y + 1), cyui::palette().line);
-            ImGui::Dummy(ImVec2(size, 3 * dpi));
+            separator();
+            column = 0;
             for (size_t i = 0; i < pluginTools.size(); ++i) {
                 const auto& pt = pluginTools[i];
+                place();
                 ImGui::PushID(1000 + (int)i);
                 const std::string tip = pt.name + (pt.help.empty() ? "" : "\n" + pt.help) + "\n(outil de plugin)";
                 if (ui::IconButton("pt", ui::IconWand, tool == Tool::Plugin && pluginTool == (int)i, size, tip.c_str())) {
@@ -239,7 +279,8 @@ void App::DrawToolbar() {
                 ImGui::PopID();
             }
         }
-        ImGui::Spacing();
+        ImGui::PopStyleVar();
+        size = std::min(room.x, 38 * dpi);
         // Foreground / background swatches (Photoshop style).
         ImVec2 p = ImGui::GetCursorScreenPos();
         float sw = size * 0.62f;

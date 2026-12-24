@@ -86,8 +86,17 @@ std::string DefaultFontPath();
 bool RasterizeTextFlat(const TextStyle& t, int docW, int docH, std::vector<float>& rgba, Rect& rect, const TextStyleTable* styles = nullptr, bool clip = true);
 bool RasterizeText(const TextStyle& t, int docW, int docH, std::vector<float>& rgba, Rect& rect, const TextStyleTable* styles = nullptr);
 
-// Codepoint count of a UTF-8 string and conversion of a byte offset to a codepoint index.
+// Insertion points of a text, one before each codepoint and one after the last (document pixels, warp and path included).
+struct TextCaret {
+    float2 top, mid, bottom;  // mid: apart from the middle of the two where a warp bends the line
+    int line = 0;
+};
+std::vector<TextCaret> TextCarets(const TextStyle& t, const TextStyleTable* styles = nullptr);
+
+// Codepoint count of a UTF-8 string, conversion of a byte offset to a codepoint index and back.
 int Utf8Length(const std::string& s);
 int Utf8CodepointIndex(const std::string& s, int byteOffset);
+int Utf8ByteOffset(const std::string& s, int codepoint);
+std::vector<u32> Utf8Codepoints(const std::string& s);
 
 }  // namespace sx

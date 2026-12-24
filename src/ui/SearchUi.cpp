@@ -56,7 +56,7 @@ void App::SaveSearch() {
 void App::UpdateSearch() {
     auto& S = GlobalSearch::Get();
     // Every menu and tab indexed once per version of the application (the index is kept between sessions).
-    if (!searchCrawlChecked && frameCounter > 45) {
+    if (!searchCrawlChecked && frameCounter > 45 && !textEdit.layer) {  // (it opens the menus: not while a text is written)
         searchCrawlChecked = true;
         std::error_code ec;
         namespace fs = std::filesystem;
@@ -64,7 +64,8 @@ void App::UpdateSearch() {
         GetModuleFileNameW(nullptr, exe, MAX_PATH);
         const auto idx = Utf8Path(IndexFile(settingsPath));
         const bool stale = !fs::exists(idx) || fs::last_write_time(fs::path(exe), ec) > fs::last_write_time(idx, ec);
-        if ((stale && !Automated()) || GetEnvironmentVariableA("SX_CRAWL", nullptr, 0) > 0) {
+        // A batch worker draws on demand only: the visit would never end and refuse every interface command.
+        if ((stale && !Automated() && !AppPaths().batch) || GetEnvironmentVariableA("SX_CRAWL", nullptr, 0) > 0) {
             S.StartCrawl();
             Status("Indexation de la recherche (menus et onglets)...");
         }

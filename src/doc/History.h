@@ -39,6 +39,8 @@ public:
     static u64 (*Gesture)();
     // True while the user acts on the interface: their edits stay out of a group left open by an assistant.
     static bool (*UserActing)();
+    // Called before a state step is added, with the state it starts from: text being typed becomes a step of its own first.
+    static std::function<void(History&, const DocState& before)> BeforeState;
     void BeginGroup();
     void EndGroup();
     // Group opened by an assistant: it stays open between frames, until EndExternalGroup or CloseExternalGroups.

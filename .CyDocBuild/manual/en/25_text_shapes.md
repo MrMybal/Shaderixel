@@ -1,16 +1,23 @@
 ---
 id: text-shapes
 title: Text, shapes and Boolean geometry
-description: Choose Text (T), click the canvas to create a text layer, and enter content in Properties.
+description: Choose Text (T), click the image and type. Click existing text to edit it in place.
 section: Handbook
 order: 24
 parent: layers
-revision: 7b75f4ecbc5653d9
+revision: b53f0af1420dc1d7
 ---
 
 ## Editable text {#editable-text}
 
-Choose Text (T), click the canvas to create a text layer, and enter content in Properties. Clicking an existing text layer with the text tool edits it. Set font, size, color, alignment and line spacing before refining placement with Move or numeric transforms.
+Choose Text (T), click the image and type. Enter starts a new line. Click existing text to place the cursor in it. Double-clicking a text layer in Layers, or its text with the Move tool, also opens it for editing.
+
+- Drag, Shift+arrows or Shift+click to select; double-click selects a word, triple-click a line, Ctrl+A everything.
+- Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z and Ctrl+Y work on the text while you write. Letters are typed instead of choosing a tool.
+- Escape, Ctrl+Enter or a click beside the text finishes and keeps it. Text left empty is removed.
+- Ctrl+drag moves the text without changing tool.
+
+Font, size, color and alignment are in the tool options; Properties also has line spacing, tracking, warp and text on a path. They change the whole layer. Lines break only where you press Enter: text does not wrap to a frame.
 
 Keep the text layer editable while checking spelling and layout. A gradient clipped above the text colors the glyphs through their coverage. Shadows, borders and other layer filters affect the rendered result without changing the text string.
 

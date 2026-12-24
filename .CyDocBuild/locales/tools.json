@@ -419,14 +419,14 @@
     "en": [
       "Text",
       "Create or edit a retained text layer.",
-      "Click to create text, enter content in Properties and adjust its font and layout. Click existing text with this tool to edit it.",
+      "Click the image and type. Click existing text to place the cursor in it; drag or double-click to select. Escape, Ctrl+Enter or a click beside the text finishes. Ctrl+drag moves the text.",
       "Font, size, color, alignment and line spacing define the text; layer transforms handle placement.",
       "Fonts must be available for reproducible editing elsewhere. Baking the layer replaces editable glyphs with pixels."
     ],
     "fr": [
       "Texte",
       "Créer ou modifier un calque de texte conservé.",
-      "Cliquez pour créer le texte, saisissez-le dans Propriétés puis réglez police et disposition. Cliquez un texte existant avec l'outil pour l'éditer.",
+      "Cliquez dans l'image et écrivez. Cliquez un texte existant pour y placer le curseur ; glissez ou double-cliquez pour sélectionner. Échap, Ctrl+Entrée ou un clic à côté du texte termine. Ctrl+glisser déplace le texte.",
       "Police, taille, couleur, alignement et interligne définissent le texte ; la transformation du calque règle son placement.",
       "Les polices doivent être disponibles pour l'édition sur un autre poste. La conversion remplace les glyphes éditables par des pixels."
     ]

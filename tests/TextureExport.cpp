@@ -2,7 +2,10 @@
 #include "mesh/Mesh.h"
 #include <cstdio>
 
-int main() {
+int TextCaretTests();  // TextCarets.cpp
+
+int main(int argc, char**) {
+    if (argc > 1) return TextCaretTests();
     using namespace sx;
     using namespace sx::texexport;
     int failures = 0;

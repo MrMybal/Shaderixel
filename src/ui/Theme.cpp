@@ -19,7 +19,6 @@ const char* SharedIcon(int icon) {
         case IconZoom:return cyui::icon::zoomIn;
         case IconCrop:return cyui::icon::crop;
         case IconTrim:return cyui::icon::trim;
-        case IconText:return cyui::icon::document;
         case IconOpenMesh:return cyui::icon::openFile;
         case IconExport:return cyui::icon::exportFile;
         case IconEnvironment:return cyui::icon::globe;

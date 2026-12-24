@@ -654,6 +654,40 @@ private:
     void SyncTextLayers(DocView& v);
     void TextInput(DocView& v, ImVec2 canvasMin, bool hovered);
     void TextOverlay(DocView& v, ImVec2 canvasMin, ImDrawList* dl);
+    // Text typed on the image (TextEditing.cpp).
+    struct TextEdit {
+        u32 view = 0;                 // DocView::uid
+        Id layer = 0;                 // 0: no text being edited
+        int caret = 0, anchor = 0;    // codepoints; the selection lies between them
+        bool selecting = false;       // mouse held
+        bool keyboard = false;        // no other field has it
+        bool created = false;         // new layer, not in the history yet
+        bool fresh = false;           // created here: removed when left empty
+        bool pending = false;         // typed since the last step
+        int step = 0;                 // kind of the last change
+        float goal = 0;               // column kept by the up / down arrows (NAN: the caret's)
+        double changed = 0, blink = 0;
+        DocState before;
+    } textEdit;
+    std::vector<TextCaret> textCarets;
+    u64 textCaretKey = 0;
+    DocView* TextEditView();
+    Layer* TextEditLayer(DocView& v);
+    const std::vector<TextCaret>& PlacedCarets(DocView& v, const Layer& l);
+    bool TextQuad(const Document& d, const Layer& l, float2 corners[4]) const;  // where its Transform filter puts the document
+    bool PlacedFrame(const Document& d, const Layer& l, const Rect& r, float2 corners[4]) const;
+    float2 BeforeTransform(const Document& d, const Layer& l, float2 delta) const;  // a move on the image, for the contents under that filter
+    Layer* TextAt(DocView& v, float2 p);
+    void BeginTextEdit(DocView& v, Id layer, int anchor, int caret);
+    void NewTextAt(DocView& v, float2 p);
+    void FlushTextEdit();
+    void EndTextEdit();
+    void TextEditReplace(DocView& v, Layer& l, int a, int b, const std::string& with, int step);
+    void TextEditRestored(const std::string& old);
+    static void TextContentChanged(Layer& l, const std::string& old);
+    int TextEditKeys();
+    void TextToolInput(DocView& v, ImVec2 canvasMin, bool hovered);
+    void TextEditOverlay(DocView& v, ImVec2 canvasMin, ImDrawList* dl);
     void TextPropertiesUI(DocView& v, Layer& l);
     void ShapePropertiesUI(DocView& v, Layer& l);
     void DrawImageDialogs();
@@ -1100,7 +1134,6 @@ private:
     bool shapeDragging = false;
     float2 shapeStart;
     float4 shapeRectStart;
-    bool focusTextEdit = false;
     bool textDragging = false;
     float2 textDragStart, textPosStart;
     char fontFilter[64] = {};

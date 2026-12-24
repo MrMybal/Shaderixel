@@ -118,6 +118,25 @@ void FxSet(EffectInstance& fx, const XfP& p, float W, float H) {
 
 }  // namespace
 
+bool App::TextQuad(const Document& d, const Layer& l, float2 corners[4]) const {
+    const float W = (float)d.Width(), H = (float)d.Height();
+    for (const auto& f : l.filters)
+        if (f.effectId == "transform_2d" && f.enabled) {
+            ToCorners(FxGet(f, W, H), W, H, corners);
+            return true;
+        }
+    return false;
+}
+
+float2 App::BeforeTransform(const Document& d, const Layer& l, float2 delta) const {
+    float2 q[4];
+    if (!TextQuad(d, l, q)) return delta;
+    const float2 ax = (q[1] - q[0]) * (1.0f / d.Width()), ay = (q[3] - q[0]) * (1.0f / d.Height());
+    const float det = ax.x * ay.y - ax.y * ay.x;
+    if (std::abs(det) < 1e-6f) return delta;
+    return {(delta.x * ay.y - delta.y * ay.x) / det, (ax.x * delta.y - ax.y * delta.x) / det};
+}
+
 bool App::LayerXfResolve(DocView& v, bool create, LayerXfTarget& t) {
     Document& d = *v.doc;
     t = {};

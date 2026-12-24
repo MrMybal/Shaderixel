@@ -296,7 +296,7 @@ void App::RegisterAiInterface() {
         }, Schema({{"dispatched", T("boolean")}}, {"dispatched"})});
 
     bridge.Register({"shaderixel.ui_input", "Pilote uniquement l’interface interne de Shaderixel. Actions click, drag, scroll, key ou text. Les coordonnées pixel proviennent de ui_state ou ui_capture. Un clic peut cibler id + frame de ui_state.",
-        Schema({{"actions", T("array", "Suite de {action,x,y,button?}, {action:'drag',x,y,toX,toY,steps?}, {action:'scroll',x,y,delta}, {action:'key',key,ctrl?,shift?,alt?}, {action:'text',text}")}}, {"actions"}),
+        Schema({{"actions", T("array", "Suite de {action,x,y,button?}, {action:'drag',x,y,toX,toY,steps?} (ctrl?,shift?,alt? pour les deux), {action:'scroll',x,y,delta}, {action:'key',key,ctrl?,shift?,alt?}, {action:'text',text}")}}, {"actions"}),
         true, {}, [this](const Json& args, const std::string&) {
             if (aiUiSequence || GlobalSearch::Get().Crawling() || GlobalSearch::Get().Navigating())
                 return AiResult::Fail("Busy", "Une interaction de l’interface est déjà en cours");
@@ -345,6 +345,10 @@ void App::RegisterAiInterface() {
                              (item->bounds[1] + item->bounds[3]) / 2 - viewport->Pos.y};
                 }
                 if (!inView(point)) return AiResult::Fail("InvalidParameters", "Point en dehors de la fenêtre Shaderixel");
+                auto modifiers = [&](bool down) {
+                    for (auto [label, modifier] : {std::pair{"ctrl", ImGuiMod_Ctrl}, {"shift", ImGuiMod_Shift}, {"alt", ImGuiMod_Alt}})
+                        if (step[label].B()) sequence->events.push_back(Event{.key = modifier, .down = down});
+                };
                 event.move = true;
                 event.point = point;
                 if (action == "scroll") {
@@ -356,6 +360,7 @@ void App::RegisterAiInterface() {
                 const auto button = step["button"].S("left");
                 if (button != "left" && button != "right" && button != "middle")
                     return AiResult::Fail("InvalidParameters", "Bouton attendu : left, right, middle");
+                modifiers(true);
                 sequence->events.push_back(event); // hover first so the next frame routes the click
                 event.button = button == "left" ? 0 : button == "right" ? 1 : 2;
                 event.down = true;
@@ -374,13 +379,18 @@ void App::RegisterAiInterface() {
                 }
                 event.down = false;
                 sequence->events.push_back(event);
+                modifiers(false);
             }
             if (sequence->events.size() > 280) return AiResult::Fail("InvalidParameters", "Séquence trop longue");
             aiUiSequence = sequence;
             AiResult pending;
             pending.done = false;
-            pending.poll = [this, sequence](AiResult& out) {
+            pending.poll = [this, sequence, after = -1](AiResult& out) mutable {
                 if (aiUiSequence == sequence) return false;
+                // The last keys and characters may still wait in the queue of the interface: answered once they are used.
+                if (!ImGui::GetCurrentContext()->InputEventsQueue.empty()) after = -1;
+                if (after < 0) after = ImGui::GetFrameCount();
+                if (ImGui::GetFrameCount() < after + 2) return false;
                 if (sequence->next != sequence->events.size()) out = AiResult::Fail("AccessDenied", "Autorisation d’interface retirée");
                 else out.result["events"] = static_cast<u32>(sequence->events.size());
                 return true;
