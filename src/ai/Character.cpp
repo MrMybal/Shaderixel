@@ -1,8 +1,9 @@
 #include "ai/Character.h"
 #include "ai/CharacterPhoto.h"
+#include "ai/CharacterSkin.h"
 #include "ai/Net.h"
-#include "core/Deflate.h"
 #include "doc/UnrealMaterialScript.h"
+#include "io/PngWriter.h"
 #include "mesh/Mesh.h"
 #include "ui/AiSchema.h"
 #include <stb_image.h>
@@ -103,11 +104,14 @@ const std::vector<Operation>& Operations() {
                           {"profile",Enum({"skin_sss_wrinkles","skin_stylized"})},
                           {"unrealFolder",T("string")},{"subsurfaceProfile",T("string")}},{"output","source"});
         for (auto* schema : {&skin,&photo,&pack}) (*schema)["additionalProperties"]=false;
-        return std::vector<Operation>{
-            {"shaderixel.character.generate_skin","Generate all four canonical UDIMs and facial wrinkles",skin},
-            {"shaderixel.character.generate_iris","Generate the 1003 eye pack",skin},
-            {"shaderixel.character.delight_photo_uv","Character Photo → Canonical PBR Skin via local ComfyUI",photo},
-            {"shaderixel.character.export_cychar_textures","Compose .cychar textures and a standalone Unreal material",pack}};
+        const std::vector<std::string> files{"photo","visibility","source","head","eyes"};
+        std::vector<Operation> all{
+            {"shaderixel.character.generate_skin","Generate all four canonical UDIMs and facial wrinkles",skin,files},
+            {"shaderixel.character.generate_iris","Generate the 1003 eye pack",skin,files},
+            {"shaderixel.character.delight_photo_uv","Character Photo → Canonical PBR Skin via local ComfyUI",photo,files},
+            {"shaderixel.character.export_cychar_textures","Compose .cychar textures and a standalone Unreal material",pack,files}};
+        all.insert(all.end(),SkinOperations().begin(),SkinOperations().end());
+        return all;
     }();
     return list;
 }
@@ -167,49 +171,6 @@ u8 Byte(float x) { return u8(saturate(x)*255.f+.5f); }
 void Put(u8* p, float3 c) { p[0]=Byte(c.x); p[1]=Byte(c.y); p[2]=Byte(c.z); }
 void Put(u8* p, float4 c) { p[0]=Byte(c.x); p[1]=Byte(c.y); p[2]=Byte(c.z); p[3]=Byte(c.w); }
 
-// Encode one map at a time using Shaderixel's portable zlib. Explicit PNG
-// chunks avoid relying on file extensions or an importer's default transfer.
-void WritePng(const fs::path& file, Bytes& bytes, int n, int channels, bool color) {
-    std::ofstream out;
-    out.exceptions(std::ios::failbit|std::ios::badbit);
-    out.open(file,std::ios::binary);
-    out.write("\x89PNG\r\n\x1a\n",8);
-    auto word=[&](u32 value) {
-        for (int shift=24;shift>=0;shift-=8) out.put(char(value>>shift));
-    };
-    auto chunk=[&](const char* id,const Bytes& data) {
-        static constexpr auto table=[] {
-            std::array<u32,256> entries{};
-            for (u32 i=0;i<256;++i) {
-                u32 v=i;
-                for (int j=0;j<8;++j) v=(v>>1)^((v&1)?0xedb88320u:0);
-                entries[i]=v;
-            }
-            return entries;
-        }();
-        u32 crc=~0u;
-        auto write=[&](const char* p,size_t size) {
-            if (size) out.write(p,size);
-            for (size_t i=0;i<size;++i) crc=table[(crc^u8(p[i]))&255]^(crc>>8);
-        };
-        word(u32(data.size()));
-        write(id,4);
-        write(reinterpret_cast<const char*>(data.data()),data.size());
-        word(~crc);
-    };
-    chunk("IHDR",{0,0,u8(n>>8),u8(n),0,0,u8(n>>8),u8(n),8,u8(channels==1?0:channels==3?2:6),0,0,0});
-    if (color) chunk("sRGB",{0});
-    else chunk("gAMA",{0,1,134,160}); // 100000 = linear
-    for (int y=0;y<n;++y) {
-        u8* row=bytes.data()+size_t(y)*(n*channels+1);
-        row[0]=1; // Sub, performed backwards in place.
-        for (int x=n*channels;x>channels;--x) row[x]-=row[x-channels];
-    }
-    chunk("IDAT",deflate::ZlibCompress(bytes.data(),bytes.size(),1));
-    chunk("IEND",{});
-    out.close();
-}
-
 void PhotoDetail(CharacterSample& s, const Photo& photo, int x, int y, bool stylized) {
     const auto& rgb=photo.rgb;
     int n=photo.size;
@@ -254,7 +215,7 @@ void RenderMaps(const fs::path& dir, int n, const Map (&maps)[Count], Render ren
     for (size_t k=0;k<Count;++k) {
         writers.push_back(std::async(std::launch::async,[&,k] {
             std::string name=maps[k].name;
-            WritePng(dir/(name+".png"),data[k],n,maps[k].channels,name=="Albedo");
+            WritePng(dir/(name+".png"),data[k],n,n,maps[k].channels,8,name=="Albedo");
             Bytes().swap(data[k]);
         }));
         if (writers.size()==(n>=8192?1u:4u)) {
@@ -367,11 +328,32 @@ Json Run(const std::string& name, const Json& args, const std::string& hubServic
     const bool photo=name=="shaderixel.character.delight_photo_uv";
     const bool iris=name=="shaderixel.character.generate_iris";
     const bool compose=name=="shaderixel.character.export_cychar_textures";
-    if (!photo && !iris && !compose && name!="shaderixel.character.generate_skin")
+    const bool skinTool=IsSkinOperation(name);
+    if (!photo && !iris && !compose && !skinTool && name!="shaderixel.character.generate_skin")
         throw std::runtime_error("Unknown character operation");
     auto output=Utf8Path(args["output"].S()).lexically_normal();
     if (output.filename().empty()) output=output.parent_path();
     if (!output.is_absolute() || fs::exists(output)) throw std::runtime_error("Choose a new absolute output directory");
+    // Results appear complete or not at all, and never over an earlier skin.
+    auto deliver=[&](auto&& write) {
+        const auto stage=output.parent_path()/(".sx-character-"+net::RandomToken(12));
+        if (!fs::create_directories(stage)) throw std::runtime_error("Cannot create character staging directory");
+        try {
+            write(stage);
+            fs::rename(stage,output);
+        } catch (...) {
+            std::error_code ec;
+            fs::remove_all(stage,ec);
+            throw;
+        }
+    };
+    if (skinTool) {
+        Json report;
+        deliver([&](const fs::path& stage) { report=RunSkin(name,args,stage); });
+        report["output"]=PathUtf8(output);
+        report["report"]=PathUtf8(output/"report.json");
+        return report;
+    }
     const auto dna=Dna(MaterialParams(args["dna"]));
     Photo input;
     if (photo) input=Delight(args,hubService);
@@ -405,9 +387,7 @@ Json Run(const std::string& name, const Json& args, const std::string& hubServic
         pack["WrinkleRegionWeights"]=WrinkleBindings();
         pack["GpuDnaWrinkleWeights"]=WrinkleBindings(true);
     }
-    const auto stage=output.parent_path()/(".sx-character-"+net::RandomToken(12));
-    if (!fs::create_directories(stage)) throw std::runtime_error("Cannot create character staging directory");
-    try {
+    deliver([&](const fs::path& stage) {
         for (int zone=0;zone<4;++zone) {
             if ((iris && zone!=2) || (photo && zone!=0)) continue;
             Json tile;
@@ -435,12 +415,7 @@ Json Run(const std::string& name, const Json& args, const std::string& hubServic
                       args["subsurfaceProfile"].S(),true));
         }
         WriteText(stage/"textures.cychar",pack.Dump(2));
-        fs::rename(stage,output);
-    } catch (...) {
-        std::error_code ec;
-        fs::remove_all(stage,ec);
-        throw;
-    }
+    });
     Json reply=Json::Object();
     reply["manifest"]=PathUtf8(output/"textures.cychar");
     reply["resolution"]=size;

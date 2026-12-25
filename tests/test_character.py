@@ -1,6 +1,7 @@
 """Offline end-to-end coverage. No editor, GPU, model service or downloads."""
 import ast
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,10 @@ cli = Path(sys.argv[1]).resolve()
 prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
-assert len(ops) == 4 and {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
+PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
+PHOTOS = {'project_photos'}
+assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
+assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
 
 def invoke(name, output, reject=False, **args):
@@ -91,6 +95,68 @@ def validate(folder, pack, size, style):
     assert 'Wrinkles' in script and 'TextureSampleParameter2D' in script
 
 
+def call(name, output, reject=None, **args):
+    """One of the functions working from aligned photos: its report, or the reason of its refusal."""
+    result = subprocess.run(prefix + ['invoke', 'character.' + name, '-'], capture_output=True, timeout=220,
+                            input=json.dumps(dict(output=output, **args), default=str).encode())
+    if reject:
+        assert result.returncode and reject in json.loads(result.stderr)['error']['message'], (reject, result.stderr.decode('utf8'))
+        assert not output.exists()
+        return
+    assert not result.returncode, result.stderr.decode('utf8')
+    report = json.loads((output / 'report.json').read_text('utf8'))
+    assert report['operation'] == 'shaderixel.character.' + name and report['schema'] == 'shaderixel.skin.report.v1'
+    for f in report['files'].values():
+        with Image.open(output / f) as im:
+            im.load()
+    return report
+
+
+def ball(root):
+    """A grey ball of 9 cm and two photos of it. Nothing here comes from a person."""
+    n, rows = 48, []
+    for j in range(n + 1):
+        for i in range(n + 1):
+            a, b = (i / n - .5) * 6.2831853, (.5 - j / n) * 3.0
+            p = [math.sin(a) * math.cos(b), math.cos(a) * math.cos(b), math.sin(b)]
+            rows.append('v %.6f %.6f %.6f\nvt %.6f %.6f\nvn %.6f %.6f %.6f\n' % (*[9 * v for v in p], i / n, 1 - j / n, *p))
+    for j in range(n):
+        for i in range(n):
+            a = j * (n + 1) + i + 1
+            rows.append('f %d/%d/%d %d/%d/%d %d/%d/%d\n' % sum(((k,) * 3 for k in (a, a + n + 1, a + 1)), ()))
+            rows.append('f %d/%d/%d %d/%d/%d %d/%d/%d\n' % sum(((k,) * 3 for k in (a + 1, a + n + 1, a + n + 2)), ()))
+    (root / 'boule.obj').write_text(''.join(rows))
+    views = []
+    for name, yaw, tint in [('face', 0, 160), ('côté', .9, 150)]:
+        Image.new('RGB', (400, 420), (tint, tint * 3 // 4, tint // 2)).save(root / (name + '.png'))
+        views.append(dict(name=name, image=name + '.png', size_px=[400, 420], pitch=0, yaw=yaw, roll=.05,
+                          px_per_cm=18, centre_px=[205, 208], distance_cm=150))
+    (root / 'vues.json').write_text(json.dumps(dict(schema='meshshade.photo_views.v1', units='cm', origin=[0, 0, 0],
+                                                    pivot=[0, 0, 0], views=views)), 'utf8')
+    return dict(mesh=root / 'boule.obj', mesh_up='z')
+
+
+def skin_test(root):
+    model = ball(root)
+    views = dict(views=root / 'vues.json', width=512, height=256)
+    report = call('project_photos', root / 'projection', **model, **views)
+    assert [v['name'] for v in report['views']] == ['face', 'côté'] and .3 < report['seen_share'] < .8
+    with Image.open(root / 'projection/couleur.png') as im:
+        assert im.size == (512, 256) and im.info['srgb'] == 0 and im.mode == 'RGB'
+        assert all(abs(a - b) <= 1 for a, b in zip(im.getpixel((256, 128)), (160, 120, 80)))
+    # The other photo is brought back to the tone of the first one.
+    with Image.open(root / 'projection/couleur.png') as im, Image.open(root / 'projection/confiance.png') as sure:
+        for x in range(512):
+            if sure.convert('I').getpixel((x, 128)) > 60000 or sure.mode == 'L' and sure.getpixel((x, 128)) > 240:
+                assert all(abs(a - b) <= 2 for a, b in zip(im.getpixel((x, 128)), (160, 120, 80)))
+    call('project_photos', root / 'encore', **model, **views)
+    for f in report['files'].values():
+        assert (root / 'projection' / f).read_bytes() == (root / 'encore' / f).read_bytes()
+    call('project_photos', root / 'refus', reject='vue inconnue', **model, **views, view_weight=dict(dos=1))
+    call('project_photos', root / 'refus', reject='hors limites', **model, **views, min_facing=2)
+    call('project_photos', root / 'refus', reject='sort entièrement', **model, **views, unit_to_cm=.0001)
+
+
 def photo_test(root):
     img = Image.new('RGB', (128, 128), (185, 143, 111))
     mask = Image.new('L', img.size, 255)
@@ -157,6 +223,8 @@ with tempfile.TemporaryDirectory() as work:
         forehead = regions.getchannel('R')
         assert forehead.getpixel((0, 28)) > 240 and forehead.getpixel((64, 28)) == 0
     photo_test(root)
+    (root / 'peau').mkdir()
+    skin_test(root / 'peau')
     compose = 'shaderixel.character.export_cychar_textures'
     params = dict(source=root / 'small', head=root / 'photo', eyes=root / 'iris')
     invoke(compose, root / 'assembled', **params)
@@ -167,4 +235,4 @@ with tempfile.TemporaryDirectory() as work:
     (root / 'iris/1003_Eyes/Normal.png').write_bytes(b'broken')
     invoke(compose, root / 'bad', reject=True, **params)
     assert not (root / 'bad').exists() and not list(root.glob('.sx-character-*'))
-print('Character CLI, maps, Unreal Python and local ComfyUI passed')
+print('Character CLI, maps, photo skin, Unreal Python and local ComfyUI passed')

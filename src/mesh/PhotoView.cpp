@@ -84,22 +84,45 @@ bool LoadPhotoViews(const std::string& path, PhotoViews& out, std::string& error
     return true;
 }
 
-PhotoCamera CameraOf(const PhotoViews& set, const PhotoView& view, const ModelFrame& frame, const MeshData& mesh) {
+namespace {
+struct Pose { Vec eye, right, up, back; };
+
+Pose PoseOf(const PhotoViews& set, const PhotoView& view) {
     const double cx = std::cos(view.pitch), sx = std::sin(view.pitch), cz = std::cos(view.yaw), sz = std::sin(view.yaw);
     const double cy = std::cos(view.roll), sy = std::sin(view.roll);
     // Rows of Ry(roll) Rx(pitch) Rz(yaw): right, towards the camera, up.
-    const Vec right{cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx};
-    const Vec back{cx * sz, cx * cz, -sx};
-    const Vec up{-sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx};
+    Pose p;
+    p.right = {cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx};
+    p.back = {cx * sz, cx * cz, -sx};
+    p.up = {-sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx};
+    p.eye = {set.pivot[0] + view.distance * p.back.x, set.pivot[1] + view.distance * p.back.y, set.pivot[2] + view.distance * p.back.z};
+    return p;
+}
+
+PhotoCamera Lens(const PhotoView& view) {
     PhotoCamera c;
-    c.eye = Single(ToMesh(frame, mesh, {set.pivot[0] + view.distance * back.x, set.pivot[1] + view.distance * back.y,
-                                       set.pivot[2] + view.distance * back.z}));
-    c.right = Single(FromSubject(frame.zUp, right));
-    c.up = Single(FromSubject(frame.zUp, up));
-    c.forward = Single(FromSubject(frame.zUp, {-back.x, -back.y, -back.z}));
     c.center = {float(view.centerX), float(view.centerY)};
     c.focal = float(view.pxPerCm * view.distance);
     c.w = view.w; c.h = view.h;
+    return c;
+}
+}  // namespace
+
+PhotoCamera FaceCamera(const PhotoViews& set, const PhotoView& view) {
+    const auto p = PoseOf(set, view);
+    auto c = Lens(view);
+    c.eye = Single(p.eye); c.right = Single(p.right); c.up = Single(p.up);
+    c.forward = Single(p.back) * -1;
+    return c;
+}
+
+PhotoCamera CameraOf(const PhotoViews& set, const PhotoView& view, const ModelFrame& frame, const MeshData& mesh) {
+    const auto p = PoseOf(set, view);
+    auto c = Lens(view);
+    c.eye = Single(ToMesh(frame, mesh, p.eye));
+    c.right = Single(FromSubject(frame.zUp, p.right));
+    c.up = Single(FromSubject(frame.zUp, p.up));
+    c.forward = Single(FromSubject(frame.zUp, p.back)) * -1;
     return c;
 }
 

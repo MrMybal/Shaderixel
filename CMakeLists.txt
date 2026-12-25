@@ -283,10 +283,15 @@ function(sx_app target)
     endif()
 endfunction()
 
+# Meshes and skin textures on the CPU: the headless CLI shares them with the editor.
+file(GLOB SX_SKIN_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/skin/*.cpp)
+list(APPEND SX_SKIN_SOURCES src/mesh/Mesh.cpp src/mesh/Gltf.cpp src/mesh/Fbx.cpp src/mesh/UvUnwrap.cpp src/mesh/PhotoView.cpp
+    src/mesh/MeshBake.cpp src/mesh/SurfaceAnalysis.cpp src/mesh/SurfaceStudio.cpp src/mesh/SurfaceLabels.cpp
+    src/mesh/HybridRecognition.cpp src/render/Inpaint.cpp)
 add_executable(ShaderixelCli tools/mcp/ShaderixelCli.cpp src/core/AppPaths.cpp src/core/Json.cpp src/core/Common.cpp
-    src/ai/Character.cpp src/ai/CharacterPhoto.cpp src/ai/Comfy.cpp src/ai/ModelHub.cpp src/ai/Net.cpp
-    src/core/Deflate.cpp src/core/StbImpl.cpp)
-target_link_libraries(ShaderixelCli PRIVATE CyMCP::MCP CyModelHub::Client)
+    src/ai/Character.cpp src/ai/CharacterPhoto.cpp src/ai/CharacterSkin.cpp src/ai/Comfy.cpp src/ai/ModelHub.cpp src/ai/Net.cpp
+    src/core/Deflate.cpp src/core/StbImpl.cpp src/io/PngWriter.cpp ${SX_SKIN_SOURCES})
+target_link_libraries(ShaderixelCli PRIVATE CyMCP::MCP CyModelHub::Client xatlas ufbx)
 sx_mcp_application(ShaderixelCli)
 if(WIN32)
     target_link_libraries(ShaderixelCli PRIVATE shell32 ole32 crypt32)
@@ -489,6 +494,18 @@ if(SX_BUILD_PROJECT_TESTS)
     target_compile_definitions(ShaderixelPhotoCameraTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(ShaderixelPhotoCameraTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     add_test(NAME shaderixel_photo_camera COMMAND ShaderixelPhotoCameraTests)
+    add_executable(ShaderixelSkinTests tests/Skin.cpp ${SX_SKIN_SOURCES} src/io/PngWriter.cpp src/ai/Net.cpp
+        src/core/Json.cpp src/core/Common.cpp src/core/Deflate.cpp src/core/StbImpl.cpp)
+    target_include_directories(ShaderixelSkinTests PRIVATE ${CMAKE_SOURCE_DIR}/src ${EXT}/stb ${EXT}/ufbx)
+    target_link_libraries(ShaderixelSkinTests PRIVATE xatlas ufbx)
+    if(NOT WIN32)
+        target_link_libraries(ShaderixelSkinTests PRIVATE OpenSSL::Crypto shaderixel_os)
+    endif()
+    target_compile_definitions(ShaderixelSkinTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(ShaderixelSkinTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    foreach(part project)
+        add_test(NAME shaderixel_skin_${part} COMMAND ShaderixelSkinTests ${part})
+    endforeach()
 endif()
 
 option(SX_BUILD_UPDATE_TESTS "Build CyInstaller process adapter tests" OFF)

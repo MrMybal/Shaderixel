@@ -6,6 +6,7 @@ inline constexpr const char* zones[] = {"1001_Head","1002_Body","1003_Eyes","100
 struct Operation {
     std::string name, description;
     Json schema;
+    std::vector<std::string> files;  // arguments holding a path to read
 };
 const std::vector<Operation>& Operations();
 Json DnaSchema();

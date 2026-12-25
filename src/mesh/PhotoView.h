@@ -36,7 +36,7 @@ struct PhotoViews {
 
 bool LoadPhotoViews(const std::string& path, PhotoViews& out, std::string& error);
 
-// The camera of a photo in the normalized space of a mesh. Pixels are continuous: the center of the first one is 0.5.
+// The camera of a photo. Pixels are continuous: the center of the first one is 0.5.
 struct PhotoCamera {
     float3 eye, forward, right, up;
     float2 center;
@@ -53,6 +53,9 @@ struct PhotoCamera {
     }
 };
 
+// In the face frame itself, centimetres.
+PhotoCamera FaceCamera(const PhotoViews& set, const PhotoView& view);
+// In the normalized space of a mesh.
 PhotoCamera CameraOf(const PhotoViews& set, const PhotoView& view, const ModelFrame& frame, const MeshData& mesh);
 
 }  // namespace sx

@@ -184,7 +184,7 @@ const char* App::AutomationPhase() const {
 
 void App::RegisterApi() {
     for (const auto& operation : character::Operations()) {
-        bridge.Register({operation.name,operation.description,operation.schema,true,{"photo","visibility","source","head","eyes"},
+        bridge.Register({operation.name,operation.description,operation.schema,true,operation.files,
             [this,name=operation.name](const Json& request,const std::string&) {
                 auto args=request;
                 if (name.ends_with("delight_photo_uv") && !args.Has("endpoint")) args["endpoint"]=aiSettings.comfyEndpoint;
