@@ -303,10 +303,71 @@ void Maps() {
         Check(again.normal.v == maps.normal.v && again.gloss.v == maps.gloss.v, "same maps twice");
     }
 }
+
+void Clean() {
+    for (const bool closed : {false, true}) {
+        Bench b(closed ? "paupieres" : "cils", 2048, 2048, closed);
+        const auto& s = b.surface;
+        CleanOptions options;
+        options.openings = FindOpenings(s, true, !closed);
+        CheckOpenings(options.openings, closed ? "cap" : "edges", closed ? 2 : 3);
+        std::vector<Image> away;
+        for (const auto& o : options.openings) away.push_back(RimDistance(s, o, 4));
+        Skin skin;
+        for (const float3 tone : {float3{.46f, .25f, .17f}, float3{.075f, .034f, .021f}}) {
+            skin.tone = tone;
+            skin.lashes = false;
+            const Image bare = Truth(s, skin);
+            skin.lashes = true;
+            const Image color = Truth(s, skin), seen(s.w, s.h, 1, 1);
+            MapsOptions wanted;
+            wanted.reference = {FaceZone(s, "cheeks")};
+            wanted.openings = options.openings;
+            const auto maps = DeriveMaps(s, color, seen, wanted);
+            const auto clean = CleanOpenings(s, color, maps.normal, maps.gloss, options);
+            size_t touched = 0, lids = 0, rims = 0;
+            double before = 0, after = 0, lineBefore = 0, lineAfter = 0;
+            for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i)) {
+                const float3 p = s.Position(i);
+                float eye = 4, lip = 4;
+                for (size_t k = 0; k < away.size(); ++k) { float& d = options.openings[k].name == "mouth" ? lip : eye; d = std::min(d, away[k].v[i]); }
+                auto gap = [&](const Image& image) { return std::abs(std::log(Luma(image.At(i)) / Luma(bare.At(i)))); };
+                if (lip > 1.8f && eye > .5f) for (const auto& [now, old] : {std::pair(&clean.color, &color), std::pair(&clean.normal, &maps.normal), std::pair(&clean.gloss, &maps.gloss)})
+                    touched += !std::equal(now->At(i), now->At(i) + now->c, old->At(i));
+                if (eye > .02f && eye < .35f && std::abs(std::abs(p.x) - 3.2f) < .8f) { before += gap(color); after += gap(clean.color); ++lids; }
+                if (lip > .02f && lip < .25f && std::abs(p.x) < 1.6f) { lineBefore += gap(color); lineAfter += gap(clean.color); ++rims; }
+            }
+            // The closed eyes: skin tone everywhere, no stroke against the skin around it.
+            const Image& lid = clean.lids;
+            Check(lid.w == 1024 && lid.h == 512 && lid.c == 4, "two closed eyes side by side");
+            Image light(lid.w, lid.h, 1), share(lid.w, lid.h, 1);
+            for (size_t i = 0; i < light.v.size(); ++i) { light.v[i] = std::log(std::max(1e-5f, Luma(lid.At(i)))); share.v[i] = lid.At(i)[3] > .9f; }
+            const Image wide = WeightedBlur(light, share, 12);
+            float stroke = 0, darkest = 0;
+            double white = 0;
+            for (size_t i = 0; i < light.v.size(); ++i) if (share.v[i] > 0) { ++white; stroke = std::max(stroke, wide.v[i] - light.v[i]); darkest = std::max(darkest, std::log(Luma(&tone.x)) - light.v[i]); }
+            std::printf("clean %s: lids off by %.3f -> %.3f, lip line %.3f -> %.3f, closed eye worst stroke %.3f, darkest %.3f, alpha %.0f%%, %zu texels changed elsewhere\n",
+                        closed ? "cap" : "edges", before / lids, after / lids, rims ? lineBefore / rims : 0, rims ? lineAfter / rims : 0, stroke, darkest, 100 * white / light.v.size(), touched);
+            Check(!touched, "nothing changes further than half a centimetre from an open eye, nor away from the mouth");
+            Check(before / lids > .2 && after / lids < .06, "the lashes are gone from the lids");
+            Check(closed || (lineBefore / rims > .12 && lineAfter / rims < .07), "the line between the lips has the color of the lips");
+            Check(stroke < .12f && darkest < .45f && white > .2 * light.v.size(), "no stroke and no dark spot on a closed eye");
+            const auto again = CleanOpenings(s, color, maps.normal, maps.gloss, options);
+            Check(again.color.v == clean.color.v && again.normal.v == clean.normal.v && again.gloss.v == clean.gloss.v && again.lids.v == clean.lids.v, "same cleaning twice");
+            CleanOptions none = options;
+            none.strength = 0;
+            const auto same = CleanOpenings(s, color, maps.normal, maps.gloss, none);
+            size_t moved = 0;
+            for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i)) for (const auto& [now, old] : {std::pair(&same.color, &color), std::pair(&same.normal, &maps.normal), std::pair(&same.gloss, &maps.gloss)})
+                moved += !std::equal(now->At(i), now->At(i) + now->c, old->At(i));
+            Check(!moved, "a strength of 0 changes nothing");
+        }
+    }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}, {"review", Control}, {"maps", Maps}};
+    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}, {"review", Control}, {"maps", Maps}, {"clean", Clean}};
     bool any = false;
     for (const auto& [name, run] : parts) if (argc < 2 || !std::strcmp(argv[1], name)) {
         any = true;

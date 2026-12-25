@@ -126,5 +126,24 @@ struct MapsResult {
     Json report;
 };
 MapsResult DeriveMaps(const Surface& surface, const Image& color, const Image& confidence, const MapsOptions& options);
+// 1 on the lips and behind them. contrast tells how far their color stands from the skin around, 0 when alike.
+Image LipMask(const Surface& surface, const Image& color, const Opening& mouth, double* contrast = nullptr);
+
+// ---- Lashes and line of the lips
+struct LidSquare { std::string name; float u = 0, v = 0, size = 0; };  // left, top, side, in shares of the texture
+struct CleanOptions {
+    float strength = 1;
+    float reach = .5f;     // cm around an open eye
+    int lidSize = 512;
+    std::vector<Opening> openings;
+    std::vector<LidSquare> lidSquares;  // instead of a square measured around each eye
+};
+struct CleanResult {
+    Image color, normal, gloss;
+    Image lids;    // closed eyes side by side; alpha: where they replace the skin
+    Json report;
+};
+// normal and gloss may be empty.
+CleanResult CleanOpenings(const Surface& surface, const Image& color, const Image& normal, const Image& gloss, const CleanOptions& options);
 
 }  // namespace sx::skin

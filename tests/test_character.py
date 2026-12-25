@@ -17,7 +17,7 @@ prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
 PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
-PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review', 'derive_maps'}
+PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review', 'derive_maps', 'clean_openings'}
 assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
 assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
@@ -198,6 +198,20 @@ def skin_test(root):
         assert (im.mode, gloss.mode, im.size, gloss.size) == ('RGB', 'RGBA', (512, 256), (512, 256))
         assert all(abs(a - b) <= 6 for a, b in zip(im.getpixel((256, 100)), (128, 128, 255)))
         assert gloss.getpixel((256, 100))[0] > 250 and abs(gloss.getpixel((256, 100))[2] - 120) <= 6
+    # Lashes and line of the lips, on openings painted on the UVs.
+    lids = Image.new('L', (512, 256), 0)
+    for x in (236, 268):
+        lids.paste(255, (x, 112, x + 8, 116))
+    lids.save(root / 'yeux.png')
+    masks = dict(eyes=root / 'yeux.png', mouth=root / 'bouche.png')
+    cards = dict(normal=root / 'cartes/relief.png', gloss=root / 'cartes/brillance.png')
+    bare = {k: v for k, v in skin.items() if k != 'confidence'}
+    report = call('clean_openings', root / 'propre', opening_masks=masks, **cards, **bare)
+    assert sorted(e['name'] for e in report['eyes']) == ['eye_left', 'eye_right'] and [e['column'] for e in report['closed_eyes']] == [0, 1]
+    with Image.open(root / 'propre/oeil_ferme.png') as im, Image.open(root / 'propre/couleur.png') as flat, Image.open(root / 'propre/relief.png') as bump:
+        assert (im.mode, im.size, flat.size, bump.size) == ('RGBA', (1024, 512), (512, 256), (512, 256))
+    call('clean_openings', root / 'refus', reject='origin', **bare)
+    call('clean_openings', root / 'refus', reject='openings', openings=['nez'], **bare)
     # Light and missing skin without any service. A closed port proves that nothing is asked.
     hidden = Image.new('L', (256, 256), 255)
     hidden.paste(0, (0, 0, 60, 256))

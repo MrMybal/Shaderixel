@@ -322,6 +322,46 @@ Json RunMaps(const Json& args, const fs::path& folder) {
     return result.report;
 }
 
+Json RunClean(const Json& args, const fs::path& folder) {
+    const auto skin = OpenSkin(args);
+    const auto& s = *skin.surface;
+    CleanOptions options;
+    options.strength = args["strength"].F(1);
+    options.reach = args["reach_cm"].F(.5f);
+    options.lidSize = args["closed_eye_size"].I(512);
+    bool eyes = !args.Has("openings"), mouth = eyes;
+    for (size_t i = 0; i < args["openings"].Size(); ++i) {
+        const auto name = args["openings"].At(i).S();
+        if (name == "eyes") eyes = true;
+        else if (name == "mouth") mouth = true;
+        else throw std::runtime_error("Ouverture inconnue : " + name + " (eyes, mouth)");
+    }
+    options.openings = Openings(args, s, eyes, mouth);
+    std::string missing;
+    for (const char* name : {"eye_right", "eye_left", "mouth"})
+        if ((*name == 'e' ? eyes : mouth) && std::ranges::none_of(options.openings, [&](const Opening& o) { return o.name == name; })) missing += std::string(missing.empty() ? "" : ", ") + name;
+    if (!missing.empty()) throw std::runtime_error("Ouverture introuvable sur le modèle : " + missing + ". Peignez-la en blanc sur les UV et donnez l’image dans opening_masks {eyes, mouth}, ou limitez openings");
+    for (const auto& [name, square] : args["closed_eye_squares"].Items()) {
+        if (!square.IsArray() || square.Size() != 3 || (name != "eye_right" && name != "eye_left")) throw std::runtime_error("closed_eye_squares attend {eye_right, eye_left} : [gauche, haut, côté] en part de la texture");
+        options.lidSquares.push_back({name, square.At(0).F(), square.At(1).F(), square.At(2).F()});
+    }
+    auto map = [&](const char* key, int channels) {
+        if (!args.Has(key)) return Image();
+        Image image = Read(args[key].S(), {false, channels});
+        if (image.w != s.w || image.h != s.h) throw std::runtime_error(std::string(key) + " doit avoir la taille de color");
+        return image;
+    };
+    const Image normal = map("normal", 3), gloss = map("gloss", 4);
+    auto result = CleanOpenings(s, skin.color, normal, gloss, options);
+    Saver save{folder, args["bits"].I(16)};
+    save("color", "couleur.png", result.color, true);
+    if (normal) save("normal", "relief.png", result.normal, false, args["bits"].I(8));
+    if (gloss) save("gloss", "brillance.png", result.gloss, false, args["bits"].I(8));
+    if (result.lids) save("closed_eyes", "oeil_ferme.png", result.lids, true, args["bits"].I(8));
+    result.report["files"] = save.Finish();
+    return result.report;
+}
+
 const std::vector<Entry>& Entries() {
     static const auto list = [] {
         std::vector<Entry> all;
@@ -369,6 +409,15 @@ const std::vector<Entry>& Entries() {
             Build({{"color", color}, {"confidence", confidence}, {"relief", Range("number", 0, 4)}, {"roughness", Range("number", .05, 1)},
                    {"reference_zone", ZoneField("Plain skin the rest is compared with (default: cheeks)")}, {"opening_masks", openings}}, {"color", "mesh"}),
             {"color", "confidence", "mesh"}}, RunMaps});
+        Json which = T("array", "Among eyes, mouth. Default: both");
+        which["items"] = Enum({"eyes", "mouth"});
+        all.push_back({{"shaderixel.character.clean_openings",
+            "Take the painted lashes off the lids and the dark line off the lips, in the color, the relief and the gloss at once. Nothing changes further than reach_cm (default 0.5) from an open eye; "
+            "the crease, the pink corner and the hairs of a beard stay. Writes couleur.png, oeil_ferme.png (both closed lids side by side, alpha where they apply), relief.png, brillance.png and report.json",
+            Build({{"color", color}, {"normal", T("string", "Relief of the same size, cleaned at the same places")}, {"gloss", T("string", "Gloss of the same size, cleaned at the same places")},
+                   {"openings", which}, {"strength", Range("number", 0, 1)}, {"reach_cm", Range("number", .2, 1.4)}, {"opening_masks", openings}, {"closed_eye_size", Range("integer", 64, 4096)},
+                   {"closed_eye_squares", T("object", "Place of each closed lid, {eye_right, eye_left}: [left, top, side] in shares of the texture. Default: measured, written in report.json")}}, {"color", "mesh"}),
+            {"color", "normal", "gloss", "mesh"}}, RunClean});
         for (auto& e : all) for (const char* key : {"view_weight", "min_facing"})
             if (e.operation.schema["properties"].Has(key)) {
                 Json any = Json::Object();

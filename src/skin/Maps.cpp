@@ -71,6 +71,57 @@ Image Thickness(const Surface& s, int step, const Image& where, float reach) {
 }
 }  // namespace
 
+// Lips: what tells the skin along the rim of the mouth from the skin further away, whatever the person.
+Image LipMask(const Surface& s, const Image& color, const Opening& opening, double* found) {
+    const size_t count = s.tri.size();
+    const float scale = s.pxPerCm / kReference;
+    const auto mask = s.Mask();
+    Image inside(s.w, s.h, 1);
+    for (size_t i = 0; i < count; ++i) inside.v[i] = mask[i];
+    Image lip(s.w, s.h, 1);
+    double contrast = 0;
+    auto finish = [&] { if (found) *found = contrast; return lip; };
+    const Image d = RimDistance(s, opening, 2.5f);
+    Image tint(s.w, s.h, 3);
+    for (size_t i = 0; i < count; ++i) if (mask[i]) {
+        const float* c = color.At(i);
+        const float r = Log(c[0]), g = Log(c[1]), b = Log(c[2]);
+        tint.At(i)[0] = r - g; tint.At(i)[1] = b - g; tint.At(i)[2] = .3f * (r + g + b);
+    }
+    tint = WeightedBlur(tint, inside, 6 * scale);
+    std::array<std::vector<float>, 3> lips, skin;
+    for (size_t i = 0; i < count; ++i) if (mask[i] && d.v[i] < 2.4f) {
+        const float3 p = s.Position(i) - opening.center;
+        auto* to = d.v[i] > .12f && d.v[i] < .4f && std::abs(p.x) < .25f * opening.size.x ? &lips : d.v[i] > 1.5f && std::abs(p.x) < .5f * opening.size.x ? &skin : nullptr;
+        if (to) for (int c = 0; c < 3; ++c) (*to)[c].push_back(tint.At(i)[c]);
+    }
+    if (lips[0].size() < 100 || skin[0].size() < 100) return finish();
+    // Each axis weighs as much as it separates both, compared with how much it varies.
+    std::array<double, 3> from{}, axis{};
+    double span = 0;
+    for (int c = 0; c < 3; ++c) {
+        from[c] = Median(skin[c]);
+        const double gap = Median(lips[c]) - from[c];
+        const double spread = Quantile(skin[c], .84) - Quantile(skin[c], .16) + Quantile(lips[c], .84) - Quantile(lips[c], .16);
+        axis[c] = gap / std::max(spread * spread, 1e-4);
+        span += axis[c] * gap;
+        contrast = std::max(contrast, std::abs(gap));
+    }
+    if (contrast < .04 || !(span > 0)) return finish();
+    const float half = .5f * opening.size.x;
+    for (size_t i = 0; i < count; ++i) if (mask[i] && d.v[i] < 2.4f) {
+        double t = 0;
+        for (int c = 0; c < 3; ++c) t += axis[c] * (tint.At(i)[c] - from[c]);
+        // Thinner towards the corners of the mouth.
+        const float along = std::clamp(1 - std::abs(s.Position(i).x - opening.center.x) / (half + .35f), 0.f, 1.f), reach = .25f + 1.1f * std::sqrt(along);
+        lip.v[i] = std::max(1 - Smooth(d.v[i], .1f, .25f), Smooth(float(t / span), .3f, .75f) * (1 - Smooth(d.v[i], reach, reach + .3f)));
+    }
+    lip = WeightedBlur(lip, inside, 4 * scale);
+    for (float& v : lip.v) v = Smooth(v, .15f, .75f);
+    lip = WeightedBlur(lip, inside, 4 * scale);
+    return finish();
+}
+
 MapsResult DeriveMaps(const Surface& s, const Image& color, const Image& confidence, const MapsOptions& o) {
     MapsResult out;
     const size_t count = s.tri.size();
@@ -183,49 +234,9 @@ MapsResult DeriveMaps(const Surface& s, const Image& color, const Image& confide
         forehead = ZoneMask(s, {FaceZone(s, "forehead")});
         thin = Thickness(s, step, ears, 3);
     }
-    // Lips: what tells the skin along the rim of the mouth from the skin further away, whatever the person.
     Image lip(s.w, s.h, 1);
     double contrast = 0;
-    for (const auto& opening : o.openings) if (opening.name == "mouth") {
-        const Image d = RimDistance(s, opening, 2.5f);
-        Image tint(s.w, s.h, 3);
-        for (size_t i = 0; i < count; ++i) if (mask[i]) {
-            const float* c = color.At(i);
-            const float r = Log(c[0]), g = Log(c[1]), b = Log(c[2]);
-            tint.At(i)[0] = r - g; tint.At(i)[1] = b - g; tint.At(i)[2] = .3f * (r + g + b);
-        }
-        tint = WeightedBlur(tint, inside, 6 * scale);
-        std::array<std::vector<float>, 3> lips, skin;
-        for (size_t i = 0; i < count; ++i) if (mask[i] && d.v[i] < 2.4f) {
-            const float3 p = s.Position(i) - opening.center;
-            auto* to = d.v[i] > .12f && d.v[i] < .4f && std::abs(p.x) < .25f * opening.size.x ? &lips : d.v[i] > 1.5f && std::abs(p.x) < .5f * opening.size.x ? &skin : nullptr;
-            if (to) for (int c = 0; c < 3; ++c) (*to)[c].push_back(tint.At(i)[c]);
-        }
-        if (lips[0].size() < 100 || skin[0].size() < 100) break;
-        // Each axis weighs as much as it separates both, compared with how much it varies.
-        std::array<double, 3> from{}, axis{};
-        double span = 0;
-        for (int c = 0; c < 3; ++c) {
-            from[c] = Median(skin[c]);
-            const double gap = Median(lips[c]) - from[c];
-            const double spread = Quantile(skin[c], .84) - Quantile(skin[c], .16) + Quantile(lips[c], .84) - Quantile(lips[c], .16);
-            axis[c] = gap / std::max(spread * spread, 1e-4);
-            span += axis[c] * gap;
-            contrast = std::max(contrast, std::abs(gap));
-        }
-        if (contrast < .04 || !(span > 0)) break;
-        const float half = .5f * opening.size.x;
-        for (size_t i = 0; i < count; ++i) if (mask[i] && d.v[i] < 2.4f) {
-            double t = 0;
-            for (int c = 0; c < 3; ++c) t += axis[c] * (tint.At(i)[c] - from[c]);
-            // Thinner towards the corners of the mouth.
-            const float along = std::clamp(1 - std::abs(s.Position(i).x - opening.center.x) / (half + .35f), 0.f, 1.f), reach = .25f + 1.1f * std::sqrt(along);
-            lip.v[i] = std::max(1 - Smooth(d.v[i], .1f, .25f), Smooth(float(t / span), .3f, .75f) * (1 - Smooth(d.v[i], reach, reach + .3f)));
-        }
-        lip = WeightedBlur(lip, inside, 4 * scale);
-        for (float& v : lip.v) v = Smooth(v, .15f, .75f);
-        lip = WeightedBlur(lip, inside, 4 * scale);
-    }
+    for (const auto& opening : o.openings) if (opening.name == "mouth") lip = LipMask(s, color, opening, &contrast);
     const Image sure = WeightedBlur(confidence, inside, .3f * s.pxPerCm);
     out.gloss = Image(s.w, s.h, 4);
     double hollows = 0, lipArea = 0, hairArea = 0, earArea = 0;
