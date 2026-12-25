@@ -1,4 +1,5 @@
 #include "skin/Image.h"
+#include "core/Memory.h"
 
 #include "io/PngWriter.h"
 
@@ -341,18 +342,7 @@ void Write(const std::filesystem::path& path, const Image& image, bool color, in
 }
 
 void NeedMemory(double bytes) {
-    double available = 0;
-#ifdef _WIN32
-    MEMORYSTATUSEX status{sizeof(status)};
-    if (GlobalMemoryStatusEx(&status)) available = double(status.ullAvailPhys);
-#else
-    std::ifstream info("/proc/meminfo");
-    std::string key, unit;
-    for (double value; info >> key >> value; std::getline(info, unit)) if (key == "MemAvailable:") available = value * 1024;
-#endif
-    if (available > 0 && bytes > available * .9)
-        throw std::runtime_error("Mémoire insuffisante : environ " + std::to_string(int(bytes / 1048576)) + " Mio nécessaires, " +
-                                 std::to_string(int(available / 1048576)) + " Mio libres. Réduisez la taille de la texture.");
+    if (const auto missing = MissingMemory(bytes); !missing.empty()) throw std::runtime_error(missing);
 }
 
 }  // namespace sx::skin

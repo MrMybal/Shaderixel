@@ -10,7 +10,8 @@
 namespace sx {
 // UV coverage of a source channel, part, material slot, unobstructed rain or a convex edge.
 // edgeRadius is a distance in the normalized mesh coordinate system.
-std::vector<u8> BakeSelection(const MeshData& mesh, int size, int type, int index, float3 direction, float edgeRadius = 0);
+std::vector<u8> BakeSelection(const MeshData& mesh, int size, int type, int index, float3 direction, float edgeRadius = 0,
+                              int height = 0);  // 0: a square of size texels
 
 // How a source set reads its map: glTF factors, then the UV scale and offset of its texture.
 struct TransferUse {
@@ -22,6 +23,7 @@ struct TransferMap {
     std::string role;
     int w = 0, h = 0;
     std::vector<u8> rgba;
+    std::vector<u16> deep;  // a projected reference of 16 bits per channel, instead of rgba
     // Raw source materials/UDIMs use slot*1000 + zero-based UDIM cell.
     std::map<int,std::shared_ptr<TransferMap>> tiles;
     std::map<int,TransferUse> uses;  // per tile key, optional
@@ -45,6 +47,7 @@ std::vector<SourceSlot> DescribeSlots(const MeshData& source);
 Json DescribeSource(const MeshData& source);
 struct TransferSettings {
     int size = 1024, padding = 8;
+    int height = 0;  // 0: as wide as high
     float front = .05f, back = .05f, minDot = 0;
     bool matchByName = false;
     bool reference = false;

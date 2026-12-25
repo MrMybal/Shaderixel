@@ -1797,7 +1797,8 @@ private:
     // Paint 3D projects (Paint3D.cpp).
     struct {
         bool open = false;
-        int mesh = 0, resolution = 1, exportTemplate = 1, basePreset = 1;
+        int mesh = 0, resolution = 1, exportTemplate = 1, basePreset = 1;  // resolution: 1024 << value, longest side
+        int aspect = 0;  // width to height: 0 square, 1 is 2:1, 2 is 1:2, 3 is 4:1, 4 is 1:4
         std::string meshPath;
         bool channels[(int)PbrChannel::Count] = {true, true, true, true, false, true, true};
         bool autoUv = false;  // xatlas UVs at creation (meshes without usable UVs)

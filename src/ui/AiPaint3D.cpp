@@ -229,9 +229,10 @@ void App::RegisterAiPaint3D() {
                    {"smartMaps", T("object")}, {"embedded", T("array")}},
                   {"camera", "udims", "materials", "textureSets"})});
 
-    bridge.Register({"shaderixel.paint3d_new", "Crée le même projet Paint 3D que le dialogue Nouveau. Accepte une primitive ou un fichier OBJ, FBX, GLTF/GLB, avec UV automatiques ou tuiles natives.",
+    bridge.Register({"shaderixel.paint3d_new", "Crée le même projet Paint 3D que le dialogue Nouveau. Accepte une primitive ou un fichier OBJ, FBX, GLTF/GLB, avec UV automatiques ou tuiles natives. aspect donne largeur:hauteur, resolution est alors le plus grand côté et les UV du modèle sont gardées.",
         Schema({{"mesh", Enum({"sphere", "cube", "plane", "file"})}, {"path", T("string")}, {"name", T("string")},
-                {"resolution", Range("integer", 1024, 4096)}, {"autoUv", T("boolean")}, {"perTile", T("boolean")},
+                {"resolution", Range("integer", 1024, 8192)},
+                {"aspect", Enum({"1:1", "2:1", "1:2", "4:1", "1:4"})}, {"autoUv", T("boolean")}, {"perTile", T("boolean")},
                 {"preserveUvs", T("boolean", "Fichier avec UV répétées. Conserve les UV sans générer d’atlas UDIM ni de tuiles par matériau.")},
                 {"canonicalCharacter", T("boolean", "Quatre matériaux Head, Body, Eyes, Mouth ou UDIM 1001 à 1004. Résolution par tuile.")},
                 {"tileResolutions", T("string")}, {"channels", T("array")}, {"basePreset", Range("integer", 0, 4096)}}),
@@ -245,12 +246,12 @@ void App::RegisterAiPaint3D() {
                     return AiResult::Fail("InvalidParameters", "Utilisez la conversion Unreal dans le dialogue ou importez le GLB");
             }
             const auto resolution = p["resolution"].Num(1024);
-            if (resolution != 1024 && resolution != 2048 && resolution != 4096)
-                return AiResult::Fail("InvalidParameters", "Résolution attendue : 1024, 2048 ou 4096");
+            if (resolution != 1024 && resolution != 2048 && resolution != 4096 && resolution != 8192)
+                return AiResult::Fail("InvalidParameters", "Résolution attendue : 1024, 2048, 4096 ou 8192");
             auto options = decltype(p3dNew){};
             options.mesh = mesh == "file" ? 3 : mesh == "plane" ? 2 : mesh == "cube" ? 1 : 0;
             options.meshPath = p["path"].S();
-            options.resolution = resolution == 4096 ? 2 : resolution == 2048 ? 1 : 0;
+            options.resolution = resolution == 8192 ? 3 : resolution == 4096 ? 2 : resolution == 2048 ? 1 : 0;
             options.autoUv = p["autoUv"].B();
             options.resolutionPerTile = p["perTile"].B();
             options.tileResolutions = p["tileResolutions"].S();
@@ -265,6 +266,10 @@ void App::RegisterAiPaint3D() {
                     return AiResult::Fail("InvalidParameters", "preserveUvs requiert un fichier sans autoUv, perTile ni tileResolutions");
                 options.tileMode = 3;
             }
+            const auto aspect = p["aspect"].S("1:1");
+            options.aspect = aspect == "2:1" ? 1 : aspect == "1:2" ? 2 : aspect == "4:1" ? 3 : aspect == "1:4" ? 4 : 0;
+            if (options.aspect && (options.autoUv || options.tileMode == 4 || options.resolutionPerTile || !options.tileResolutions.empty()))
+                return AiResult::Fail("InvalidParameters", "Un atlas rectangulaire garde les UV du modèle, sans autoUv, perTile, tileResolutions ni canonicalCharacter");
             options.basePreset = p["basePreset"].I(1);
             if (options.basePreset >= MaterialPresetCount())
                 return AiResult::Fail("InvalidParameters", "Préréglage de matière inconnu");

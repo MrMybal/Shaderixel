@@ -116,7 +116,8 @@ Json SurfaceFinish(const std::string& preset) {
     return f;
 }
 
-constexpr std::streamoff kSourceLimit = 32*1024*1024;
+constexpr std::streamoff kSourceLimit = 256*1024*1024;
+constexpr int kSourceSide = 8192;
 
 PngMap ReadSource(const std::string& path, std::streamoff limit = kSourceLimit) {
     auto file = Utf8Path(path);
@@ -131,11 +132,13 @@ PngMap ReadSource(const std::string& path, std::streamoff limit = kSourceLimit) 
 struct Image {
     int w = 0, h = 0, channels = 0;
     std::shared_ptr<const u8> rgba;
-    bool Load(const PngMap& data) {
-        if (!data || data->size() < 25 || data->size() > 32u*1024*1024 ||
+    std::shared_ptr<const u16> deep;  // the 16 bits of the file, when asked for
+    bool Load(const PngMap& data, bool wide = false) {
+        if (!data || data->size() < 25 || data->size() > size_t(kSourceLimit) ||
             std::memcmp(data->data(), "\x89PNG\r\n\x1a\n", 8) ||
             !stbi_info_from_memory(data->data(), int(data->size()), &w, &h, &channels) ||
-            w < 1 || h < 1 || w > 4096 || h > 4096 || data->at(24) == 16) return false;
+            w < 1 || h < 1 || w > kSourceSide || h > kSourceSide || (data->at(24) == 16 && !wide)) return false;
+        if (data->at(24) == 16) deep.reset(stbi_load_16_from_memory(data->data(), int(data->size()), &w, &h, &channels, 4), stbi_image_free);
         rgba.reset(stbi_load_from_memory(data->data(), int(data->size()), &w, &h, &channels, 4), stbi_image_free);
         return bool(rgba);
     }
@@ -198,7 +201,7 @@ SourceMap AdaptSource(const PngMap& data, const std::string& role, int width, in
         bytes.insert(bytes.end(), static_cast<u8*>(src), static_cast<u8*>(src)+n);
     };
     if (!stbi_write_png_to_func(append, png.get(), width, height, kept, packed.data(), width*kept)) return {{}, {}, "échec de l’encodage PNG"};
-    if (png->size() > size_t(kSourceLimit)) return {{}, {}, "plus de 32 Mio une fois ramené à la taille du projet"};
+    if (png->size() > size_t(kSourceLimit)) return {{}, {}, "plus de 256 Mio une fois ramené à la taille du projet"};
     std::string note;
     if (w != width || h != height) note = std::to_string(w) + "x" + std::to_string(h) + " ramené à " + std::to_string(width) + "x" + std::to_string(height);
     if (deep) note += std::string(note.empty() ? "" : ", ") + "16 bits ramenés à 8";
@@ -223,6 +226,15 @@ gpu::TexturePtr UploadMap(Document& doc, gpu::CommandContext& ctx, const Image& 
         }
         std::vector<T> buffer(size_t(w)*h*4);
         for (size_t i = 0; i < size_t(w)*h; ++i) {
+            if (useAlpha && img.deep) {
+                const u16* wide = img.deep.get() + 4*i;
+                for (int k = 0; k < 4; ++k) {
+                    const float value = (k == 3 ? 1.f : SrgbToLinear(wide[k]/65535.f))*(wide[3]/65535.f);
+                    if constexpr (sizeof(T) == 2) buffer[4*i+k] = FloatToHalf(value);
+                    else buffer[4*i+k] = value;
+                }
+                continue;
+            }
             const auto* p = img.Pixel(i);
             T* dest = buffer.data() + i*4;
             if (useAlpha) {
@@ -255,7 +267,7 @@ bool CharacterAtlas(const MeshData& mesh) {
 // Build each atlas independently. Existing source storage, undo and corrections
 // then use the same path as an ordinary packed Paint 3D import.
 PngMap CharacterAtlasMap(const std::filesystem::path& dir, int size, std::string_view name) {
-    if (size>4096 || size%2) return {};
+    if (size>kSourceSide || size%2) return {};
     const int n=size/2;
     Bytes atlas(size_t(size)*size*4,0);
     for (int zone=0;zone<4;++zone) {
@@ -723,6 +735,7 @@ void App::RegisterMaterialInputs() {
 
     bridge.Register({"shaderixel.paint3d_project_reference",
         "Projette une image PNG sur la première surface visible depuis une caméra perspective. L’alpha de la référence et un masque rouge facultatif limitent la peinture. Crée un calque couleur modifiable. "
+        "Le projet peut être rectangulaire, 8192 px au plus par côté. Une référence en 16 bits garde sa précision. "
         "Avec views et view, la caméra exacte de la photo vient du fichier meshshade.photo_views.v1 et remplace yaw, pitch, distance, fov et target.",
         Schema({{"image",T("string","Facultative avec views : la photo de la vue")},{"mask",T("string")},{"name",T("string")},
                 {"views",T("string","Fichier des photos calées")},{"view",T("string","Nom de la photo")},
@@ -733,9 +746,9 @@ void App::RegisterMaterialInputs() {
             auto* view=active();
             if (!view) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
             auto& doc=*view->doc;
-            if (doc.Width()!=doc.Height() || doc.Width()>4096 || !FindChannelGroup(doc,Channel::BaseColor) ||
+            if (std::max(doc.Width(),doc.Height())>u32(kSourceSide) || !FindChannelGroup(doc,Channel::BaseColor) ||
                 !view->mesh->data.udims.empty() || !view->mesh->data.uvTiles.empty())
-                return Invalid("Un atlas couleur carré de 4096 px maximum est requis");
+                return Invalid("Un atlas couleur de 8192 px maximum par côté est requis, sans UDIM");
             if (p.Has("views")!=p.Has("view")) return Invalid("Indiquez views et view ensemble");
             std::optional<PhotoCamera> camera;
             std::string picture=p["image"].S();
@@ -752,15 +765,15 @@ void App::RegisterMaterialInputs() {
                 if (picture.empty()) picture=photo->image;
             }
             Image source,mask;
-            if (!source.Load(ReadSource(picture))) return Invalid("Référence PNG 8 bits requise");
+            if (!source.Load(ReadSource(picture),true)) return Invalid("Référence PNG requise, 8 ou 16 bits, 8192 px et 256 Mio au plus");
             if (camera && (source.w!=camera->w || source.h!=camera->h)) return Invalid("L’image n’a pas la taille de la photo calée");
-            if (p.Has("mask") && (!mask.Load(ReadSource(p["mask"].S())) || mask.w!=source.w || mask.h!=source.h))
+            if (p.Has("mask") && (!mask.Load(ReadSource(p["mask"].S()),true) || mask.w!=source.w || mask.h!=source.h))
                 return Invalid("Le masque doit avoir la résolution de la référence");
             auto& scene=*view->mesh;
             const float yaw=p["yaw"].F(scene.yaw), pitch=p["pitch"].F(scene.pitch), distance=p["distance"].F(scene.distance);
             TransferSettings o;
             o.camera=camera;
-            o.reference=true; o.size=int(doc.Width()); o.fov=p["fov"].F(scene.fov); o.minDot=p["minDot"].F(); o.padding=0;
+            o.reference=true; o.size=int(doc.Width()); o.height=int(doc.Height()); o.fov=p["fov"].F(scene.fov); o.minDot=p["minDot"].F(); o.padding=0;
             o.target=scene.target;
             if (p.Has("target")) {
                 const auto& t=p["target"];
@@ -774,8 +787,14 @@ void App::RegisterMaterialInputs() {
                 std::vector<TransferMap> maps(1);
                 auto& map=maps.front();
                 map.role="baseColor"; map.w=source.w; map.h=source.h;
-                map.rgba.assign(source.rgba.get(),source.rgba.get()+source.w*source.h*4);
-                if (mask.rgba) for (int i=0;i<map.w*map.h;++i)
+                const size_t count=size_t(source.w)*source.h;
+                if (source.deep) {
+                    map.deep.assign(source.deep.get(),source.deep.get()+4*count);
+                    if (mask.rgba) for (size_t i=0;i<count;++i) map.deep[4*i+3]=u16((u32(map.deep[4*i+3])*mask.Pixel(i)[0]+127)/255);
+                    return TransferMaterial(low,nullptr,nullptr,maps,o);
+                }
+                map.rgba.assign(source.rgba.get(),source.rgba.get()+4*count);
+                if (mask.rgba) for (size_t i=0;i<count;++i)
                     map.rgba[4*i+3]=u8((int(map.rgba[4*i+3])*mask.Pixel(i)[0]+127)/255);
                 return TransferMaterial(low,nullptr,nullptr,maps,o);
             }).share();
@@ -792,8 +811,10 @@ void App::RegisterMaterialInputs() {
                 }
                 auto& d=*view->doc;
                 Image image;
-                image.w=image.h=o.size;
-                image.rgba=std::shared_ptr<const u8>(result.maps.front().rgba.data(),[](const u8*){});
+                image.w=o.size; image.h=o.height;
+                const auto& projected=result.maps.front();
+                image.rgba=std::shared_ptr<const u8>(projected.rgba.data(),[](const u8*){});
+                if (!projected.deep.empty()) image.deep=std::shared_ptr<const u16>(projected.deep.data(),[](const u16*){});
                 auto texture=UploadMap(d,*ctx,image,-1,false,nullptr,true);
                 if (!texture) { out=AiResult::Fail("NotReady","Mémoire GPU insuffisante"); return true; }
                 Edit edit(d,view->history,"Projection de référence");
@@ -861,7 +882,7 @@ void App::RegisterMaterialInputs() {
 
 
     for (bool transfer : {false,true}) {
-        Json schema=Schema({{"beforeMesh",T("string","Modèle avant sculpture, même ordre de faces et mêmes UV")},{"folder",T("string")},{"size",Range("integer",16,4096)}},{"folder"});
+        Json schema=Schema({{"beforeMesh",T("string","Modèle avant sculpture, même ordre de faces et mêmes UV")},{"folder",T("string")},{"size",Range("integer",16,16384)},{"height",Range("integer",16,16384)}},{"folder"});
         if (transfer) schema=Schema({{"selectionMask",T("string","PNG rouge ≥ 128 pour autoriser les changements")},{"baselineFolder",T("string","Cartes initiales par rôle, format de sortie de reproject")},{"sourceFolder",T("string","Dossier des PNG slot-0.1001.baseColor.png, slot-1.1002.orm.png…")},{"emissive",T("string")},{"folder",T("string")},{"sourceMesh",T("string")},{"cage",T("string")},
             {"alignment",Enum({"file","center","fitBounds"})},{"sourceYaw",Range("number",-360,360)},
             {"shiftX",Range("number",-100,100)},{"shiftY",Range("number",-100,100)},{"shiftZ",Range("number",-100,100)},
@@ -881,16 +902,17 @@ void App::RegisterMaterialInputs() {
                 if (!v) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
                 const auto& mesh=v->mesh->data;
                 if (p.Has("selectionMask")!=p.Has("baselineFolder")) return Invalid("Associez selectionMask et baselineFolder");
-                if (transfer && v->doc->Width()!=v->doc->Height()) return Invalid("Atlas de destination carré requis");
                 if (p.Has("normal")!=p.Has("normalConvention") && !p.Has("sourceFolder")) return Invalid("Indiquez normal et normalConvention ensemble");
                 if (p.Has("orm") && (p.Has("roughness") || p.Has("ao") || p.Has("metallic"))) return Invalid("ORM ou canaux séparés");
                 auto pack=std::make_shared<decalio::Package>(Utf8Path(p["folder"].S()));
                 if (!pack->Begin()) return AiResult::Fail(pack->code,pack->message);
                 TransferSettings o;
                 o.size=p["size"].I(int(v->doc->Width()));
+                // A size alone keeps the proportions of the project.
+                o.height=p["height"].I(p.Has("size")?int(std::lround(double(o.size)*v->doc->Height()/v->doc->Width())):int(v->doc->Height()));
                 o.front=p["front"].F(.05f); o.back=p["back"].F(.05f);
                 o.minDot=p["minDot"].F(); o.padding=p["padding"].I(8); o.matchByName=p["matchByName"].B();
-                if (o.size>4096) return Invalid("Résolution maximale 4096");
+                if (std::max(o.size,o.height)>16384 || std::min(o.size,o.height)<16) return Invalid("Résolution de 16 à 16384 par côté");
                 auto task=std::async(std::launch::async,[low=mesh,p,pack,o,transfer] {
                     MeshData high,cage;
                     Json report=Json::Object();
@@ -1054,9 +1076,9 @@ void App::RegisterMaterialInputs() {
                     report["request"]=p;
                     report["front"]=o.front; report["back"]=o.back; report["minDot"]=o.minDot;
                     report["target"]=low.name; report["targetScale"]=low.srcScale;
-                    report["padding"]=o.padding; report["matchByName"]=o.matchByName; report["size"]=o.size; report["covered"]=result.covered;
+                    report["padding"]=o.padding; report["matchByName"]=o.matchByName; report["size"]=o.size; if (o.height!=o.size) report["height"]=o.height; report["covered"]=result.covered;
                     report["triangles"]=u64(low.indices.size()/3); report["vertices"]=u64(low.vertices.size());
-                    report["coverage"]=double(result.covered)/(o.size*o.size);
+                    report["coverage"]=double(result.covered)/(double(o.size)*o.height);
                     report["overlaps"]=result.overlaps; report["missed"]=result.missed;
                     // Repeated textures keep their scale: past this share, a larger atlas would keep more of their detail.
                     if (transfer) report["method"]=result.sameGeometry?"sameGeometry":"rays";
@@ -1072,7 +1094,7 @@ void App::RegisterMaterialInputs() {
                             auto a=static_cast<u8*>(src);
                             b.insert(b.end(),a,a+count);
                         };
-                        return stbi_write_png_to_func(append,&encoded,o.size,o.size,4,pixels.data(),4*o.size)
+                        return stbi_write_png_to_func(append,&encoded,o.size,o.height,4,pixels.data(),4*o.size)
                             && decalio::Write(pack->scratch/file,encoded.data(),encoded.size());
                     };
                     if (settings.previous) {
@@ -1103,11 +1125,11 @@ void App::RegisterMaterialInputs() {
                         Image selection;
                         const auto folder=Utf8Path(p["baselineFolder"].S());
                         if (!folder.is_absolute() || !selection.Load(ReadSource(p["selectionMask"].S())) ||
-                            selection.w!=o.size || selection.h!=o.size)
+                            selection.w!=o.size || selection.h!=o.height)
                             return Invalid("Dossier de référence absolu et masque de sélection PNG de même résolution requis");
                         auto& stats=report["local"];
                         int selected=0,misses=0,overlaps=0,background=0;
-                        const int count=o.size*o.size;
+                        const int count=o.size*o.height;
                         Bytes allowed(count);
                         for (int i=0;i<count;++i) {
                             if (selection.Pixel(i)[0]<128) continue;
@@ -1124,7 +1146,7 @@ void App::RegisterMaterialInputs() {
                         for (auto& map:result.maps) {
                             Image base;
                             auto path=PathUtf8(folder/(map.role+".png"));
-                            if (!base.Load(ReadSource(path)) || base.w!=o.size || base.h!=o.size)
+                            if (!base.Load(ReadSource(path)) || base.w!=o.size || base.h!=o.height)
                                 return Invalid("Carte initiale absente ou dimensions incorrectes "+path);
                             int changed=0,protectedPixels=0,outside=0;
                             for (int i=0;i<count;++i) {
@@ -1230,7 +1252,7 @@ void App::RegisterMaterialInputs() {
                     const auto path=Utf8Path(p[role].S());
                     std::error_code ec;
                     const bool mask=std::string_view(role)=="masks";
-                    const std::streamoff limit=mask ? kSourceLimit : 8*kSourceLimit;  // reduced to the project's size below
+                    const std::streamoff limit=kSourceLimit;  // reduced to the project's size below
                     if (path.is_absolute() && std::filesystem::file_size(path,ec)>u64(limit) && !ec)
                         return AiResult::Fail(mask?"MaskPNGTooLarge":"PNGTooLarge",
                                               p[role].S()+" dépasse la limite de "+std::to_string(limit>>20)+" Mio");
@@ -1265,7 +1287,7 @@ void App::RegisterMaterialInputs() {
             for (const auto& [role, file] : files) {
                 Image image;
                 replaced |= std::as_const(s.inputs.sources).Has(role);
-                if (!image.Load(file)) return AiResult::Fail("FileError", role + " : PNG 8 bits invalide ou absent (4096 px, 32 Mio max)");
+                if (!image.Load(file)) return AiResult::Fail("FileError", role + " : PNG 8 bits invalide ou absent (8192 px, 256 Mio max)");
                 if (image.w != int(d.Width()) || image.h != int(d.Height()))
                     return Invalid(role + " : résolution différente du projet");
                 if ((role == "normal" || role == "orm" || role == "metalRough") && image.channels < 3)
@@ -1814,8 +1836,8 @@ void App::RegisterMaterialInputs() {
                 return AiResult::Ok(out);
             }
             for (auto& m:SmartMaterials()) if (m["name"].S()==name || m["preset"].S()==name) {
-                if (m["family"].S()=="morphology" && (v->doc->Width()>4096 || v->doc->Width()!=v->doc->Height()))
-                    return Invalid("Les masques morphologiques nécessitent un projet carré de 4096 px maximum");
+                if (m["family"].S()=="morphology" && std::max(v->doc->Width(),v->doc->Height())>16384)
+                    return Invalid("Les masques morphologiques nécessitent un projet de 16384 px maximum");
                 auto stack=MorphologyStack(m,p);
                 if (m["family"].S()=="character") {
                     if (!Effects().Find(m["layers"].At(0)["characterEffect"].S())) return Invalid("Effet personnage introuvable");
@@ -1887,7 +1909,7 @@ void App::RegisterMaterialInputs() {
             } else if (p.Has("widthCm") || p.Has("unitToCm")) return Invalid("Largeur physique réservée à abrasion");
             if (type==40 && studio::Lookup(p["role"].S())<0) return Invalid("Rôle requis. Voir paint3d.semantics");
             if (type<37 && (p.Has("growth")||p.Has("moisture"))) return Invalid("Croissance réservée à moss, lichen et fungi");
-            if (type>=14 && d.Width()>4096) return Invalid("Résolution maximale de 4096 pour ce masque");
+            if (type>=14 && std::max(d.Width(),d.Height())>16384) return Invalid("Résolution maximale de 16384 pour ce masque");
             if ((type == 0 || type == 1 || type == 4 || type == 6 || (type>=18 && type<=20) || type==25 || type==26 || (type>=37 && type<=39)) &&
                 (!mesh.maps || mesh.mapsForRevision != mesh.revision))
                 return AiResult::Fail("NotReady", "Cuisez d’abord les cartes smart_masks du modèle actif");

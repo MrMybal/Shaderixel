@@ -255,9 +255,9 @@ void App::UpdateSmartMasks(DocView& v, bool wait) {
         meshMapJobs.erase(meshMapJobs.begin() + i);
     }
     // A mask computed from the shape by the CPU (null: not ready yet, the previous mask stays).
-    auto store = [&](const std::string& key, u32 size, const std::vector<u8>& pixels) {
+    auto store = [&](const std::string& key, u32 size, u32 height, const std::vector<u8>& pixels) {
         gpu::TexturePtr tex;
-        if (pixels.size() == size_t(size) * size * 4 && (tex = gpu::Dev().CreateTexture(size, size, gpu::Format::RGBA8, "Shape mask")))
+        if (pixels.size() == size_t(size) * height * 4 && (tex = gpu::Dev().CreateTexture(size, height, gpu::Format::RGBA8, "Shape mask")))
             ctx->Upload(tex.get(), pixels.data(), size * 4);
         else Log("Shape mask unavailable (%s)", key.c_str());
         if (s.maskOrder.size() >= 8) {
@@ -268,7 +268,7 @@ void App::UpdateSmartMasks(DocView& v, bool wait) {
         std::erase(s.maskOrder, key);
         s.maskOrder.push_back(key);
     };
-    auto shapeMask = [&](const std::string& key, u32 size, std::function<std::vector<u8>(const MeshData&)> compute) -> gpu::Texture* {
+    auto shapeMask = [&](const std::string& key, u32 size, u32 height, std::function<std::vector<u8>(const MeshData&)> compute) -> gpu::Texture* {
         if (auto it = s.maskSources.find(key); it != s.maskSources.end()) {
             std::erase(s.maskOrder, key);
             s.maskOrder.push_back(key);
@@ -278,10 +278,10 @@ void App::UpdateSmartMasks(DocView& v, bool wait) {
         if (job.pixels.valid() && ((wait && job.key == key) || job.pixels.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
             std::vector<u8> pixels;
             try { pixels = job.pixels.get(); } catch (const std::exception& e) { Log("Shape mask: %s", e.what()); }
-            store(job.key, job.size, pixels);
+            store(job.key, job.size, job.height, pixels);
         }
         if (!s.maskSources.count(key)) {
-            if (wait) store(key, size, compute(s.data));
+            if (wait) store(key, size, height, compute(s.data));
             else {
                 if (job.pixels.valid()) return nullptr;  // another one first: the last settings are used when it ends
                 if (!s.snapshot || s.snapshotRevision != s.revision) {
@@ -290,6 +290,7 @@ void App::UpdateSmartMasks(DocView& v, bool wait) {
                 }
                 job.key = key;
                 job.size = size;
+                job.height = height;
                 job.pixels = std::async(std::launch::async, [mesh = s.snapshot, compute = std::move(compute)] { return compute(*mesh); });
                 return nullptr;
             }
@@ -350,33 +351,33 @@ void App::UpdateSmartMasks(DocView& v, bool wait) {
         auto it = smartMaskDone.find(l.mask);
         if (it != smartMaskDone.end() && it->second == sig) continue;
         if (p.type>=27 && p.type<=53) {
-            u32 size=s.posMap->Width();
+            const u32 size=s.posMap->Width(), height=s.posMap->Height();
             int group=p.type<=29?27:p.type<=31?30:p.type<=39?32:p.type<=41?40:
                 p.type<=44?42:p.type<=47?p.type:p.type<=50?48:32;
-            std::string key="forms/"+std::to_string(s.revision)+"/"+std::to_string(size)+"/"+std::to_string(group);
+            std::string key="forms/"+std::to_string(s.revision)+"/"+std::to_string(size)+"x"+std::to_string(height)+"/"+std::to_string(group);
             if (group==40) key+="/"+std::to_string(g["threshold"].F())+"/"+g["fingerprint"].S()+"/"+std::to_string(g["planes"].B())+"/"+std::to_string(std::hash<std::string>{}(g["assignments"].Dump(0)));
             if (group==48) for (auto k:{"moisture","light","temperature","years","seed"}) key+="/"+g[k].Dump(0);
             if (group==30 || (group>=42 && group<=47)) key+="/"+std::to_string(p.noiseScale)+"/"+std::to_string(p.seed);
-            if (size>4096) { Status("Masques morphologiques limités à 4096 px"); continue; }
+            if (std::max(size,height)>16384) { Status("Masques morphologiques limités à 16384 px"); continue; }
             s.Forms();
-            p.source=shapeMask(key,size,[forms=s.forms,size,group,text=g.Dump(0),scale=p.noiseScale,seed=g["seed"].U()](const MeshData& mesh) {
+            p.source=shapeMask(key,size,height,[forms=s.forms,size,height,group,text=g.Dump(0),scale=p.noiseScale,seed=g["seed"].U()](const MeshData& mesh) {
                 Json config;
                 Json::Parse(text,config);
-                return group>=40?studio::Bake(mesh,*forms,size,group,config):form::Bake(mesh,*forms,size,group,scale,seed);
+                return group>=40?studio::Bake(mesh,*forms,size,group,config,height):form::Bake(mesh,*forms,size,group,scale,seed,height);
             });
             if (!p.source) continue;
         }
         if ((p.type>=14 && p.type<=17) || (p.type>=21 && p.type<=24)) {
-            const u32 size=s.posMap->Width();
+            const u32 size=s.posMap->Width(), height=s.posMap->Height();
             const int index=g["index"].I();
             const float3 dir=DirOf(g["dir"].I());
             const bool rain=p.type==17 || p.type==21;
             const float radius=p.type==22 ? std::clamp(g["widthCm"].F(1)*s.data.srcScale/
                 std::max(g["unitToCm"].F(100),1e-5f),1e-8f,.25f) : 0;
-            const auto key=std::to_string(s.revision)+"/"+std::to_string(size)+"/"+
+            const auto key=std::to_string(s.revision)+"/"+std::to_string(size)+"x"+std::to_string(height)+"/"+
                 std::to_string(rain?17:p.type)+"/"+std::to_string(rain || p.type>=23 ?g["dir"].I():index)+"/"+std::to_string(std::hash<float>{}(radius));
-            if (size>4096) { Status("Masque de sélection limité à 4096 px"); continue; }
-            p.source=shapeMask(key,size,[=,type=p.type](const MeshData& mesh) { return BakeSelection(mesh,size,type,index,dir,radius); });
+            if (std::max(size,height)>16384) { Status("Masque de sélection limité à 16384 px"); continue; }
+            p.source=shapeMask(key,size,height,[=,type=p.type](const MeshData& mesh) { return BakeSelection(mesh,size,type,index,dir,radius,height); });
             if (!p.source) continue;
         }
         if (v.renderer.MeshGenerate(d, *ctx, s, l.mask, p)) smartMaskDone[l.mask] = sig;

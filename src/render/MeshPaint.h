@@ -57,7 +57,7 @@ struct MeshScene {
     // Masks computed on the CPU, least recently used first in the order; at most one is being computed.
     std::unordered_map<std::string, gpu::TexturePtr> maskSources;
     std::vector<std::string> maskOrder;
-    struct { std::string key; u32 size = 0; std::future<std::vector<u8>> pixels; } maskBake;
+    struct { std::string key; u32 size = 0, height = 0; std::future<std::vector<u8>> pixels; } maskBake;
     std::shared_ptr<const MeshData> snapshot;  // copy of `data` for the workers
     u32 snapshotRevision = ~0u;
     PngMap iceSource;

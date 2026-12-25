@@ -5360,5 +5360,11 @@
  "Comparer avec...": "Compare with...",
  "Aucune comparaison": "No comparison",
  "Recadrer": "Frame",
- "Ce modèle n’a pas d’UV : la matière ne peut pas y être placée.": "This model has no UVs: the material cannot be placed on it."
+ "Ce modèle n’a pas d’UV : la matière ne peut pas y être placée.": "This model has no UVs: the material cannot be placed on it.",
+ "Largeur : hauteur de la texture. La résolution est celle du plus grand côté.\nUn atlas rectangulaire garde les UV du modèle.": "Width : height of the texture. The resolution is that of the longest side.\nA rectangular atlas keeps the UVs of the model.",
+ "Masque de sélection limité à {n} px": "Selection mask limited to {n} px",
+ "Masques morphologiques limités à {n} px": "Morphological masks are limited to {n} px",
+ "Mémoire vidéo insuffisante pour un projet de {n} x {n} px.": "Not enough video memory for a {n} x {n} px project.",
+ "Projet Paint 3D : {n} x {n} px. Peignez sur le modèle (canaux du pinceau : panneau Matériau du pinceau).": "Paint 3D project: {n} x {n} px. Paint on the model (brush channels: Brush material panel).",
+ "Un atlas rectangulaire garde les UV du modèle, sans UV automatiques ni tuiles.": "A rectangular atlas keeps the UVs of the model, without automatic UVs or tiles."
 }

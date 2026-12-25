@@ -41,7 +41,7 @@ struct Field {
     Field(const MeshData& m,const form::Analysis& a,int group,const Json& config);
     float4 Sample(const form::Analysis& a,u32 t,float3 pos,float3 weights) const;
 };
-std::vector<u8> Bake(const MeshData& m,const form::Analysis& a,int size,int group,const Json& config);
+std::vector<u8> Bake(const MeshData& m,const form::Analysis& a,int size,int group,const Json& config,int height=0);
 int Grow(const MeshData& m,const form::Analysis& a,const std::string& kind,u32 seed,int count,float size,float age,std::ostream& out);
 struct Bitmap {
     int w,h;

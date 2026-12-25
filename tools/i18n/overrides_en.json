@@ -1085,5 +1085,11 @@
  "masque": "mask",
  "  + hauteur": "  + height",
  "Clic : nouveau calque de matériau (masque noir, à peindre)": "Click: new material layer (black mask, to paint)",
- "Ctrl+clic : outil Tampon de motif": "Ctrl+click: Pattern Stamp tool"
+ "Ctrl+clic : outil Tampon de motif": "Ctrl+click: Pattern Stamp tool",
+ "Largeur : hauteur de la texture. La résolution est celle du plus grand côté.\nUn atlas rectangulaire garde les UV du modèle.": "Width : height of the texture. The resolution is that of the longest side.\nA rectangular atlas keeps the UVs of the model.",
+ "Un atlas rectangulaire garde les UV du modèle, sans UV automatiques ni tuiles.": "A rectangular atlas keeps the UVs of the model, without automatic UVs or tiles.",
+ "Mémoire vidéo insuffisante pour un projet de {n} x {n} px.": "Not enough video memory for a {n} x {n} px project.",
+ "Projet Paint 3D : {n} x {n} px. Peignez sur le modèle (canaux du pinceau : panneau Matériau du pinceau).": "Paint 3D project: {n} x {n} px. Paint on the model (brush channels: Brush material panel).",
+ "Masques morphologiques limités à {n} px": "Morphological masks are limited to {n} px",
+ "Masque de sélection limité à {n} px": "Selection mask limited to {n} px"
 }

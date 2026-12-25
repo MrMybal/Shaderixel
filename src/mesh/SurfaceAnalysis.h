@@ -30,7 +30,7 @@ struct Site { float3 pos,normal,up; float radius; u32 patch; };
 Analysis Analyze(const MeshData& m);
 void Classify(const MeshData& m, const std::vector<float3>& pos, const std::vector<float3>& normals, Analysis& a, std::vector<Line>& probes);
 // RGBA8 sources: distances to feature lines, patch details, or the tangent line field.
-std::vector<u8> Bake(const MeshData& mesh, const Analysis& a, int size, int group, float scale, u32 seed);
+std::vector<u8> Bake(const MeshData& mesh, const Analysis& a, int size, int group, float scale, u32 seed, int height = 0);
 float2 Panels(const Patch& p, float3 pos, float scale, u32 seed);
 float HatchVariant(u32 seed,u32 first,int x,int y);
 std::vector<Site> Place(const MeshData& m,const Analysis& a,float width,float height,float margin,

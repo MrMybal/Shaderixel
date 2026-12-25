@@ -36,8 +36,10 @@ const PbrChannel kPaintChannels[] = {PbrChannel::BaseColor, PbrChannel::Roughnes
 
 void App::NewPaint3DProject() {
     auto& P = p3dNew;
-    const int tileSize = P.resolution == 0 ? 1024 : P.resolution == 1 ? 2048 : 4096;
+    const int tileSize = 1024 << std::clamp(P.resolution, 0, 3);
     int res = tileSize;
+    // Width and height of a rectangular texture: the UVs of the model are kept, a packed layout would be stretched.
+    const int aspect = std::clamp(P.aspect, 0, 4), shorter = tileSize >> (aspect > 2 ? 2 : aspect ? 1 : 0);
     MeshData mesh;
     if (P.mesh == 3 && PathUtf8(Utf8Path(P.meshPath).extension()) == ".uasset") {
         // Unreal mesh: exported by Unreal Editor first, then the same settings with the glTF.
@@ -59,7 +61,12 @@ void App::NewPaint3DProject() {
     }
     // Several materials over the same UVs: one tile of the texture each (before an unwrap, which replaces them).
     // UDIM layouts (UVs over several 0..1 tiles): each tile becomes a cell of the texture.
-    const bool preserveUvs = P.mesh == 3 && !P.autoUv && P.tileMode == 3;
+    if (aspect && (P.autoUv || P.resolutionPerTile || P.tileMode == 4 || !mesh.hasUvs)) {
+        P.open = true;
+        Status("Un atlas rectangulaire garde les UV du modèle, sans UV automatiques ni tuiles.");
+        return;
+    }
+    const bool preserveUvs = aspect || (P.mesh == 3 && !P.autoUv && P.tileMode == 3);
     if (preserveUvs && !mesh.hasUvs) { Status("Le maillage ne contient pas d’UV à conserver."); return; }
     const bool character = P.mesh == 3 && !P.autoUv && P.tileMode == 4;
     const bool udim = !preserveUvs && !(P.autoUv || !mesh.hasUvs) && PackUdims(mesh, nullptr, character);
@@ -80,6 +87,15 @@ void App::NewPaint3DProject() {
             return;
         }
     }
+    const int width = aspect == 2 || aspect == 4 ? shorter : res, height = aspect == 1 || aspect == 3 ? shorter : res;
+    if (tileSize > 4096) {
+        const u64 budget = gpu::Dev().VideoMemoryBudget(), used = gpu::Dev().VideoMemoryUsage();
+        if (budget && (u64)width * height * 64 > budget - std::min(budget, used)) {
+            P.open = true;
+            Status("Mémoire vidéo insuffisante pour un projet de " + std::to_string(width) + " x " + std::to_string(height) + " px.");
+            return;
+        }
+    }
     if (P.autoUv || !mesh.hasUvs) {
         // New UVs before anything is painted (models without UVs, or overlapping ones).
         UnwrapOptions o;
@@ -89,7 +105,7 @@ void App::NewPaint3DProject() {
         else { Status("UV automatiques : " + r.error); return; }
     }
     std::string name = (mesh.name.empty() ? std::string("Projet") : mesh.name) + " (3D)";
-    NewDocument(res, res, Precision::Half16, DocMode::Layers, 3, name);
+    NewDocument(width, height, Precision::Half16, DocMode::Layers, 3, name);
     DocView* v = Active();
     if (!v) return;
     Document& d = *v->doc;
@@ -110,15 +126,16 @@ void App::NewPaint3DProject() {
     if (!P.skipPaintLayer) AddPaintLayer3D(*v, "Peinture 1");
     v->history.Clear();
     d.dirty = false;
+    const std::string extent = width == height ? std::to_string(width) : std::to_string(width) + " x " + std::to_string(height);
     if (!v->mesh->data.importNotes.empty()) {
         std::string notes;
         for (const auto& note : v->mesh->data.importNotes) notes += (notes.empty() ? "" : " ; ") + note;
-        Status("Projet Paint 3D : " + std::to_string(res) + " px. Non importé : " + notes);
+        Status("Projet Paint 3D : " + extent + " px. Non importé : " + notes);
     } else if (tiled)
-        Status("Projet Paint 3D : " + std::to_string(res) + " px, " + std::to_string(v->mesh->data.materials.size()) +
+        Status("Projet Paint 3D : " + extent + " px, " + std::to_string(v->mesh->data.materials.size()) +
                " matériaux, une tuile de texture chacun (export : un jeu de textures par matériau).");
     else
-        Status("Projet Paint 3D : " + std::to_string(res) + " px. Peignez sur le modèle (canaux du pinceau : panneau Matériau du pinceau).");
+        Status("Projet Paint 3D : " + extent + " px. Peignez sur le modèle (canaux du pinceau : panneau Matériau du pinceau).");
 }
 
 Id App::AddPaintLayer3D(DocView& v, const std::string& name) {
@@ -1466,7 +1483,9 @@ void App::DrawPaint3DNewDialog() {
         ImGui::EndDisabled();
     }
     ImGui::SeparatorText("Texture");
-    ImGui::Combo("Résolution", &P.resolution, "1024 x 1024\0" "2048 x 2048\0" "4096 x 4096\0");
+    ImGui::Combo("Résolution", &P.resolution, "1024 x 1024\0" "2048 x 2048\0" "4096 x 4096\0" "8192 x 8192\0");
+    ImGui::Combo("Proportions", &P.aspect, "Carré\0" "2 : 1\0" "1 : 2\0" "4 : 1\0" "1 : 4\0");
+    ui::HelpTooltip("Largeur : hauteur de la texture. La résolution est celle du plus grand côté.\nUn atlas rectangulaire garde les UV du modèle.");
     if (P.mesh == 3 && !P.autoUv && P.tileMode < 3) {
         ImGui::Checkbox("Résolution native par tuile ou matériau", &P.resolutionPerTile);
         if (P.resolutionPerTile) {

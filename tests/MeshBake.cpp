@@ -1,7 +1,9 @@
 #include "mesh/MeshBake.h"
 #include "mesh/SurfaceAnalysis.h"
 #include "mesh/HybridRecognition.h"
+#include "core/Memory.h"
 #include "mesh/MaterialTransfer.h"
+#include <set>
 #include <algorithm>
 #include <cstdio>
 
@@ -371,5 +373,46 @@ int main() {
     cage.indices.pop_back();
     check(!TransferMaterial(low,&high,&cage,{masks},transfer).error.empty(),"transfer rejects incompatible cage");
     check(!BakeMeshes(low, &high, opt, nullptr, nullptr, &cage).ok, "incompatible cage rejected");
+    {
+        // Rectangles, higher than one band of rows: a sheet over the middle of the UVs, its source a ramp along U.
+        MeshData sheet; sheet.hasUvs=true; sheet.srcScale=1;
+        for (int k=0;k<4;++k) {
+            const float x=float(k&1), y=float(k>>1);
+            MeshVertex v{}; v.pos={x-.5f,y-.5f,0}; v.normal={0,0,1}; v.uv={.125f+.75f*x,.125f+.75f*y};
+            sheet.vertices.push_back(v);
+        }
+        sheet.indices={0,1,2,1,3,2};
+        TransferMap ramp{"masks",256,1,{}};
+        for (int i=0;i<256;++i) for (int k=0;k<4;++k) ramp.rgba.push_back(u8(i));
+        for (auto [w,h]:{std::pair{640,1200},{1600,720},{2048,64}}) {
+            TransferSettings o; o.size=w; o.height=h; o.padding=4;
+            const auto r=TransferMaterial(sheet,&sheet,nullptr,{ramp},o);
+            check(r.error.empty() && r.maps[0].w==w && r.maps[0].h==h && r.covered==w*3/4*(h*3/4) && !r.missed,"rectangular transfer covers its island");
+            int off=0,padded=0;
+            for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+                const auto* p=&r.maps[0].rgba[4*(size_t(y)*w+x)];
+                const bool in=x>=w/8 && x<w*7/8 && y>=h/8 && y<h*7/8;
+                if (in) off+=std::abs(p[0]-((x+.5f)/w*256-.5f))>1;
+                else padded+=p[3]!=0;
+            }
+            check(!off,"rectangular transfer keeps the proportions of the UVs");
+            check(padded==(w*3/4+8)*(h*3/4+8)-w*3/4*(h*3/4),"padding is the same across the bands");
+            const auto part=BakeSelection(sheet,w,16,0,{},0,h);
+            size_t white=0;
+            for (size_t i=0;i<part.size();i+=4) white+=part[i]==255;
+            check(part.size()==size_t(w)*h*4 && white>=size_t(w*3/4)*(h*3/4) && white<size_t(w*3/4)*(h*3/4)*11/10,"rectangular selection mask");  // with its margin
+        }
+        TransferSettings wrong; wrong.size=16385; wrong.height=64;
+        check(!TransferMaterial(sheet,&sheet,nullptr,{ramp},wrong).error.empty(),"refuse a side over 16384");
+        check(MissingMemory(1).empty() && !MissingMemory(1e18).empty(),"refuse what the memory cannot hold");
+        // A 16 bit reference is not reduced to 8.
+        TransferMap fine{"baseColor",512,512,{}};
+        for (int y=0;y<512;++y) for (int x=0;x<512;++x) for (int k=0;k<4;++k) fine.deep.push_back(u16(k==3?65535:30000+x*4));
+        TransferSettings o; o.size=1024; o.height=512; o.padding=0; o.reference=true; o.eye={0,0,2}; o.fov=1.2f;
+        const auto deep=TransferMaterial(sheet,nullptr,nullptr,{fine},o);
+        std::set<u16> levels;
+        for (size_t i=0;i<deep.maps[0].deep.size();i+=4) if (deep.maps[0].deep[i]) levels.insert(deep.maps[0].deep[i]);
+        check(deep.error.empty() && deep.maps[0].rgba.empty() && levels.size()>150 && *levels.rbegin()-*levels.begin()<2100,"16 bit projection");
+    }
     return failures ? 1 : 0;
 }
