@@ -152,7 +152,7 @@ Image Crease(const Area& a, const Image& light) {
 }
 
 // How far the closed eye replaces the skin: up to the brow, but only the lashes under the eye.
-float LidReach(float below) { return 1.45f - .7f * below; }
+float LidReach(float below) { return 1.45f - .45f * below; }
 float Below(const Opening& eye, float3 p) { return Smooth(eye.center.z - p.z, .1f, .55f); }
 
 struct Cleaned {
