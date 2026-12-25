@@ -1,10 +1,12 @@
 #include "ai/CharacterSkin.h"
 
 #include "ai/CharacterPhoto.h"
+#include "doc/UnrealTextureScript.h"
 #include "skin/Skin.h"
 #include "ui/AiSchema.h"
 
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -362,6 +364,91 @@ Json RunClean(const Json& args, const fs::path& folder) {
     return result.report;
 }
 
+// PNG copies named after the textures of a project, with the script that puts them there. Unreal is not started here.
+Json RunUnreal(const Json& args, const fs::path& folder) {
+    std::string text;
+    Json names;
+    if (!ReadTextFile(args["names"].S(), text) || !Json::Parse(text, names)) throw std::runtime_error("Fichier de noms illisible : " + args["names"].S());
+    if (names["schema"].S() != "shaderixel.unreal_textures.v1") throw std::runtime_error("Le fichier de noms doit suivre shaderixel.unreal_textures.v1");
+    auto plain = [](const std::string& name, bool path) {
+        return !name.empty() && std::ranges::none_of(name, [&](char c) { return u8(c) <= ' ' || std::strchr("\\\"':*?<>|.,;#%&@!~`^{}[]()=+$", c) || (c == '/' && !path); });
+    };
+    std::string root = names["folder"].S();
+    while (root.size() > 1 && root.back() == '/') root.pop_back();
+    if (!plain(root, true) || root[0] != '/' || root.size() < 2 || root.find("//") != std::string::npos) throw std::runtime_error("folder doit être un dossier Unreal, comme /Game/Personnages/Hana");
+    if (!args["maps"].IsObject() || !args["maps"].Size()) throw std::runtime_error("maps attend un PNG par carte du fichier de noms");
+    Json request = Json::Object(), files = Json::Object(), untouched = Json::Array();
+    request["folder"] = root;
+    request["allow_resize"] = args["allow_resize"].B();
+    fs::create_directory(folder / "textures");
+    std::vector<std::string> used;
+    for (const auto& [key, value] : args["maps"].Items()) {
+        if (!names["maps"].Has(key)) throw std::runtime_error("Carte absente du fichier de noms : " + key);
+        const auto& target = names["maps"][key];
+        const std::string asset = target["asset"].S(), path = value.IsObject() ? value["file"].S() : value.S();
+        if (!plain(asset, false)) throw std::runtime_error("Nom de texture refusé pour " + key + " : " + asset);
+        if (std::ranges::any_of(used, [&](const std::string& other) { return !_stricmp(other.c_str(), asset.c_str()); })) throw std::runtime_error("Deux cartes pour la même texture : " + asset);
+        used.push_back(asset);
+        const bool data = key == "normal" || key == "gloss", color = key == "color" || key == "closed_lid" || key == "body";
+        if (target["srgb"].GetType() != Json::Type::Bool) throw std::runtime_error("srgb manque dans le fichier de noms pour " + key);
+        const bool srgb = target["srgb"].B();
+        if ((data && srgb) || (color && !srgb)) throw std::runtime_error(key + (data ? " est une donnée : srgb doit être false" : " est une couleur : srgb doit être true"));
+        std::string bytes;
+        if (!ReadTextFile(path, bytes) || bytes.size() < 33 || bytes.compare(0, 8, "\x89PNG\r\n\x1a\n", 8)) throw std::runtime_error("PNG illisible pour " + key + " : " + path);
+        // Unreal takes 16-bit files for linear light, whatever sRGB says: they are rounded here, once, at the very end.
+        const std::string file = "textures/" + asset + ".png";
+        int w, h, channels;
+        if (const auto mask = value.IsObject() ? value["alpha"].S() : std::string(); !mask.empty() || bytes[24] != 8 || (bytes[25] != 2 && bytes[25] != 6)) {
+            int stored = 0;
+            const Image image = Read(path, {false, 4}, &stored);
+            Image alpha = image;
+            if (!mask.empty()) {
+                alpha = Read(mask, {false, 4}, &stored);
+                if (alpha.w != image.w || alpha.h != image.h) throw std::runtime_error("alpha doit avoir la taille de la carte pour " + key);
+            }
+            const bool own = stored == 2 || stored == 4;  // otherwise a mask is read in its gray
+            Image full(image.w, image.h, own || !mask.empty() ? 4 : 3);
+            for (size_t i = 0; i < full.Count(); ++i) {
+                std::copy_n(image.At(i), 3, full.At(i));
+                if (full.c == 4) full.At(i)[3] = alpha.At(i)[own ? 3 : 0];
+            }
+            Write(folder / Utf8Path(file), full, false, 8);
+            w = full.w; h = full.h; channels = full.c;
+        } else {
+            auto number = [&](size_t at) { int n = 0; for (int k = 0; k < 4; ++k) n = n << 8 | u8(bytes[at + k]); return n; };
+            w = number(16); h = number(20); channels = bytes[25] == 6 ? 4 : 3;
+            std::ofstream out(folder / Utf8Path(file), std::ios::binary);
+            out.write(bytes.data(), std::streamsize(bytes.size()));
+            out.close();
+            if (!out) throw std::runtime_error("Écriture impossible : " + file);
+        }
+        Json entry = Json::Object();
+        entry["asset"] = asset; entry["srgb"] = srgb; entry["file"] = file; entry["channels"] = channels;
+        entry["size"].Push(w); entry["size"].Push(h);
+        request["maps"][key] = entry;
+        files[key] = file;
+    }
+    for (const auto& [key, value] : names["maps"].Items()) if (!args["maps"].Has(key)) untouched.Push(key);
+    auto save = [&](const char* name, const std::string& content) {
+        std::ofstream out(folder / name, std::ios::binary);
+        out << content;
+        out.close();
+        if (!out) throw std::runtime_error(std::string("Écriture impossible : ") + name);
+    };
+    save("cartes.json", request.Dump(2));
+    save("Textures.py", kUnrealTextureScript);
+    Json report = Json::Object();
+    report["files"] = files;
+    report["maps"] = request["maps"];
+    report["left_alone"] = untouched;
+    report["unreal_script"] = "Textures.py";
+    const std::string script = PathUtf8(Utf8Path(args["output"].S()) / "Textures.py");
+    report["in_editor"] = "py \"" + script + "\"";
+    report["without_window"] = "python \"" + script + "\" --project <file.uproject>";
+    report["revert"] = "python \"" + script + "\" --revert";
+    return report;
+}
+
 const std::vector<Entry>& Entries() {
     static const auto list = [] {
         std::vector<Entry> all;
@@ -418,6 +505,14 @@ const std::vector<Entry>& Entries() {
                    {"openings", which}, {"strength", Range("number", 0, 1)}, {"reach_cm", Range("number", .2, 1.4)}, {"opening_masks", openings}, {"closed_eye_size", Range("integer", 64, 4096)},
                    {"closed_eye_squares", T("object", "Place of each closed lid, {eye_right, eye_left}: [left, top, side] in shares of the texture. Default: measured, written in report.json")}}, {"color", "mesh"}),
             {"color", "normal", "gloss", "mesh"}}, RunClean});
+        all.push_back({{"shaderixel.character.update_unreal_textures",
+            "Prepare new content for textures an Unreal project already uses, keeping their names, links and settings. names is a shaderixel.unreal_textures.v1 file telling which map goes to which texture. "
+            "Writes textures/, cartes.json, report.json and Textures.py, to run in the editor or without a window (-nullrhi): it checks every texture first, keeps the files as they were in avant/, "
+            "puts the settings back, checks size, alpha and settings, and undoes everything with --revert. Unreal is not started by this call",
+            Build({{"names", T("string", "Names file, JSON: schema, folder, maps {key: {asset, srgb}}")},
+                   {"maps", T("object", "New PNG for each key of the names file (color, normal, gloss, closed_lid, body...): a path, or {file, alpha} to add the alpha channel of another PNG")},
+                   {"allow_resize", T("boolean", "Accept maps of another size than the texture they replace (default false)")}}, {"names", "maps"}, false),
+            {"names"}}, RunUnreal});
         for (auto& e : all) for (const char* key : {"view_weight", "min_facing"})
             if (e.operation.schema["properties"].Has(key)) {
                 Json any = Json::Object();

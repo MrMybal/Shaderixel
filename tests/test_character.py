@@ -17,7 +17,7 @@ prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
 PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
-PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review', 'derive_maps', 'clean_openings'}
+PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review', 'derive_maps', 'clean_openings', 'update_unreal_textures'}
 assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
 assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
@@ -212,6 +212,7 @@ def skin_test(root):
         assert (im.mode, im.size, flat.size, bump.size) == ('RGBA', (1024, 512), (512, 256), (512, 256))
     call('clean_openings', root / 'refus', reject='origin', **bare)
     call('clean_openings', root / 'refus', reject='openings', openings=['nez'], **bare)
+    unreal_test(root)
     # Light and missing skin without any service. A closed port proves that nothing is asked.
     hidden = Image.new('L', (256, 256), 255)
     hidden.paste(0, (0, 0, 60, 256))
@@ -224,6 +225,35 @@ def skin_test(root):
     invoke('shaderixel.character.delight_photo_uv', root / 'refus', reject=True, stylize=True, **offline)
     call('flatten_light', root / 'refus', reject='mesh', color=root / 'ombre.png')
     call('flatten_light', root / 'refus', reject='Zone inconnue', color=root / 'ombre.png', origin=[0, 0, 0], features=['genou'], **model)
+
+
+def unreal_test(root):
+    """The folder prepared for Unreal. tools/test_unreal_textures.py runs it in the real editor."""
+    names = dict(schema='shaderixel.unreal_textures.v1', folder='/Game/Peau',
+                 maps=dict(color=dict(asset='T_Photo', srgb=True), normal=dict(asset='T_Pores', srgb=False), body=dict(asset='T_Corps', srgb=True)))
+
+    def table(name, **change):
+        (root / name).write_text(json.dumps(dict(names, **change)), 'utf8')
+        return root / name
+    skin, relief = root / 'propre/couleur.png', root / 'propre/relief.png'
+    good = dict(names=table('noms.json'), maps=dict(color=dict(file=skin, alpha=root / 'yeux.png'), normal=relief))
+    report = call('update_unreal_textures', root / 'unreal', **good)
+    assert report['left_alone'] == ['body'] and report['files'] == dict(color='textures/T_Photo.png', normal='textures/T_Pores.png')
+    # An 8-bit map is copied as it is; a 16-bit one is rounded, for Unreal would read it as linear light.
+    assert (root / 'unreal/textures/T_Pores.png').read_bytes() == relief.read_bytes()
+    with Image.open(root / 'unreal/textures/T_Photo.png') as im, Image.open(root / 'yeux.png') as alpha, Image.open(skin) as before:
+        assert im.mode == 'RGBA' and im.getchannel('A').tobytes() == alpha.tobytes()
+        assert all(abs(a - b) <= 1 for a, b in zip(im.getpixel((256, 100)), before.getpixel((256, 100))))
+    source = (root / 'unreal/Textures.py').read_text('utf8')
+    compile(source, 'Textures.py', 'exec')
+    assert str(root) not in source and 'nullrhi' in source
+    undo = subprocess.run([sys.executable, str(root / 'unreal/Textures.py'), '--revert'], capture_output=True)
+    assert undo.returncode == 1 and b'never used' in undo.stderr
+    call('update_unreal_textures', root / 'refus', reject='gloss', names=good['names'], maps=dict(gloss=relief))
+    call('update_unreal_textures', root / 'refus', reject='dossier Unreal', names=table('a.json', folder='/Game/../x'), maps=good['maps'])
+    call('update_unreal_textures', root / 'refus', reject='srgb doit', names=table('b.json', maps=dict(normal=dict(asset='T_Pores', srgb=True))), maps=dict(normal=relief))
+    call('update_unreal_textures', root / 'refus', reject='shaderixel.unreal_textures.v1', names=table('c.json', schema='autre'), maps=good['maps'])
+    call('update_unreal_textures', root / 'refus', reject='refusé', names=table('d.json', maps=dict(normal=dict(asset="T'+x", srgb=False))), maps=dict(normal=relief))
 
 
 def photo_test(root):
