@@ -85,7 +85,15 @@ SkinSample MeasureSkin(const Surface& s, const Image& luma, const Image& confide
     return out;
 }
 
-double LightCorrelation(const Surface& s, const Image& luma, const std::vector<u32>& texels) {
+double LightCorrelation(const Surface& s, const Image& luma, const std::vector<u32>& all, double* range) {
+    // Without the few texels far from the rest: a loose hair or a burnt spot is no light.
+    std::vector<float> level, off;
+    for (u32 i : all) level.push_back(Log(luma.v[i]));
+    const float middle = float(Median(level));
+    for (float v : level) off.push_back(std::abs(v - middle));
+    const float limit = std::max(.05f, 5 * float(Median(off)));
+    std::vector<u32> texels;
+    for (u32 i : all) if (std::abs(Log(luma.v[i]) - middle) <= limit) texels.push_back(i);
     const auto fit = Fit<4>(texels.size(), [&](size_t k, std::array<double, 4>& x, double& y, double& w) {
         const float3 n = s.Normal(texels[k]);
         x = {1, n.x, n.y, n.z};
@@ -100,6 +108,7 @@ double LightCorrelation(const Surface& s, const Image& luma, const std::vector<u
         if (!pass) { my += y / n; mp += p / n; continue; }
         yy += (y - my) * (y - my); pp += (p - mp) * (p - mp); yp += (y - my) * (p - mp);
     }
+    if (range) *range = 3.3 * std::sqrt(pp / n);  // about 5 % to 95 %
     return yy > 0 && pp > 0 ? std::clamp(yp / std::sqrt(yy * pp), 0., 1.) : 0;
 }
 
@@ -112,7 +121,9 @@ LightResult FlattenShape(const Surface& s, const Image& color, const Image& conf
     });
     const Image features = ZoneMask(s, o.features), cheek = ZoneMask(s, o.reference);
     const Image smooth = WeightedBlur(luma, inside, .09f * px);
-    const auto skin = MeasureSkin(s, smooth, confidence, features, o.reference.empty() ? Image() : cheek);
+    const Image normal = o.reference.empty() ? Image() : cheek;
+    const auto lit = MeasureSkin(s, smooth, confidence, features, normal);
+    auto skin = lit;
 
     // Nine numbers of light, found again eight times with less trust in the texels that do not follow: spots and moles.
     std::array<double, 9> light{};
@@ -183,7 +194,10 @@ LightResult FlattenShape(const Surface& s, const Image& color, const Image& conf
         Parallel(count, 1 << 14, [&](size_t a, size_t b) { for (size_t i = a; i < b; ++i) v.v[i] = luma.v[i] * std::exp(-dark.v[i]); });
         return WeightedBlur(v, inside, .09f * px);
     };
-    const Image again = follow(divided(shade), -.2f, .2f, .5);
+    // Measured again: the skin the shadows hid now counts too.
+    const Image flat = divided(shade);
+    skin = MeasureSkin(s, flat, confidence, features, normal);
+    const Image again = follow(flat, -.2f, .2f, .5);
     Parallel(count, 1 << 14, [&](size_t a, size_t b) { for (size_t i = a; i < b; ++i) shade.v[i] += again.v[i]; });
     // Shadows are warmer than lit skin and reflections paler. How much, per unit of light, is the same all over a photo.
     const Image tint = WeightedBlur(color, inside, .09f * px);
@@ -207,28 +221,31 @@ LightResult FlattenShape(const Surface& s, const Image& color, const Image& conf
     }
     LightResult out;
     out.color = color;
-    out.light = Image(s.w, s.h, 1, 1);
+    out.light = Image(s.w, s.h, 3, 1);
     Parallel(count, 1 << 14, [&](size_t a, size_t b) {
         for (size_t i = a; i < b; ++i) {
             shade.v[i] *= o.strength;
             if (!s.Has(i)) continue;
-            out.light.v[i] = std::exp(shade.v[i]);
+            const float light = std::exp(shade.v[i]);
             float* rgb = out.color.At(i);
             const float before = Luma(rgb);
             for (int c = 0; c < 3; ++c) rgb[c] *= std::exp(-hue[c] * std::clamp(shade.v[i], -.45f, .35f));
-            const float level = before / std::max(Luma(rgb), 1e-6f) / out.light.v[i];
-            for (int c = 0; c < 3; ++c) rgb[c] *= level;
+            const float level = before / std::max(Luma(rgb), 1e-6f) / light;
+            for (int c = 0; c < 3; ++c) {
+                rgb[c] *= level;
+                out.light.At(i)[c] = std::exp(hue[c] * std::clamp(shade.v[i], -.45f, .35f)) / level;
+            }
         }
     });
     const Image after = divided(shade);
-    out.report["correlation_before"] = LightCorrelation(s, smooth, skin.texels);
+    out.report["correlation_before"] = LightCorrelation(s, smooth, lit.texels);
     out.report["correlation_after"] = LightCorrelation(s, after, skin.texels);
-    out.report["skin_used_share"] = skin.used;
+    out.report["skin_used_share"] = lit.used;
     out.report["reference_luminance"] = std::exp(skin.tone);
     for (double v : numbers) out.report["light"].Push(v);
     for (float v : hue) out.report["light_tint"].Push(v);
     std::vector<float> range;
-    for (u32 i : skin.texels) range.push_back(std::log(out.light.v[i]));
+    for (u32 i : skin.texels) range.push_back(shade.v[i]);
     out.report["correction_log"]["p5"] = Quantile(range, .05);
     out.report["correction_log"]["p50"] = Quantile(range, .5);
     out.report["correction_log"]["p95"] = Quantile(range, .95);

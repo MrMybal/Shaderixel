@@ -63,7 +63,7 @@ struct Skin {
     bool lashes = false;   // what an open eye and a closed mouth print on the skin
     // Slow change of tone, three moles and a fine grain.
     float3 At(float3 p) const {
-        const float slow = 1 + .06f * std::sin(p.x * .5f + 1) * std::cos(p.z * .4f);
+        const float slow = 1 + .06f * std::sin(p.x * 1.7f + 1) * std::cos(p.z * 1.3f);  // follows no light
         const float grain = 1 + .035f * std::sin(p.x * 9 + 2 * std::sin(p.z * 5)) * std::sin(p.z * 10 + p.y * 7);
         float dark = 1;
         for (const float3 m : {float3{3.6f, 0, -4.2f}, float3{-4.4f, 0, -2.6f}, float3{1.2f, 0, 5.f}}) {

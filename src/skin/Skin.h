@@ -45,7 +45,7 @@ struct LightOptions {
     std::vector<Zone> features, reference;  // left alone, and where the normal tone is measured
 };
 struct LightResult {
-    Image color, light;  // light: what the skin was divided by, 1 where nothing changes
+    Image color, light;  // light: what the skin was divided by, per channel, 1 where nothing changes
     Json report;
 };
 // Skin worth measuring: well seen, away from the features, close enough to the tone of the reference.
@@ -55,8 +55,8 @@ struct SkinSample {
     float used = 0;      // share of the well seen skin kept by the thresholds
 };
 SkinSample MeasureSkin(const Surface& surface, const Image& luma, const Image& confidence, const Image& features, const Image& reference);
-// How much of the log luminance follows the direction of the surface, 0 to 1.
-double LightCorrelation(const Surface& surface, const Image& luma, const std::vector<u32>& texels);
+// How much of the log luminance follows the direction of the surface, 0 to 1. `range`: brightness it moves, in log.
+double LightCorrelation(const Surface& surface, const Image& luma, const std::vector<u32>& texels, double* range = nullptr);
 LightResult FlattenShape(const Surface& surface, const Image& color, const Image& confidence, const LightOptions& options);
 
 // ---- Seams of the UVs
@@ -81,6 +81,23 @@ struct FillResult {
     Image origin;                      // red: photo, green: copied from the other side, blue: invented
     Json report;
 };
+// Small dark spots of the skin, which must not appear twice: moles, isolated hairs.
+std::vector<u8> Spots(const Surface& surface, const Image& luma, const Image& seen, const Image& features);
+// Where the other side of the face stands, by the symmetry X = 0.
+struct Twin { float2 texel; float3 pos; float trust = 0; };
+Twin Mirror(const Surface& surface, float3 p, float3 n);
 FillResult FillUnseen(const Surface& surface, const Image& color, const Image& confidence, const FillOptions& options);
+
+// ---- Control
+struct ReviewInput {
+    Image color, confidence;
+    Image light;    // optional, 3 channels: what flattening divided the skin by
+    Image origin;   // optional: red where a photo showed the skin itself
+};
+struct ReviewResult {
+    Image sheet;    // a row per photo: the photo, the model with its skin, the difference
+    Json report;
+};
+ReviewResult Review(const Surface& surface, const PhotoViews& set, const std::vector<PhotoInput>& photos, const ReviewInput& input);
 
 }  // namespace sx::skin

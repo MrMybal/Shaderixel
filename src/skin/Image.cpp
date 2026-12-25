@@ -27,6 +27,13 @@ void Image::Sample(float x, float y, float* out) const {
         out[k] = (p[k] * (1 - a) + p[k + right] * a) * (1 - b) + (q[k] * (1 - a) + q[k + right] * a) * b;
 }
 
+void Lab(const float* c, float* lab) {
+    auto f = [](float t) { return t > .008856f ? std::cbrt(t) : 7.787f * t + 16.f / 116; };
+    const float x = f((.4124f * c[0] + .3576f * c[1] + .1805f * c[2]) / .9505f), y = f(.2126f * c[0] + .7152f * c[1] + .0722f * c[2]);
+    const float z = f((.0193f * c[0] + .1192f * c[1] + .9505f * c[2]) / 1.089f);
+    lab[0] = 116 * y - 16; lab[1] = 500 * (x - y); lab[2] = 200 * (y - z);
+}
+
 namespace {
 std::vector<float> Kernel(float sigma) {
     const int r = std::max(1, int(std::ceil(3.2f * sigma)));

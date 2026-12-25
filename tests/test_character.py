@@ -17,7 +17,7 @@ prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
 PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
-PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen'}
+PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review'}
 assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
 assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
@@ -182,6 +182,11 @@ def skin_test(root):
         assert all(all(abs(a - b) <= 6 for a, b in zip(im.getpixel((x, y)), (160, 120, 80))) for x in range(0, 512, 9) for y in range(0, 256, 9))
     call('fill_unseen', root / 'refus', reject='origin', **skin)
     assert call('fill_unseen', root / 'teinte', steps=['tone'], **skin)['mirrored_share'] == 0
+    report = call('review', root / 'controle', views=root / 'vues.json', **dict(skin, color=root / 'pleine/couleur.png'))
+    assert {c['name'] for c in report['checks']} >= {'color', 'seam', 'empty_skin_share', 'unknown_detail'}
+    assert all(c['ok'] == (c['value'] <= c['limit']) for c in report['checks']) and max(v['delta_e'] for v in report['views']) < 1
+    with Image.open(root / 'controle/planche.png') as sheet:
+        assert sheet.mode == 'RGB' and sheet.width > sheet.height
     # Light and missing skin without any service. A closed port proves that nothing is asked.
     hidden = Image.new('L', (256, 256), 255)
     hidden.paste(0, (0, 0, 60, 256))

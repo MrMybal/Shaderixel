@@ -25,28 +25,6 @@ struct Random {  // same numbers on every machine
     int Below(int n) { return int((Next() >> 32) * u64(n) >> 32); }
 };
 
-// Small dark spots, which must not appear twice: moles, isolated hairs.
-std::vector<u8> Spots(const Surface& s, const Image& luma, const Image& seen, const Image& features) {
-    const size_t count = s.tri.size();
-    const Image around = WeightedBlur(luma, seen, .35f * s.pxPerCm), fine = WeightedBlur(luma, seen, std::max(.6f, .015f * s.pxPerCm));
-    std::vector<u8> dark(count);
-    Parallel(count, 1 << 14, [&](size_t a, size_t b) {
-        for (size_t i = a; i < b; ++i) dark[i] = seen.v[i] > .5f && features.v[i] < .3f && Log(fine.v[i]) - Log(around.v[i]) < -.2f;
-    });
-    std::vector<int> labels;
-    struct Box { int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; };
-    std::vector<Box> boxes(Components(dark, s.w, s.h, labels) + 1);
-    for (int y = 0; y < s.h; ++y) for (int x = 0; x < s.w; ++x) if (const int l = labels[size_t(y) * s.w + x]) {
-        auto& b = boxes[l];
-        b = {std::min(b.x0, x), std::min(b.y0, y), std::max(b.x1, x), std::max(b.y1, y)};
-    }
-    const float largest = .7f * s.pxPerCm;
-    for (size_t i = 0; i < count; ++i) if (dark[i]) { const auto& b = boxes[labels[i]]; dark[i] = std::max(b.x1 - b.x0, b.y1 - b.y0) < largest; }
-    const auto distance = Distance(dark, s.w, s.h);
-    for (size_t i = 0; i < count; ++i) dark[i] = distance[i] <= .06f * s.pxPerCm;
-    return dark;
-}
-
 // A clean square of cheek, or of any well seen skin, turned into a sheet that repeats without a border.
 struct Grain {
     std::vector<Image> levels;  // each one half as fine
@@ -144,27 +122,6 @@ std::optional<Grain> TakeGrain(const Surface& s, const Image& color, const Image
     return g;
 }
 
-// Where the other side of the face stands, by the symmetry X = 0.
-struct Twin { float2 texel; float3 pos; float trust = 0; };
-Twin Mirror(const Surface& s, float3 p, float3 n) {
-    p.x = -p.x; n.x = -n.x;
-    // Both halves of a face differ by a few millimetres: the closest surface with the same direction is the one.
-    float best = 2;
-    Twin twin;
-    for (const float from : {.15f, .6f, 1.5f}) for (const float side : {1.f, -1.f}) {
-        const float3 start = p + n * (from * side), direction = n * -side;
-        float t = 0;
-        u32 triangle = 0;
-        float3 w;
-        if (!s.rays.Ray(start, direction, from + best, nullptr, nullptr, &t, &triangle, &w)) continue;
-        const float off = std::abs(t - from), facing = Dot(s.Mix(triangle, {w.y, w.z}, &MeshVertex::normal), n);
-        if (off >= best || !s.painted[triangle] || facing < .3f) continue;
-        best = off;
-        twin = {s.Texel(triangle, {w.y, w.z}), start + direction * t, (1 - Smooth(off, 1.2f, 2)) * Smooth(facing, .3f, .6f)};
-    }
-    return twin;
-}
-
 // The end of a photo often holds hair roots, a jewel or some backdrop: skin that departs from its own tone
 // there, in contact with the edge, is given up. The features of the face are left alone.
 size_t TrimEdges(const Surface& s, const Image& color, const Image& features, Image& seen) {
@@ -194,6 +151,48 @@ size_t TrimEdges(const Surface& s, const Image& color, const Image& features, Im
     return cut;
 }
 }  // namespace
+
+// Small dark spots, which must not appear twice: moles, isolated hairs.
+std::vector<u8> Spots(const Surface& s, const Image& luma, const Image& seen, const Image& features) {
+    const size_t count = s.tri.size();
+    const Image around = WeightedBlur(luma, seen, .35f * s.pxPerCm), fine = WeightedBlur(luma, seen, std::max(.6f, .015f * s.pxPerCm));
+    std::vector<u8> dark(count);
+    Parallel(count, 1 << 14, [&](size_t a, size_t b) {
+        for (size_t i = a; i < b; ++i) dark[i] = seen.v[i] > .5f && features.v[i] < .3f && Log(fine.v[i]) - Log(around.v[i]) < -.2f;
+    });
+    std::vector<int> labels;
+    struct Box { int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1; };
+    std::vector<Box> boxes(Components(dark, s.w, s.h, labels) + 1);
+    for (int y = 0; y < s.h; ++y) for (int x = 0; x < s.w; ++x) if (const int l = labels[size_t(y) * s.w + x]) {
+        auto& b = boxes[l];
+        b = {std::min(b.x0, x), std::min(b.y0, y), std::max(b.x1, x), std::max(b.y1, y)};
+    }
+    const float largest = .7f * s.pxPerCm;
+    for (size_t i = 0; i < count; ++i) if (dark[i]) { const auto& b = boxes[labels[i]]; dark[i] = std::max(b.x1 - b.x0, b.y1 - b.y0) < largest; }
+    const auto distance = Distance(dark, s.w, s.h);
+    for (size_t i = 0; i < count; ++i) dark[i] = distance[i] <= .06f * s.pxPerCm;
+    return dark;
+}
+
+// Where the other side of the face stands, by the symmetry X = 0.
+Twin Mirror(const Surface& s, float3 p, float3 n) {
+    p.x = -p.x; n.x = -n.x;
+    // Both halves of a face differ by a few millimetres: the closest surface with the same direction is the one.
+    float best = 2;
+    Twin twin;
+    for (const float from : {.15f, .6f, 1.5f}) for (const float side : {1.f, -1.f}) {
+        const float3 start = p + n * (from * side), direction = n * -side;
+        float t = 0;
+        u32 triangle = 0;
+        float3 w;
+        if (!s.rays.Ray(start, direction, from + best, nullptr, nullptr, &t, &triangle, &w)) continue;
+        const float off = std::abs(t - from), facing = Dot(s.Mix(triangle, {w.y, w.z}, &MeshVertex::normal), n);
+        if (off >= best || !s.painted[triangle] || facing < .3f) continue;
+        best = off;
+        twin = {s.Texel(triangle, {w.y, w.z}), start + direction * t, (1 - Smooth(off, 1.2f, 2)) * Smooth(facing, .3f, .6f)};
+    }
+    return twin;
+}
 
 FillResult FillUnseen(const Surface& s, const Image& input, const Image& confidence, const FillOptions& o) {
     const size_t count = s.tri.size();

@@ -48,6 +48,8 @@ inline float Smooth(float x, float a, float b) {
 }
 inline float Luma(const float* rgb) { return .2126f * rgb[0] + .7152f * rgb[1] + .0722f * rgb[2]; }
 
+void Lab(const float* rgb, float* lab);  // linear Rec.709 to CIE Lab, D65
+
 Image Blur(const Image& in, float sigma);
 // Blur of in * weight over blur of weight (1 channel). `total` receives the blurred weight.
 Image WeightedBlur(const Image& in, const Image& weight, float sigma, Image* total = nullptr);

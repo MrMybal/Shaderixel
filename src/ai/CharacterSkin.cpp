@@ -106,10 +106,8 @@ struct Saver {
     }
 };
 
-Json RunProject(const Json& args, const fs::path& folder) {
-    const auto views = OpenViews(args["views"].S());
-    const int w = args["width"].I(4096), h = args["height"].I(4096);
-    NeedMemory(double(w) * h * (150 + 8 * views.views.size()));
+// The photos of a views file, linear, with one mask per name for each of the given arguments.
+std::vector<PhotoInput> OpenPhotos(const Json& args, const PhotoViews& views, std::initializer_list<std::pair<const char*, Image PhotoInput::*>> fields) {
     std::vector<PhotoInput> photos;
     for (const auto& view : views.views) {
         PhotoInput input;
@@ -120,21 +118,24 @@ Json RunProject(const Json& args, const fs::path& folder) {
             throw std::runtime_error("La photo " + view.name + " n’a pas la taille annoncée dans le fichier des vues");
         photos.push_back(std::move(input));
     }
-    auto find = [&](const std::string& name) -> PhotoInput& {
-        for (auto& p : photos) if (p.view.name == name) return p;
-        throw std::runtime_error("Vue inconnue : " + name);
-    };
-    auto masks = [&](const char* key, Image PhotoInput::* field) {
+    for (const auto& [key, field] : fields) {
         if (args.Has(key) && !args[key].IsObject()) throw std::runtime_error(std::string(key) + " attend un chemin par nom de photo");
         PerView(args[key], views, key, [&](const std::string& name, const Json& path) {
-            auto& photo = find(name);
+            auto& photo = photos[size_t(views.Find(name) - views.views.data())];
             photo.*field = Read(path.S(), {false, 1});
             if ((photo.*field).w != photo.view.w || (photo.*field).h != photo.view.h)
                 throw std::runtime_error(std::string(key) + " : le masque de " + name + " doit avoir la taille de la photo");
         });
-    };
-    masks("masks", &PhotoInput::reject);
-    masks("keep", &PhotoInput::keep);
+    }
+    return photos;
+}
+
+Json RunProject(const Json& args, const fs::path& folder) {
+    const auto views = OpenViews(args["views"].S());
+    const int w = args["width"].I(4096), h = args["height"].I(4096);
+    NeedMemory(double(w) * h * (150 + 8 * views.views.size()));
+    auto photos = OpenPhotos(args, views, {{"masks", &PhotoInput::reject}, {"keep", &PhotoInput::keep}});
+    auto find = [&](const std::string& name) -> PhotoInput& { return photos[size_t(views.Find(name) - views.views.data())]; };
     auto number = [&](const char* key, float PhotoInput::* field, double low, double high) {
         PerView(args[key], views, key, [&](const std::string& name, const Json& value) {
             const double x = value.Num(NAN);
@@ -243,7 +244,7 @@ Json RunFlatten(const Json& args, const fs::path& folder) {
     auto skin = OpenSkin(args);
     auto result = FlattenShape(*skin.surface, skin.color, skin.confidence, LightSettings(args, *skin.surface));
     report = result.report;
-    for (float& v : result.light.v) v *= .5f;  // 0.5 is an unchanged texel
+    for (float& v : result.light.v) v *= .5f;  // 0.5 is an unchanged texel, for review too
     Saver save{folder, args["bits"].I(16)};
     save("color", "couleur.png", result.color, true);
     save("light", "lumiere.png", result.light, false);
@@ -281,6 +282,22 @@ Json RunFill(const Json& args, const fs::path& folder) {
     return result.report;
 }
 
+Json RunReview(const Json& args, const fs::path& folder) {
+    const auto views = OpenViews(args["views"].S());
+    auto skin = OpenSkin(args, &views);
+    const auto photos = OpenPhotos(args, views, {{"masks", &PhotoInput::reject}});
+    ReviewInput input;
+    input.color = std::move(skin.color);
+    input.confidence = std::move(skin.confidence);
+    if (args.Has("light")) { input.light = Read(args["light"].S(), {false, 3}); for (float& v : input.light.v) v *= 2; }
+    if (args.Has("origin_mask")) input.origin = Resize(Read(args["origin_mask"].S(), {false, 3}), input.color.w, input.color.h);
+    auto result = Review(*skin.surface, views, photos, input);
+    Saver save{folder, 8};
+    save("sheet", "planche.png", result.sheet, true);
+    result.report["files"] = save.Finish();
+    return result.report;
+}
+
 const std::vector<Entry>& Entries() {
     static const auto list = [] {
         std::vector<Entry> all;
@@ -313,6 +330,14 @@ const std::vector<Entry>& Entries() {
                    {"trim_edges", T("boolean", "Give up hair roots and backdrop at the end of the photos (default true)")}, {"fade_cm", Range("number", 0, 5)}, {"neck_fade_cm", Range("number", 0, 10)},
                    {"grain_strength", Range("number", 0, 3)}, {"seed", Range("integer", 0, 2147483647)}}, {"color", "mesh"}),
             {"color", "confidence", "mesh"}}, RunFill});
+        all.push_back({{"shaderixel.character.review",
+            "Measure a skin against its photos, changing nothing: color difference, offset and unknown details per photo, seams, light left, doubled moles. "
+            "Writes planche.png (photo, model, difference, one row per photo) and report.json, where checks lists every value with its limit",
+            Build({{"color", color}, {"confidence", confidence}, {"views", T("string", "File of the aligned photos")},
+                   {"masks", T("object", "PNG per photo name, white where the photo shows no skin")},
+                   {"light", T("string", "lumiere.png of flatten_light, to compare a flattened skin with the photos as they were lit")},
+                   {"origin_mask", T("string", "origine.png of fill_unseen")}}, {"color", "mesh", "views"}),
+            {"color", "confidence", "mesh", "views", "light", "origin_mask"}}, RunReview});
         for (auto& e : all) for (const char* key : {"view_weight", "min_facing"})
             if (e.operation.schema["properties"].Has(key)) {
                 Json any = Json::Object();

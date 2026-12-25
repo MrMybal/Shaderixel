@@ -191,10 +191,49 @@ void Fill() {
     const auto again = FillUnseen(s, seen.color, seen.confidence, {});
     Check(again.color.v == full.color.v && again.origin.v == full.origin.v, "same result twice");
 }
+
+void Control() {
+    Bench b("controle");
+    const auto& s = b.surface;
+    const Skin skin;
+    const auto set = Photograph(s, skin, b.folder / "photos", kEven);
+    auto photos = Inputs(set);
+    const auto seen = ProjectPhotos(s, set, photos, {});
+    const auto full = FillUnseen(s, seen.color, seen.confidence, {});
+    auto review = [&](const Image& color, const char* label, const Image* origin = nullptr) {
+        const auto r = Review(s, set, photos, {color, seen.confidence, {}, origin ? *origin : full.origin});
+        std::string failed;
+        for (size_t i = 0; i < r.report["checks"].Size(); ++i) {
+            const auto& c = r.report["checks"].At(i);
+            if (!c["ok"].B()) failed += c["name"].S() + " " + c["view"].S() + "=" + std::to_string(c["value"].Num()) + "; ";
+        }
+        std::printf("review of %s: %s\n", label, failed.empty() ? "all good" : failed.c_str());
+        Check(r.sheet.w > 1000 && r.sheet.h > 2000, "a sheet with a row per photo");
+        return failed;
+    };
+    Check(review(full.color, "the skin").empty(), "a faithful skin passes every check");
+    Image moved(s.w, s.h, 3);
+    for (int y = 0; y < s.h; ++y) for (int x = 0; x < s.w; ++x) std::copy_n(full.color.At(size_t(y) * s.w + std::max(0, x - 2)), 3, moved.At(size_t(y) * s.w + x));
+    Check(review(moved, "a skin moved by 2 pixels").find("shift face") != std::string::npos, "an offset of 2 pixels is seen");
+    auto painted = [&](auto&& dark) {
+        Image out = full.color;
+        for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i)) {
+            const float3 p = s.Position(i);
+            if (p.y > -5) for (int c = 0; c < 3; ++c) out.At(i)[c] *= dark(p);
+        }
+        return out;
+    };
+    const auto brow = painted([](float3 p) { return p.x > 1.8f && p.x < 4.8f && std::abs(p.z - 3.4f) < .28f ? .35f : 1.f; });
+    Check(review(brow, "a skin with a second brow").find("unknown_detail face") != std::string::npos, "a doubled brow is seen");
+    const auto mole = painted([](float3 p) { return 1 - .55f * std::exp(-((p.x - 4.4f) * (p.x - 4.4f) + (p.z + 2.6f) * (p.z + 2.6f)) / .045f); });
+    Image copied = full.origin;
+    for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i) && s.Position(i).x > 3.4f) { copied.At(i)[0] = 0; copied.At(i)[1] = 1; }
+    Check(review(mole, "a skin with a mole copied to the other side", &copied).find("doubled_spots") != std::string::npos, "a doubled mole is seen");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}};
+    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}, {"review", Control}};
     bool any = false;
     for (const auto& [name, run] : parts) if (argc < 2 || !std::strcmp(argv[1], name)) {
         any = true;
