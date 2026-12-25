@@ -364,10 +364,68 @@ void Clean() {
         }
     }
 }
+
+void Mix() {
+    Bench b("melange", 2048, 2048);
+    const auto& s = b.surface;
+    Skin light, dark;
+    dark.tone = {.085f, .036f, .019f};
+    dark.side = .8f;
+    light.beard = .8f;
+    auto person = [&](const Skin& skin) {
+        BlendPerson p{Truth(s, skin), Image(s.w, s.h, 3), Image(s.w, s.h, 4)};
+        for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i)) {  // maps that say whose they are
+            const float3 at = s.Position(i), n = Normalize(float3{.1f * std::sin(at.x * 9 + skin.side * 4), .1f * std::sin(at.z * 9), 1});
+            const float map[4] = {skin.side ? .2f : .9f, 0, skin.side ? .6f : .4f, 0};
+            for (int c = 0; c < 3; ++c) p.normal.At(i)[c] = (&n.x)[c] * .5f + .5f;
+            std::copy_n(map, 4, p.gloss.At(i));
+        }
+        return p;
+    };
+    const std::vector<BlendPerson> people{person(light), person(dark)};
+    auto same = [&](const Image& a, const Image& b) { return a.v == b.v; };
+    // Weights 0 and 1 give both skins back, to the bit.
+    const auto zero = BlendZones(s, people, {{1, {FaceZone(s, "nose")}, 0}}, {});
+    Check(same(zero.color, people[0].color) && same(zero.normal, people[0].normal) && same(zero.gloss, people[0].gloss), "a weight of 0 gives the base back");
+    const auto whole = BlendZones(s, people, {{1, {}, 1}}, {1});
+    Check(same(whole.color, people[1].color) && same(whole.normal, people[1].normal) && same(whole.gloss, people[1].gloss), "a weight of 1 everywhere, tone included, gives the donor back");
+    // The nose of the dark skin on the light one.
+    const std::vector<BlendDonor> nose{{1, {FaceZone(s, "nose")}, 1}};
+    const auto mix = BlendZones(s, people, nose, {});
+    Check(same(BlendZones(s, people, nose, {}).color, mix.color), "same mix twice");
+    size_t inside = 0, outside = 0, moved = 0;
+    double off = 0, hair = 0, hairs = 0, tone[2] = {};
+    for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i)) {
+        const float3 p = s.Position(i);
+        const float w = mix.weights.At(i)[0];
+        if (w == 0) { ++outside; moved += !std::equal(mix.color.At(i), mix.color.At(i) + 3, people[0].color.At(i)) || !std::equal(mix.gloss.At(i), mix.gloss.At(i) + 4, people[0].gloss.At(i)); }
+        if (w == 1) {
+            // Detail of the donor, tone of the base: what the donor would be with the tone of the base.
+            ++inside;
+            moved += !std::equal(mix.gloss.At(i), mix.gloss.At(i) + 4, people[1].gloss.At(i));
+            off += std::abs(std::log(Luma(mix.color.At(i)) / Luma(&light.tone.x)) - std::log(Luma(people[1].color.At(i)) / Luma(&dark.tone.x)));
+        }
+        if (w > .02f && w < .98f) { tone[0] += std::log(mix.color.At(i)[0] / mix.color.At(i)[2]); ++tone[1]; }
+        if (p.y > -5 && std::abs(p.x) < 2 && std::abs(p.z + 5.1f) < .4f) { hair += w; ++hairs; }
+    }
+    const auto& row = mix.report["donors"].At(0);
+    std::printf("mix: %zu texels from the nose, off by %.3f, border step %.2f (base %.2f, donor %.2f), moustache %.3f, tint at the border %.3f for %.3f, seams %.3f\n", inside, off / inside, row["border_step_delta_e"].Num(),
+                row["same_step_in_base"].Num(), row["same_step_in_donor"].Num(), hair / hairs, tone[0] / tone[1], std::log(light.tone.x / light.tone.z), mix.report["seams_p95_levels"].Num());
+    Check(!moved && outside > inside && inside > 5000, "outside the zone nothing changes, inside the maps are those of the donor");
+    Check(off / inside < .06, "the detail of the donor with the tone of the base");
+    Check(row["border_step_delta_e"].Num() < 1 + std::max(row["same_step_in_base"].Num(), row["same_step_in_donor"].Num()), "no border");
+    Check(std::abs(tone[0] / tone[1] - std::log(light.tone.x / light.tone.z)) < .05, "one tint on the whole face");
+    Check(hair / hairs < .02, "the moustache stays whole and follows the base");
+    bool refused = false;
+    auto lacking = people;
+    lacking[1].normal = {};
+    try { BlendZones(s, lacking, nose, {}); } catch (const std::exception&) { refused = true; }
+    Check(refused, "a donor without relief is refused");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}, {"review", Control}, {"maps", Maps}, {"clean", Clean}};
+    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}, {"review", Control}, {"maps", Maps}, {"clean", Clean}, {"mix", Mix}};
     bool any = false;
     for (const auto& [name, run] : parts) if (argc < 2 || !std::strcmp(argv[1], name)) {
         any = true;

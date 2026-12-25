@@ -17,7 +17,7 @@ prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
 PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
-PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review', 'derive_maps', 'clean_openings', 'update_unreal_textures'}
+PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review', 'derive_maps', 'clean_openings', 'blend_zones', 'update_unreal_textures'}
 assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
 assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
@@ -212,6 +212,19 @@ def skin_test(root):
         assert (im.mode, im.size, flat.size, bump.size) == ('RGBA', (1024, 512), (512, 256), (512, 256))
     call('clean_openings', root / 'refus', reject='origin', **bare)
     call('clean_openings', root / 'refus', reject='openings', openings=['nez'], **bare)
+    # Half of another skin, whose folder is the one clean_openings wrote.
+    half = Image.new('L', (512, 256), 0)
+    half.paste(255, (0, 0, 200, 256))
+    half.save(root / 'moitie.png')
+    pair = dict(base=root / 'propre', donors=[dict(zone=str(root / 'moitie.png'), folder=str(root / 'cartes_autre'), weight=1)])
+    (root / 'cartes_autre').mkdir()
+    for name in ('couleur.png', 'relief.png', 'brillance.png'):
+        with Image.open(root / 'propre' / name) as im:
+            (im if name != 'couleur.png' else Image.new('RGB', im.size, (150, 100, 80))).save(root / 'cartes_autre' / name)
+    report = call('blend_zones', root / 'melange', **pair, **model)
+    assert len(report['donors']) == 1 and sorted(report['files']) == ['color', 'gloss', 'normal', 'weights']
+    call('blend_zones', root / 'refus', reject='couleur.png', base=root, donors=pair['donors'], **model)
+    call('blend_zones', root / 'refus', reject='weight', base=root / 'propre', donors=[dict(folder=str(root / 'propre'), weight=2)], **model)
     unreal_test(root)
     # Light and missing skin without any service. A closed port proves that nothing is asked.
     hidden = Image.new('L', (256, 256), 255)

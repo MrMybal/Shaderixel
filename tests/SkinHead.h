@@ -112,13 +112,15 @@ struct Skin {
     float3 tone{.46f, .25f, .17f};
     bool lashes = false;   // what an open eye and a closed mouth print on the skin
     bool tinted = false;   // pores redder than the skin, as on photos
+    float side = 0;        // another person: grain and moles elsewhere
+    float beard = 0;       // depth of a moustache
     // Slow change of tone, three moles and a fine grain.
     float3 At(float3 p) const {
         const float slow = 1 + .06f * std::sin(p.x * 1.7f + 1) * std::cos(p.z * 1.3f);  // follows no light
-        const float grain = 1 + .035f * std::sin(p.x * 9 + 2 * std::sin(p.z * 5)) * std::sin(p.z * 10 + p.y * 7);
+        const float grain = 1 + .035f * std::sin(p.x * 9 + side * 4 + 2 * std::sin(p.z * 5)) * std::sin(p.z * 10 + p.y * 7 + side * 3);
         float dark = 1;
         for (const float3 m : {float3{3.6f, 0, -4.2f}, float3{-4.4f, 0, -2.6f}, float3{1.2f, 0, 5.f}}) {
-            const float r2 = (p.x - m.x) * (p.x - m.x) + (p.z - m.z) * (p.z - m.z);
+            const float r2 = (p.x - m.x - side) * (p.x - m.x - side) + (p.z - m.z) * (p.z - m.z);
             if (p.y > -5) dark *= 1 - .55f * std::exp(-r2 / .045f);
         }
         float3 c = tone * (slow * grain * dark);
@@ -127,6 +129,10 @@ struct Skin {
             const float ex = (std::abs(p.x) - 3.2f) / 1.45f, ez = (p.z - .1f) / .6f, mx = p.x / 2.4f;
             const float lip = std::exp(-std::pow((mx * mx + (p.z + 6.9f) * (p.z + 6.9f) / .8f) / 1.1f, 4.f));
             c = c * (1 - lip) + float3{c.x * .92f, c.y * .55f, c.z * .62f} * lip;
+            if (beard > 0) {
+                const float in = Smooth(1.15f - std::abs(p.x) / 2.6f, 0, .3f) * Smooth(1.15f - std::abs(p.z + 5.1f) / .55f, 0, .3f), hair = .5f + .5f * std::sin(p.x * 40 + 6 * std::sin(p.z * 3));
+                c = c * (1 - beard * in * (.25f + .75f * hair));
+            }
             if (lashes) {
                 const float r = std::sqrt(ex * ex + ez * ez), comb = .5f + .5f * std::sin(std::abs(p.x) * 26);
                 const float lash = p.z > .1f ? Smooth(1.9f - r, 0, .5f) * (.35f + .65f * comb) : Smooth(1.35f - r, 0, .3f) * .5f * comb;

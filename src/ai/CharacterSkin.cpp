@@ -5,6 +5,7 @@
 #include "skin/Skin.h"
 #include "ui/AiSchema.h"
 
+#include <array>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -221,6 +222,12 @@ Json ZoneField(const char* description) {
     return any;
 }
 
+Json Person(const char* description) {
+    Json any = Json::Object();
+    any["description"] = std::string(description) + ". A folder holding couleur.png and, if any, relief.png and brillance.png; or {color, normal, gloss}";
+    return any;
+}
+
 LightOptions LightSettings(const Json& args, const Surface& surface) {
     LightOptions options;
     options.strength = args["strength"].F(1);
@@ -364,6 +371,56 @@ Json RunClean(const Json& args, const fs::path& folder) {
     return result.report;
 }
 
+Json RunBlend(const Json& args, const fs::path& folder) {
+    std::vector<BlendPerson> people;
+    std::vector<std::string> known;
+    // A folder written by clean_openings, derive_maps or this function, or the files one by one.
+    auto open = [&](const Json& who, const char* what) {
+        std::array<std::string, 3> paths;
+        const char *keys[] = {"color", "normal", "gloss"}, *files[] = {"couleur.png", "relief.png", "brillance.png"};
+        std::error_code ec;
+        if (who.IsObject()) for (int k = 0; k < 3; ++k) paths[k] = who[keys[k]].S();
+        else for (int k = 0; k < 3; ++k) if (const auto file = Utf8Path(who.S()) / files[k]; fs::is_regular_file(file, ec)) paths[k] = PathUtf8(file);
+        if (paths[0].empty()) throw std::runtime_error(std::string(what) + " attend un dossier contenant couleur.png, ou {color, normal, gloss}");
+        const auto same = PathUtf8(fs::weakly_canonical(Utf8Path(paths[0]), ec));
+        for (size_t k = 0; k < known.size(); ++k) if (known[k] == same) return int(k);
+        BlendPerson person;
+        person.color = Read(paths[0], {});
+        if (people.empty()) NeedMemory(double(person.color.w) * person.color.h * (160 + 100. * (1 + args["donors"].Size())));
+        if (!paths[1].empty()) person.normal = Read(paths[1], {false, 3});
+        if (!paths[2].empty()) person.gloss = Read(paths[2], {false, 4});
+        people.push_back(std::move(person));
+        known.push_back(same);
+        return int(people.size() - 1);
+    };
+    open(args["base"], "base");
+    if (args["mesh"].S().empty()) throw std::runtime_error("mesh requis : le calcul suit la forme du modèle");
+    const auto surface = OpenSurface(args, nullptr, people[0].color.w, people[0].color.h);
+    std::vector<BlendDonor> donors;
+    for (size_t i = 0; i < args["donors"].Size(); ++i) {
+        const auto& d = args["donors"].At(i);
+        if (!d.IsObject()) throw std::runtime_error("donors attend une liste de {zone, folder, weight}");
+        for (const auto& [key, value] : d.Items()) if (key != "zone" && key != "folder" && key != "weight") throw std::runtime_error("donors : champ inconnu " + key);
+        BlendDonor donor;
+        donor.weight = d["weight"].F(1);
+        if (!(donor.weight >= 0 && donor.weight <= 1)) throw std::runtime_error("weight va de 0 à 1");
+        if (d.Has("zone")) donor.zones = Zones(d["zone"], surface, {});
+        donor.person = open(d["folder"], "folder");
+        donors.push_back(std::move(donor));
+    }
+    BlendOptions options;
+    options.fade = args["fade_cm"].F(.8f);
+    if (args.Has("tone_from") && args["tone_from"].S() != "base") options.toneFrom = open(args["tone_from"], "tone_from");
+    auto result = BlendZones(surface, people, donors, options);
+    Saver save{folder, args["bits"].I(16)};
+    save("color", "couleur.png", result.color, true);
+    if (result.normal) save("normal", "relief.png", result.normal, false, args["bits"].I(8));
+    if (result.gloss) save("gloss", "brillance.png", result.gloss, false, args["bits"].I(8));
+    save("weights", "poids.png", result.weights, false, 8);
+    result.report["files"] = save.Finish();
+    return result.report;
+}
+
 // PNG copies named after the textures of a project, with the script that puts them there. Unreal is not started here.
 Json RunUnreal(const Json& args, const fs::path& folder) {
     std::string text;
@@ -489,6 +546,9 @@ const std::vector<Entry>& Entries() {
                    {"light", T("string", "lumiere.png of flatten_light, to compare a flattened skin with the photos as they were lit")},
                    {"origin_mask", T("string", "origine.png of fill_unseen")}}, {"color", "mesh", "views"}),
             {"color", "confidence", "mesh", "views", "light", "origin_mask"}}, RunReview});
+        Json donors = T("array", "Laid over the base in order");
+        donors["minItems"] = 1;
+        donors["items"] = T("object", "{zone, folder, weight}. zone: as in features, or absent for the whole skin; folder: as in base; weight: 0 to 1 (default 1)");
         const auto openings = T("object", "PNG painted on the UVs, white inside the openings: {eyes, mouth}. Default: found on the shape of the model");
         all.push_back({{"shaderixel.character.derive_maps",
             "Read the relief (pores and fine wrinkles, tangent normal, DirectX) and the gloss (red hollows, green lips, blue roughness, alpha thin ears) in a skin color. "
@@ -505,6 +565,13 @@ const std::vector<Entry>& Entries() {
                    {"openings", which}, {"strength", Range("number", 0, 1)}, {"reach_cm", Range("number", .2, 1.4)}, {"opening_masks", openings}, {"closed_eye_size", Range("integer", 64, 4096)},
                    {"closed_eye_squares", T("object", "Place of each closed lid, {eye_right, eye_left}: [left, top, side] in shares of the texture. Default: measured, written in report.json")}}, {"color", "mesh"}),
             {"color", "normal", "gloss", "mesh"}}, RunClean});
+        all.push_back({{"shaderixel.character.blend_zones",
+            "Skin of a face made of several people whose heads share the same UVs. The tone comes from one person everywhere, the detail (pores, wrinkles, rims of the nostrils, lips) from the donor of each zone. "
+            "Brows, beard and moles are never cut in two. Give cleaned skins, then run clean_openings on the result for its closed lids. "
+            "Writes couleur.png, relief.png, brillance.png, poids.png (red, green, blue: the first three donors) and report.json",
+            Build({{"base", Person("Skin of the face")}, {"donors", donors}, {"tone_from", Person("Whose tone covers the whole face. Default: base")},
+                   {"fade_cm", Range("number", .1, 4)}}, {"mesh", "base", "donors"}),
+            {"mesh"}}, RunBlend});
         all.push_back({{"shaderixel.character.update_unreal_textures",
             "Prepare new content for textures an Unreal project already uses, keeping their names, links and settings. names is a shaderixel.unreal_textures.v1 file telling which map goes to which texture. "
             "Writes textures/, cartes.json, report.json and Textures.py, to run in the editor or without a window (-nullrhi): it checks every texture first, keeps the files as they were in avant/, "

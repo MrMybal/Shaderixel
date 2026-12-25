@@ -146,4 +146,23 @@ struct CleanResult {
 // normal and gloss may be empty.
 CleanResult CleanOpenings(const Surface& surface, const Image& color, const Image& normal, const Image& gloss, const CleanOptions& options);
 
+// ---- One skin from several people sharing the same UVs
+struct BlendPerson { Image color, normal, gloss; };  // normal and gloss may be empty
+struct BlendDonor {
+    int person = 0;
+    std::vector<Zone> zones;   // empty: the whole skin
+    float weight = 1;
+};
+struct BlendOptions {
+    int toneFrom = 0;          // whose tone covers the whole face
+    float fade = .8f;          // cm, border of the zones
+};
+struct BlendResult {
+    Image color, normal, gloss;
+    Image weights;             // red, green, blue: the first three donors
+    Json report;
+};
+// people[0] is the base; donors are laid over it in order.
+BlendResult BlendZones(const Surface& surface, const std::vector<BlendPerson>& people, const std::vector<BlendDonor>& donors, const BlendOptions& options);
+
 }  // namespace sx::skin
