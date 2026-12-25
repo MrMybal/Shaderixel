@@ -1149,6 +1149,9 @@ TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const
     if (o.reference && (maps.size()!=1 || maps.front().role!="baseColor" || high || o.fov<=0)) {
         out.error="Une image de référence couleur est requise"; return out;
     }
+    if (o.reference && o.camera && (!(o.camera->focal>0) || maps.front().w!=o.camera->w || maps.front().h!=o.camera->h)) {
+        out.error="La référence doit avoir la taille de la photo calée"; return out;
+    }
     const float3 forward=Normalize(o.target-o.eye);
     const float3 right=Normalize(Cross({0,1,0},forward)), up=Cross(forward,right);
     const float lens=.5f/std::tan(o.fov*.5f);
@@ -1241,13 +1244,14 @@ TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const
             p[3]=255;
         }
         if (o.reference) {
-            const float3 ray=x.p-o.eye;
-            const float distance=Length(ray), z=Dot(ray,forward);
+            const float3 eye=o.camera?o.camera->eye:o.eye, ray=x.p-eye;
+            const float distance=Length(ray), z=Dot(ray,o.camera?o.camera->forward:forward);
             if (z<=1e-5f || Dot(ray,x.n)>=-o.minDot*distance) { color[0]=255; return; }
             const auto& image=maps.front();
             float2 uv{.5f+lens*Dot(ray,right)*image.h/(z*image.w),.5f-lens*Dot(ray,up)/z};
+            if (o.camera) { o.camera->Project(x.p,uv); uv={uv.x/image.w,uv.y/image.h}; }
             if (uv.x<0 || uv.x>1 || uv.y<0 || uv.y>1 ||
-                L.bvh.Trace(o.eye,ray*(1.f/distance),distance-std::max(2e-5f,distance*2e-6f))) {
+                L.bvh.Trace(eye,ray*(1.f/distance),distance-std::max(2e-5f,distance*2e-6f))) {
                 color[0]=255; return;
             }
             SampleTransfer(image,uv,&out.maps.front().rgba[4*x.idx],{},{});

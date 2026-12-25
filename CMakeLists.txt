@@ -477,12 +477,18 @@ if(SX_BUILD_PROJECT_TESTS)
         add_test(NAME shaderixel_character_slang COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_SOURCE_DIR}/tests/test_character_slang.py" "${SLANG_DIR}/bin/slangc${CMAKE_EXECUTABLE_SUFFIX}")
     endif()
-    add_executable(ShaderixelBakeTests tests/MeshBake.cpp src/mesh/MeshBake.cpp src/mesh/SurfaceAnalysis.cpp src/mesh/SurfaceStudio.cpp
-        src/mesh/SurfaceLabels.cpp src/mesh/HybridRecognition.cpp src/core/Json.cpp)
+    set(SX_BAKE_SOURCES src/mesh/MeshBake.cpp src/mesh/PhotoView.cpp src/mesh/SurfaceAnalysis.cpp src/mesh/SurfaceStudio.cpp
+        src/mesh/SurfaceLabels.cpp src/mesh/HybridRecognition.cpp src/core/Json.cpp src/core/Common.cpp)
+    add_executable(ShaderixelBakeTests tests/MeshBake.cpp ${SX_BAKE_SOURCES})
     target_include_directories(ShaderixelBakeTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
     target_compile_definitions(ShaderixelBakeTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(ShaderixelBakeTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     add_test(NAME shaderixel_bake_picking COMMAND ShaderixelBakeTests)
+    add_executable(ShaderixelPhotoCameraTests tests/PhotoCamera.cpp ${SX_BAKE_SOURCES})
+    target_include_directories(ShaderixelPhotoCameraTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    target_compile_definitions(ShaderixelPhotoCameraTests PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(ShaderixelPhotoCameraTests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    add_test(NAME shaderixel_photo_camera COMMAND ShaderixelPhotoCameraTests)
 endif()
 
 option(SX_BUILD_UPDATE_TESTS "Build CyInstaller process adapter tests" OFF)

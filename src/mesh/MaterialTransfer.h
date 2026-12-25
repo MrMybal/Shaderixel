@@ -1,9 +1,11 @@
 #pragma once
 #include "mesh/Mesh.h"
+#include "mesh/PhotoView.h"
 #include "core/Json.h"
 #include <array>
 #include <atomic>
 #include <map>
+#include <optional>
 
 namespace sx {
 // UV coverage of a source channel, part, material slot, unobstructed rain or a convex edge.
@@ -50,6 +52,8 @@ struct TransferSettings {
     const std::vector<int>* tiles = nullptr;  // from MaterialTiles, default: every triangle inside its UDIM tile
     float3 eye{}, target{};
     float fov = .7f;
+    // Aligned photo: replaces eye, target and fov. The reference must have the size of the photo.
+    std::optional<PhotoCamera> camera;
 };
 struct TransferResult {
     std::string error;

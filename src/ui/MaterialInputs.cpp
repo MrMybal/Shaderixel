@@ -722,24 +722,44 @@ void App::RegisterMaterialInputs() {
         }});
 
     bridge.Register({"shaderixel.paint3d_project_reference",
-        "Projette une image PNG sur la première surface visible depuis une caméra perspective. L’alpha de la référence et un masque rouge facultatif limitent la peinture. Crée un calque couleur modifiable.",
-        Schema({{"image",T("string")},{"mask",T("string")},{"name",T("string")},{"yaw",Range("number",-20,20)},
+        "Projette une image PNG sur la première surface visible depuis une caméra perspective. L’alpha de la référence et un masque rouge facultatif limitent la peinture. Crée un calque couleur modifiable. "
+        "Avec views et view, la caméra exacte de la photo vient du fichier meshshade.photo_views.v1 et remplace yaw, pitch, distance, fov et target.",
+        Schema({{"image",T("string","Facultative avec views : la photo de la vue")},{"mask",T("string")},{"name",T("string")},
+                {"views",T("string","Fichier des photos calées")},{"view",T("string","Nom de la photo")},
+                {"unitToCm",Range("number",.00001,1e5)},{"meshUp",Enum({"y","z"})},{"yaw",Range("number",-20,20)},
                 {"pitch",Range("number",-1.5695,1.5695)},{"distance",Range("number",.2,50)},{"fov",Range("number",.1,2.3)},
-                {"target",T("array")},{"minDot",Range("number",0,1)}},{"image"}),
-        true,{"image","mask"},[this,active](const Json& p,const std::string&) {
+                {"target",T("array")},{"minDot",Range("number",0,1)}}),
+        true,{"image","mask","views"},[this,active](const Json& p,const std::string&) {
             auto* view=active();
             if (!view) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
             auto& doc=*view->doc;
             if (doc.Width()!=doc.Height() || doc.Width()>4096 || !FindChannelGroup(doc,Channel::BaseColor) ||
                 !view->mesh->data.udims.empty() || !view->mesh->data.uvTiles.empty())
                 return Invalid("Un atlas couleur carré de 4096 px maximum est requis");
+            if (p.Has("views")!=p.Has("view")) return Invalid("Indiquez views et view ensemble");
+            std::optional<PhotoCamera> camera;
+            std::string picture=p["image"].S();
+            if (p.Has("views")) {
+                PhotoViews set;
+                std::string error;
+                if (!LoadPhotoViews(p["views"].S(),set,error)) return AiResult::Fail("FileError",error);
+                const auto* photo=set.Find(p["view"].S());
+                if (!photo) return Invalid("Vue inconnue : "+p["view"].S());
+                ModelFrame frame;
+                frame.unitToCm=p["unitToCm"].Num(100); frame.zUp=p["meshUp"].S()=="z";
+                std::copy_n(set.origin,3,frame.origin);
+                camera=CameraOf(set,*photo,frame,view->mesh->data);
+                if (picture.empty()) picture=photo->image;
+            }
             Image source,mask;
-            if (!source.Load(ReadSource(p["image"].S()))) return Invalid("Référence PNG 8 bits requise");
+            if (!source.Load(ReadSource(picture))) return Invalid("Référence PNG 8 bits requise");
+            if (camera && (source.w!=camera->w || source.h!=camera->h)) return Invalid("L’image n’a pas la taille de la photo calée");
             if (p.Has("mask") && (!mask.Load(ReadSource(p["mask"].S())) || mask.w!=source.w || mask.h!=source.h))
                 return Invalid("Le masque doit avoir la résolution de la référence");
             auto& scene=*view->mesh;
             const float yaw=p["yaw"].F(scene.yaw), pitch=p["pitch"].F(scene.pitch), distance=p["distance"].F(scene.distance);
             TransferSettings o;
+            o.camera=camera;
             o.reference=true; o.size=int(doc.Width()); o.fov=p["fov"].F(scene.fov); o.minDot=p["minDot"].F(); o.padding=0;
             o.target=scene.target;
             if (p.Has("target")) {
@@ -791,6 +811,7 @@ void App::RegisterMaterialInputs() {
                 edit.Commit();
                 auto& r=out.result;
                 r["material"]=layer.material; r["visible"]=result.covered-result.missed; r["overlaps"]=result.overlaps;
+                if (o.camera) { r["camera"]["view"]=p["view"]; r["camera"]["focalPx"]=o.camera->focal; return true; }
                 r["camera"]["yaw"]=yaw; r["camera"]["pitch"]=pitch; r["camera"]["distance"]=distance; r["camera"]["fov"]=o.fov;
                 for (auto v:{o.target.x,o.target.y,o.target.z}) r["camera"]["target"].Push(v);
                 return true;
