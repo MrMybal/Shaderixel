@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import zipfile
 
 from fetch_cyinstaller import engine, sha256
 
@@ -29,6 +30,14 @@ def verified_files(folder, platform, version):
     for name in sorted(names | {'cyinstaller.json', 'update.json'}):
         if sums.get(name) != sha256(folder / name):
             raise ValueError(f'Checksum failed for {folder / name}')
+    # A missing built-in pattern may be regenerated outside the installer receipt
+    # and then block restoration of the previous managed file on rollback.
+    for name in (prefix + ext for ext in ('.zip', '-portable.zip', '-portable-payload.zip')):
+        with zipfile.ZipFile(folder / name) as package:
+            for pattern in ('Briques', 'Bruit', 'Damier', 'Grille', 'Pois', 'Rayures'):
+                path = f'shaders/patterns/{pattern}.png'
+                if path not in package.namelist() or package.read(path) != (ROOT / path).read_bytes():
+                    raise ValueError(f'Missing or changed built-in pattern in {name}: {path}')
     metadata = json.loads((folder / 'update.json').read_bytes())
     if (metadata['version'] != version or metadata['app_id'] != 'mrmybal.shaderixel'
             or metadata['signing'] != {'mode': 'github'} or platform not in metadata['assets']

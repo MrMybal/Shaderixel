@@ -21,17 +21,17 @@
     "linux_run": {
       "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-linux-x64-setup.run",
       "name": "Shaderixel-0.2.0-linux-x64-setup.run",
-      "size": 115184447
+      "size": 115242759
     },
     "linux_deb": {
       "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-linux-x64.deb",
       "name": "Shaderixel-0.2.0-linux-x64.deb",
-      "size": 88320256
+      "size": 88376236
     },
     "linux_portable": {
       "url": "https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-linux-x64-portable.zip",
       "name": "Shaderixel-0.2.0-linux-x64-portable.zip",
-      "size": 116052177
+      "size": 116112383
     }
   }
 }

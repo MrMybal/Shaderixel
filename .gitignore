@@ -6,7 +6,14 @@ shaderixel_layout.ini
 dist/
 tools/unreal/export.json
 tools/local_paths.json
-shaders/patterns/
+# Ship only the built-in patterns. Keep personal additions local.
+shaders/patterns/*
+!shaders/patterns/Briques.png
+!shaders/patterns/Bruit.png
+!shaders/patterns/Damier.png
+!shaders/patterns/Grille.png
+!shaders/patterns/Pois.png
+!shaders/patterns/Rayures.png
 shaders/brushes/abr_*.slang
 shaders/brushes/textures/abr/
 shaders/effects/user_*.slang
