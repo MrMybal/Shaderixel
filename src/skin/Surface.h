@@ -25,6 +25,8 @@ class Surface {
 public:
     // Throws. Without a size only the geometry is loaded.
     Surface(const std::string& path, const SurfaceOptions& options);
+    // A model already open. unitToCm is required.
+    Surface(MeshData model, const SurfaceOptions& options);
 
     void Resize(int w, int h);
     int w = 0, h = 0;
@@ -58,6 +60,7 @@ public:
     std::vector<u8> Mask() const;  // 1 inside the islands
 
 private:
+    void Prepare(const SurfaceOptions& options, double unitToCm);
     std::vector<float> area;
 };
 

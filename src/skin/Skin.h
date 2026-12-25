@@ -15,6 +15,8 @@ struct PhotoInput {
     Image reject, keep;           // 1 channel, optional: never taken, taken even at a grazing angle
     float weight = 1, minFacing = .3f;
 };
+// Reads the photo of a view, with its usual priority. Throws.
+PhotoInput OpenPhoto(const PhotoView& view);
 struct ProjectOptions {
     float depthTolerance = .15f;  // cm
     float edge = 8;               // photo pixels dropped along the silhouette

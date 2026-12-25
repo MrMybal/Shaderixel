@@ -113,13 +113,7 @@ struct Saver {
 std::vector<PhotoInput> OpenPhotos(const Json& args, const PhotoViews& views, std::initializer_list<std::pair<const char*, Image PhotoInput::*>> fields) {
     std::vector<PhotoInput> photos;
     for (const auto& view : views.views) {
-        PhotoInput input;
-        input.view = view;
-        ViewDefaults(input);
-        input.pixels = Read(view.image, {});
-        if (input.pixels.w != view.w || input.pixels.h != view.h)
-            throw std::runtime_error("La photo " + view.name + " n’a pas la taille annoncée dans le fichier des vues");
-        photos.push_back(std::move(input));
+        photos.push_back(OpenPhoto(view));
     }
     for (const auto& [key, field] : fields) {
         if (args.Has(key) && !args[key].IsObject()) throw std::runtime_error(std::string(key) + " attend un chemin par nom de photo");

@@ -62,6 +62,45 @@ def expand_intent(job):
     return item
 
 
+def photo_reference(value):
+    """Arguments of paint3d.project_reference for the `reference` of a layer: one call as it is, an aligned-photo file
+    alone, or several aligned photos with their weights."""
+    if isinstance(value,str):
+        return dict(views=value)
+    if isinstance(value,dict):
+        if 'weight' not in value:
+            return value
+        value=[value]
+    if not isinstance(value,list) or not value or not all(isinstance(item,dict) for item in value):
+        raise ValueError('reference attend un fichier de photos calées, un objet ou une liste d’objets')
+    result,photos={},[]
+    for item in value:
+        item=dict(item)
+        if not item.get('views') or not item.get('view'):
+            raise ValueError('Plusieurs reference demandent des photos calées : indiquez views et view pour chacune')
+        photo={key:item.pop(key) for key in ('view','weight','mask','keep','minFacing') if key in item}
+        for key,setting in item.items():
+            if key not in ('views','name','unitToCm','meshUp'):
+                raise ValueError(f'reference : {key} ne s’applique pas à plusieurs photos')
+            if result.setdefault(key,setting)!=setting:
+                raise ValueError(f'reference : {key} doit être le même pour toutes les photos')
+        photos.append(photo)
+    return dict(result,photos=photos)
+
+
+def aligned_images(path):
+    """Photos named by a file of aligned photos, none for any other file."""
+    if path.suffix.lower()!='.json':
+        return []
+    try:
+        data=json.loads(path.read_text('utf-8-sig'))
+        if data.get('schema')!='meshshade.photo_views.v1':
+            return []
+        return [str(path.parent/view['image']) for view in data['views']]
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        return []
+
+
 def fingerprint(job, through=None):
     """Identify a job by its recipe and by the content of every file it names."""
     files={}
@@ -77,6 +116,7 @@ def fingerprint(job, through=None):
             try:
                 if path.is_absolute() and path.is_file():
                     files[value]=digest(path)
+                    visit(aligned_images(path))
             except OSError:
                 pass
     visit(job)
@@ -130,6 +170,8 @@ def installation():
 
 class Worker:
     """A private PID and state directory. No fallback to the current editor."""
+    gate = None  # gpu_state.Gate: wait between steps while another program needs the card
+
     def __init__(self, app, profile, *, vulkan=False):
         self.cli = app/'ShaderixelCli.exe'
         self.state = profile/'state'
@@ -243,6 +285,10 @@ class Worker:
         layers = {}
         outputs = []
 
+        def pause():
+            if self.gate:  # its own memory is already taken: only the load of the others counts
+                self.deadline+=self.gate.wait(lambda reason:log('gpu-wait',reason=reason),{self.process.pid},memory=False)
+
         def write(path, data):
             path.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
 
@@ -282,7 +328,7 @@ class Worker:
             if 'procedural' in spec:
                 material = call('paint3d.procedural',**spec['procedural'])['material']
             elif 'reference' in spec:
-                material = call('paint3d.project_reference',**spec['reference'])['material']
+                material = call('paint3d.project_reference',**photo_reference(spec['reference']))['material']
             elif 'projection' in spec:
                 material = call('paint3d.projection',**spec['projection'])['material']
             else:
@@ -369,6 +415,7 @@ class Worker:
         for i,step in enumerate(steps,1):
             if step.get('enabled',True) is False:
                 continue
+            pause()
             op, args = step['op'],step.get('params',{})
             log(op,step=i)
             if op=='bake':
@@ -657,7 +704,7 @@ def contact_sheet(path,title,views,comparisons=()):
                     f'<h1>{title}</h1><main>{"".join(cells)}</main></html>',encoding='utf-8')
 
 
-def run(app, jobs, out, retry, through=None, resume=False):
+def run(app, jobs, out, retry, through=None, resume=False, gate=None):
     out.mkdir(parents=True,exist_ok=True)
     journal = out/'jobs.jsonl'
     previous = {}
@@ -703,6 +750,14 @@ def run(app, jobs, out, retry, through=None, resume=False):
                         log('reused',progress=1)
                         print(key,'reused',flush=True)
                         continue
+                    if gate and (reason:=gate.look({worker.process.pid} if worker else (),worker is None)):
+                        log('gpu-wait',reason=reason['reason'])
+                        print(key,reason['reason'],flush=True)
+                        if worker:  # a waiting editor would keep its video memory
+                            worker.close()
+                            worker = None
+                        waited=gate.wait(lambda text:log('gpu-wait',reason=text))
+                        log('gpu-free',waited=round(waited,1))
                     if worker is None:
                         worker = Worker(app,Path(tempfile.mkdtemp(dir=tmp)))
                     # Do not publish a partially written job. On Windows rename
@@ -711,6 +766,7 @@ def run(app, jobs, out, retry, through=None, resume=False):
                         work = Path(stage)/key
                         work.mkdir()
                         worker.through=through
+                        worker.gate=gate
                         worker.execute(job,work,dest,log,current)
                         work.rename(dest)
                 except (Exception,KeyboardInterrupt) as error:
@@ -738,5 +794,13 @@ if __name__ == '__main__':
     again.add_argument('--retry-failed',action='store_true')
     again.add_argument('--resume',action='store_true',help='Vérifier et réutiliser les sorties complètes, créer les autres')
     parser.add_argument('--through',type=int,help='Rejouer les N premières étapes et produire les sorties')
+    parser.add_argument('--wait-gpu',action='store_true',help='Attendre que la carte graphique soit libre avant chaque tâche et chaque étape')
+    parser.add_argument('--gpu-below',type=float,default=25,help='Occupation par les autres programmes sous laquelle la carte est libre, en %% (25)')
+    parser.add_argument('--gpu-memory',type=int,default=4096,help='Mémoire vidéo libre demandée avant une tâche, en Mio (4096)')
+    parser.add_argument('--gpu-timeout',type=float,help='Abandonner la tâche après cette attente, en minutes (sans limite)')
     args = parser.parse_args()
-    raise SystemExit(run(installation(),json.loads(args.jobs.read_text('utf-8-sig')),args.output.resolve(),args.retry_failed,args.through,args.resume))
+    gate = None
+    if args.wait_gpu:
+        from gpu_state import Gate
+        gate = Gate(args.gpu_below,args.gpu_memory,patience=args.gpu_timeout and args.gpu_timeout*60)
+    raise SystemExit(run(installation(),json.loads(args.jobs.read_text('utf-8-sig')),args.output.resolve(),args.retry_failed,args.through,args.resume,gate))

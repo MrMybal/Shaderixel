@@ -9,6 +9,7 @@
 #include "mesh/MeshBake.h"
 #include "mesh/SurfaceAnalysis.h"
 #include "mesh/SurfaceStudio.h"
+#include "skin/Skin.h"
 #include "ui/DecalPackage.h"
 #include <future>
 #include <utility>
@@ -733,23 +734,139 @@ void App::RegisterMaterialInputs() {
             return AiResult::Ok(plan);
         }});
 
+    // One editable color layer holding a projected image.
+    auto place=[this](DocView& view,const Image& image,const std::string& name) {
+        auto& d=*view.doc;
+        auto texture=UploadMap(d,*ctx,image,-1,false,nullptr,true);
+        if (!texture) return Id(0);
+        Edit edit(d,view.history,"Projection de référence");
+        Layer layer;
+        layer.id=d.NewId(); layer.material=d.NewId(); layer.surface=d.NewId();
+        layer.parent=FindChannelGroup(d,Channel::BaseColor);
+        layer.name=name; layer.kind=LayerKind::Pixel;
+        layer.mask=d.CreateSurface({1,1,1,1});
+        d.S().surfaces[layer.surface].tex=std::move(texture);
+        d.TouchSurface(layer.surface);
+        d.S().layers.insert(d.S().layers.begin()+d.LayerIndex(layer.parent),layer);
+        d.S().activeLayer=layer.id;
+        d.S().editMask=false;
+        d.SyncGraph();
+        edit.Commit();
+        return layer.material;
+    };
+    // Several aligned photos, on the UVs the project has now.
+    auto blend=[active,place](const Json& p,DocView& view) {
+        struct Result { Image image; Json report; std::string error; };
+        for (const char* key:{"image","mask","yaw","pitch","distance","fov","target","minDot"})
+            if (p.Has(key)) return Invalid(std::string(key)+" ne s’applique pas à plusieurs photos : utilisez photos, ou view pour une seule");
+        if (p.Has("photos") && (!p["photos"].IsArray() || !p["photos"].Size())) return Invalid("photos attend une liste");
+        auto work=std::async(std::launch::async,[p,mesh=view.mesh->data,w=int(view.doc->Width()),h=int(view.doc->Height())]() mutable {
+            Result out;
+            try {
+                PhotoViews file;
+                std::string error;
+                if (!LoadPhotoViews(p["views"].S(),file,error)) throw std::runtime_error(error);
+                PhotoViews set=file;
+                std::vector<skin::PhotoInput> inputs;
+                auto map=[](const Json& path,const PhotoView& photo) {
+                    auto image=skin::Read(path.S(),{false,1});
+                    if (image.w!=photo.w || image.h!=photo.h) throw std::runtime_error("Le masque de "+photo.name+" doit avoir la taille de la photo");
+                    return image;
+                };
+                auto number=[](const Json& row,const char* key,float& to,double low,double high) {
+                    if (!row.Has(key)) return;
+                    const double x=row[key].Num(NAN);
+                    if (!(x>=low && x<=high)) throw std::runtime_error(std::string(key)+" hors limites");
+                    to=float(x);
+                };
+                if (p.Has("photos")) {
+                    set.views.clear();
+                    for (const auto& row:p["photos"].Elements()) {
+                        if (!row.IsObject()) throw std::runtime_error("photos attend des objets {view, weight, mask, keep, minFacing}");
+                        for (const auto& [key,value]:row.Items())
+                            if (key!="view" && key!="weight" && key!="mask" && key!="keep" && key!="minFacing") throw std::runtime_error("photos : champ inconnu "+key);
+                        const auto* photo=file.Find(row["view"].S());
+                        if (!photo) throw std::runtime_error("Vue inconnue : "+row["view"].S());
+                        if (set.Find(photo->name)) throw std::runtime_error("Vue en double : "+photo->name);
+                        set.views.push_back(*photo);
+                    }
+                }
+                skin::NeedMemory(double(w)*h*(170+8*set.views.size()));
+                for (size_t k=0;k<set.views.size();++k) {
+                    auto& input=inputs.emplace_back(skin::OpenPhoto(set.views[k]));
+                    const Json row=p.Has("photos")?p["photos"].At(k):Json::Object();
+                    number(row,"weight",input.weight,.001,1000);
+                    number(row,"minFacing",input.minFacing,0,.99);
+                    if (row.Has("keep")) input.keep=map(row["keep"],input.view);
+                    if (row.Has("mask")) { input.reject=map(row["mask"],input.view); for (float& x:input.reject.v) x=1-x; }
+                }
+                skin::SurfaceOptions o;
+                o.unitToCm=p["unitToCm"].Num(100); o.zUp=p["meshUp"].S()=="z"; o.w=w; o.h=h;
+                std::copy_n(set.origin,3,o.origin);
+                const skin::Surface surface(std::move(mesh),o);
+                auto made=skin::ProjectPhotos(surface,set,inputs,{});
+                // The layer fades where the last photo ends. Color and opacity go past the islands for the filtering.
+                skin::Image rgba(w,h,4);
+                for (size_t i=0;i<rgba.Count();++i) {
+                    const float t=std::clamp((made.confidence.v[i]-.2f)/.6f,0.f,1.f);
+                    std::copy_n(made.color.At(i),3,rgba.At(i));
+                    rgba.At(i)[3]=t*t*(3-2*t);
+                }
+                skin::Pad(rgba,surface.Mask(),8);
+                auto deep=std::shared_ptr<u16>(new u16[rgba.v.size()],std::default_delete<u16[]>());
+                skin::Parallel(rgba.Count(),4096,[&](size_t a,size_t b) {
+                    for (size_t i=a;i<b;++i) for (int c=0;c<4;++c) {
+                        const float x=std::clamp(rgba.At(i)[c],0.f,1.f);
+                        deep.get()[4*i+c]=u16(std::lround((c==3?x:LinearToSrgb(x))*65535));
+                    }
+                });
+                out.image.w=w; out.image.h=h; out.image.deep=deep;
+                out.report=made.report;
+                if (surface.overlaps) out.report["overlapping_texels"]=surface.overlaps;
+                if (!(made.report["seen_cm2"].Num()>0)) out.error="Aucune surface visible";
+            } catch (const std::exception& e) { out.error=e.what(); }
+            return out;
+        }).share();
+        AiResult job;
+        job.done=false;
+        job.poll=[active,place,p,work,view=&view,version=view.doc->ContentVersion(),rev=view.mesh->revision](AiResult& out) {
+            if (work.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
+            if (view!=active() || view->mesh->revision!=rev || view->doc->ContentVersion()!=version) {
+                out=AiResult::Fail("Conflict","Le projet a changé pendant la projection"); return true;
+            }
+            const auto& made=work.get();
+            if (!made.error.empty()) { out=Invalid(made.error); return true; }
+            const Id material=place(*view,made.image,p["name"].S("Photos projetées"));
+            if (!material) { out=AiResult::Fail("NotReady","Mémoire GPU insuffisante"); return true; }
+            out.result=made.report;
+            out.result["material"]=material;
+            return true;
+        };
+        return job;
+    };
+    Json photos=T("array","Photos de views à mélanger. Absent : toutes");
+    photos["items"]=T("object","{view, weight, mask, keep, minFacing}. weight : priorité, 0,001 à 1000 (défaut selon l’angle). mask : rouge = peinture permise. keep : blanc = pris même de biais");
     bridge.Register({"shaderixel.paint3d_project_reference",
         "Projette une image PNG sur la première surface visible depuis une caméra perspective. L’alpha de la référence et un masque rouge facultatif limitent la peinture. Crée un calque couleur modifiable. "
         "Le projet peut être rectangulaire, 8192 px au plus par côté. Une référence en 16 bits garde sa précision. "
-        "Avec views et view, la caméra exacte de la photo vient du fichier meshshade.photo_views.v1 et remplace yaw, pitch, distance, fov et target.",
+        "Avec views et view, la caméra exacte de la photo vient du fichier meshshade.photo_views.v1 et remplace yaw, pitch, distance, fov et target. "
+        "Avec views seul ou photos, plusieurs photos calées sont accordées en couleur et mélangées sans raccord dans un seul calque, au processeur.",
         Schema({{"image",T("string","Facultative avec views : la photo de la vue")},{"mask",T("string")},{"name",T("string")},
                 {"views",T("string","Fichier des photos calées")},{"view",T("string","Nom de la photo")},
+                {"photos",photos},
                 {"unitToCm",Range("number",.00001,1e5)},{"meshUp",Enum({"y","z"})},{"yaw",Range("number",-20,20)},
                 {"pitch",Range("number",-1.5695,1.5695)},{"distance",Range("number",.2,50)},{"fov",Range("number",.1,2.3)},
                 {"target",T("array")},{"minDot",Range("number",0,1)}}),
-        true,{"image","mask","views"},[this,active](const Json& p,const std::string&) {
+        true,{"image","mask","views"},[this,active,place,blend](const Json& p,const std::string&) {
             auto* view=active();
             if (!view) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
             auto& doc=*view->doc;
             if (std::max(doc.Width(),doc.Height())>u32(kSourceSide) || !FindChannelGroup(doc,Channel::BaseColor) ||
                 !view->mesh->data.udims.empty() || !view->mesh->data.uvTiles.empty())
                 return Invalid("Un atlas couleur de 8192 px maximum par côté est requis, sans UDIM");
-            if (p.Has("views")!=p.Has("view")) return Invalid("Indiquez views et view ensemble");
+            if (!p.Has("views") && (p.Has("view") || p.Has("photos"))) return Invalid("Indiquez aussi views, le fichier des photos calées");
+            if (p.Has("view") && p.Has("photos")) return Invalid("Indiquez view ou photos");
+            if (p.Has("views") && !p.Has("view")) return blend(p,*view);
             std::optional<PhotoCamera> camera;
             std::string picture=p["image"].S();
             if (p.Has("views")) {
@@ -800,7 +917,7 @@ void App::RegisterMaterialInputs() {
             }).share();
             AiResult job;
             job.done=false;
-            job.poll=[this,active,view,work,p,o,yaw,pitch,distance,version=doc.ContentVersion(),rev=scene.revision](AiResult& out) {
+            job.poll=[active,place,view,work,p,o,yaw,pitch,distance,version=doc.ContentVersion(),rev=scene.revision](AiResult& out) {
                 if (work.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
                 if (view!=active() || view->mesh->revision!=rev || view->doc->ContentVersion()!=version) {
                     out=AiResult::Fail("Conflict","Le projet a changé pendant la projection"); return true;
@@ -809,29 +926,15 @@ void App::RegisterMaterialInputs() {
                 if (!result.error.empty() || result.covered==result.missed) {
                     out=Invalid(result.error.empty()?"Aucune surface visible":result.error); return true;
                 }
-                auto& d=*view->doc;
                 Image image;
                 image.w=o.size; image.h=o.height;
                 const auto& projected=result.maps.front();
                 image.rgba=std::shared_ptr<const u8>(projected.rgba.data(),[](const u8*){});
                 if (!projected.deep.empty()) image.deep=std::shared_ptr<const u16>(projected.deep.data(),[](const u16*){});
-                auto texture=UploadMap(d,*ctx,image,-1,false,nullptr,true);
-                if (!texture) { out=AiResult::Fail("NotReady","Mémoire GPU insuffisante"); return true; }
-                Edit edit(d,view->history,"Projection de référence");
-                Layer layer;
-                layer.id=d.NewId(); layer.material=d.NewId(); layer.surface=d.NewId();
-                layer.parent=FindChannelGroup(d,Channel::BaseColor);
-                layer.name=p["name"].S("Référence projetée"); layer.kind=LayerKind::Pixel;
-                layer.mask=d.CreateSurface({1,1,1,1});
-                d.S().surfaces[layer.surface].tex=std::move(texture);
-                d.TouchSurface(layer.surface);
-                d.S().layers.insert(d.S().layers.begin()+d.LayerIndex(layer.parent),layer);
-                d.S().activeLayer=layer.id;
-                d.S().editMask=false;
-                d.SyncGraph();
-                edit.Commit();
+                const Id material=place(*view,image,p["name"].S("Référence projetée"));
+                if (!material) { out=AiResult::Fail("NotReady","Mémoire GPU insuffisante"); return true; }
                 auto& r=out.result;
-                r["material"]=layer.material; r["visible"]=result.covered-result.missed; r["overlaps"]=result.overlaps;
+                r["material"]=material; r["visible"]=result.covered-result.missed; r["overlaps"]=result.overlaps;
                 if (o.camera) { r["camera"]["view"]=p["view"]; r["camera"]["focalPx"]=o.camera->focal; return true; }
                 r["camera"]["yaw"]=yaw; r["camera"]["pitch"]=pitch; r["camera"]["distance"]=distance; r["camera"]["fov"]=o.fov;
                 for (auto v:{o.target.x,o.target.y,o.target.z}) r["camera"]["target"].Push(v);

@@ -374,9 +374,41 @@ Chaque tâche réussie contient un `recipe.json` modifiable et un `report.json` 
 
 - Les étapes de `steps` sont ordonnées. Les propriétés abrégées des anciens lots sont converties en étapes à la sauvegarde. Utilisez une seule des deux syntaxes par tâche. Les opérations disponibles sont `analyze`, `reproject`, `maps`, `mask`, `bake`, `layer`, `procedural`, `smart_material`, `ice`, `pom`, `finish`, `environment` et `camera`.
 - Une étape `layer` contient `fill`, `projection` ou `reference`. Un `generator` facultatif peut référencer la clé d’un calque précédent. Les paramètres reprennent ceux de l’opération MCP associée. La graine commune est appliquée aux générateurs qui n’en fixent aucune.
+- `reference` accepte aussi le fichier de photos calées de MeshShade (`meshshade.photo_views.v1`). Voir « Projeter des photos calées ».
 - `validate` donne un minimum pour `coverage` et des maxima pour `missRate`, `overlaps`, `outsideTriangles` et `degenerateTriangles`. Le taux est compris entre 0 et 1. Les autres limites sont des nombres de texels ou de triangles. La validation concerne les étapes de diagnostic. Par défaut, `reproject` importe les cartes obtenues et échoue sans correspondance. Pour examiner une source partielle sans l’appliquer, utilisez `apply=false` dans les paramètres de cette étape de recette. Les contrôles et les seuils restent actifs. Pour examiner les images d’un résultat partiel, adaptez les seuils dans une copie de la recette.
 - `textures` crée des jeux de textures pour Unity HDRP, Unity URP ou glTF. `gltf` produit le modèle, le binaire et les textures dans `Model`. La valeur de `unitToCm` est 100 pour un fichier en mètres, 1 pour un fichier en centimètres. Les extensions glTF de vernis, d’iridescence et d’anisotropie requièrent un lecteur compatible.
 - Le projet garde l’atlas à sa résolution d’origine. `mipBias` et `maxSize` agissent à l’import Unreal. Les profils de compression, l’espace colorimétrique, le rôle et ces réglages font partie de la clé de mutualisation. Le manifeste décrit les éléments précalculés, dynamiques, ignorés et à vérifier sur un parent personnalisé.
+
+### Projeter des photos calées
+
+Une étape `layer` projette une ou plusieurs photos par la caméra exacte enregistrée dans le fichier. Trois écritures sont possibles pour `reference` :
+
+```json
+{"op":"layer","params":{"reference":"D:/Visage/photos.json"}}
+{"op":"layer","params":{"reference":{"views":"D:/Visage/photos.json","view":"face"}}}
+{"op":"layer","params":{"reference":[
+  {"views":"D:/Visage/photos.json","view":"face","weight":3,"unitToCm":1,"meshUp":"z"},
+  {"views":"D:/Visage/photos.json","view":"profil_G","weight":1,"mask":"D:/Visage/peau_profil.png"}
+]}}
+```
+
+- Le fichier seul mélange toutes ses photos. Un objet avec `view` en projette une seule, comme `paint3d.project_reference`.
+- Une liste mélange les photos nommées. Leurs couleurs sont accordées, la plus prioritaire (`weight`) sert de référence, et le résultat est un seul calque couleur, transparent là où aucune photo ne voit la surface. Le calcul est celui de `character.project_photos`. Il suit les UV du projet, y compris avec `autoUv` ou `atlas`.
+- `mask` garde sa règle : le rouge permet la peinture. `keep` est blanc là où la peau est prise même de biais. `minFacing` règle l’inclinaison acceptée.
+- `unitToCm` vaut 100 pour un modèle en mètres, 1 pour un modèle en centimètres. `meshUp` vaut `z` si le fichier du modèle a Z vers le haut. Ces deux réglages sont communs à la liste.
+- `--resume` tient compte du contenu des photos, pas seulement du fichier qui les nomme.
+
+### Laisser la carte graphique à Unreal
+
+```powershell
+python .\paint3d_batch.py D:\Lots\visages.json D:\Resultats\Visages --wait-gpu
+```
+
+Le lot attend que les autres programmes utilisent moins de 25 % de la carte graphique, et que 4096 Mio de mémoire vidéo soient libres. Il vérifie avant chaque tâche et entre les étapes. Une étape commencée va jusqu’au bout. Pendant une attente avant une tâche, son éditeur caché est fermé pour rendre la mémoire. Le temps d’attente ne compte pas dans `timeout`. Le journal indique la raison (`gpu-wait`), avec le nom du programme qui occupe la carte.
+
+- `--gpu-below 40` change le seuil d’occupation, `--gpu-memory 8192` la mémoire demandée.
+- `--gpu-timeout 30` abandonne la tâche après trente minutes d’attente. Relancez-la avec `--retry-failed`. Sans cette option, l’attente n’a pas de limite.
+- `python .\gpu_state.py` affiche ce que le lot mesure. Les chiffres viennent des compteurs de Windows, pour toutes les marques de cartes.
 
 Rejouez la recette dans un nouveau dossier. `--through 3` s’arrête après la troisième étape et produit les sorties demandées dans cet état. La numérotation commence à 1. Les étapes désactivées comptent dans la numérotation. Une valeur de 0 limite le travail au chargement du modèle et aux sorties.
 

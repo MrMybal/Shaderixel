@@ -10,11 +10,20 @@ Surface::Surface(const std::string& path, const SurfaceOptions& o) : face(o.face
     if (!Utf8Path(path).is_absolute()) throw std::runtime_error("Chemin absolu du maillage attendu");
     std::string error;
     if (!LoadMesh(path, mesh, &error)) throw std::runtime_error("Maillage illisible : " + error);
-    if (!mesh.hasUvs || mesh.indices.empty()) throw std::runtime_error("Maillage avec UV requis");
-    ModelFrame frame;
     auto extension = PathUtf8(Utf8Path(path).extension());
     for (char& c : extension) c = char(std::tolower(u8(c)));
-    frame.unitToCm = o.unitToCm > 0 ? o.unitToCm : extension == ".obj" ? 1 : 100;
+    Prepare(o, o.unitToCm > 0 ? o.unitToCm : extension == ".obj" ? 1 : 100);
+}
+
+Surface::Surface(MeshData model, const SurfaceOptions& o) : face(o.face), mesh(std::move(model)) {
+    if (!(o.unitToCm > 0)) throw std::runtime_error("Unité du modèle requise");
+    Prepare(o, o.unitToCm);
+}
+
+void Surface::Prepare(const SurfaceOptions& o, double unitToCm) {
+    if (!mesh.hasUvs || mesh.indices.empty()) throw std::runtime_error("Maillage avec UV requis");
+    ModelFrame frame;
+    frame.unitToCm = unitToCm;
     frame.zUp = o.zUp;
     std::copy_n(o.origin, 3, frame.origin);
     for (auto& v : mesh.vertices) {

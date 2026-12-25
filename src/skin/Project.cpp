@@ -38,6 +38,16 @@ void ViewDefaults(PhotoInput& input) {
     input.minFacing = yaw < .3 ? .42f : .3f;
 }
 
+PhotoInput OpenPhoto(const PhotoView& view) {
+    PhotoInput input;
+    input.view = view;
+    ViewDefaults(input);
+    input.pixels = Read(view.image, {});
+    if (input.pixels.w != view.w || input.pixels.h != view.h)
+        throw std::runtime_error("La photo " + view.name + " n’a pas la taille annoncée dans le fichier des vues");
+    return input;
+}
+
 ProjectResult ProjectPhotos(const Surface& s, const PhotoViews& set, std::vector<PhotoInput>& photos, const ProjectOptions& o) {
     const size_t count = s.tri.size(), views = photos.size();
     if (!views || views > std::size(kPalette)) throw std::runtime_error("De 1 à 8 photos attendues");
