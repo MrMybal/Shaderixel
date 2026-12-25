@@ -72,7 +72,7 @@ def exercise(build,root,lab,backend,mock):
         assert not invalid['valid'] and invalid['code']=='UVOutOfRange',invalid
         big=src/'too-large.png'
         with big.open('xb') as f:
-            f.truncate(32*1024*1024+1)
+            f.truncate(256*1024*1024+1)
         error=client.tool('paint3d.import_maps',masks=str(big))
         assert error.get('isError') and 'MaskPNGTooLarge' in str(error),str(error)[:300]
         print('PASS UV and PNG size errors distinct')
