@@ -59,4 +59,28 @@ SkinSample MeasureSkin(const Surface& surface, const Image& luma, const Image& c
 double LightCorrelation(const Surface& surface, const Image& luma, const std::vector<u32>& texels);
 LightResult FlattenShape(const Surface& surface, const Image& color, const Image& confidence, const LightOptions& options);
 
+// ---- Seams of the UVs
+struct Seam { float2 a0, a1, b0, b1; float length; };  // the same edge on both sides, in texels; length in cm
+std::vector<Seam> FindSeams(const Surface& surface);
+// Distance between both sides, in levels of an 8-bit sRGB image. Reads the padding, as a renderer does.
+struct SeamGap { double mean = 0, p95 = 0, worst = 0, length = 0; };
+SeamGap MeasureSeams(const std::vector<Seam>& seams, const Image& image);
+// Brings both sides together over a few millimetres. Pads the image first.
+void CloseSeams(const Surface& surface, const std::vector<Seam>& seams, Image& image);
+
+// ---- Skin no photo shows
+struct FillOptions {
+    bool mirror = true, tone = true, grain = true, inpaint = true;
+    bool trim = true;                   // give up the odd tones at the end of a photo
+    float fade = .3f, neckFade = 1.5f;  // cm
+    float grainStrength = 1;
+    u64 seed = 11;
+};
+struct FillResult {
+    Image color, confidence;
+    Image origin;                      // red: photo, green: copied from the other side, blue: invented
+    Json report;
+};
+FillResult FillUnseen(const Surface& surface, const Image& color, const Image& confidence, const FillOptions& options);
+
 }  // namespace sx::skin

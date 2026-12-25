@@ -1,4 +1,5 @@
 #include "ai/CharacterPhoto.h"
+#include "ai/CharacterSkin.h"
 #include "ai/Comfy.h"
 #include "ai/ModelHub.h"
 #include <stb_image.h>
@@ -98,6 +99,7 @@ skin::Image FlattenGrid(const skin::Image& color, const skin::Image& visible) {
 }
 
 Photo Delight(const Json& args, const std::string& service) {
+    if (!args["ai"].B(true)) return DelightOffline(args);
     comfy::Job job;
     job.endpoint=args["endpoint"].S(job.endpoint);
     // Keep face images on the local workstation. Only standard Comfy nodes.

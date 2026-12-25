@@ -98,13 +98,17 @@ const std::vector<Operation>& Operations() {
         auto photo=Schema({{"output",output},{"photo",T("string","Projected Head PNG")},
                            {"visibility",T("string","White visible, black missing")},
                            {"modelId",T("string")},{"checkpoint",T("string")},{"endpoint",T("string")},
-                           {"stylize",T("boolean")},{"dna",DnaSchema()}},{"output","photo","visibility"});
+                           {"stylize",T("boolean")},{"dna",DnaSchema()},
+                           {"ai",T("boolean","false: calculation only, without ComfyUI. The light goes and the missing skin is filled from the rest (default true)")},
+                           {"mesh",T("string","With ai=false: the model of the UVs, for a light following its shape and a fill without seams")},
+                           {"unit_to_cm",Range("number",.00001,1e5)},{"mesh_up",Enum({"y","z"})},
+                           {"origin",T("array","With ai=false: point between the eyes in the model, cm")}},{"output","photo","visibility"});
         auto pack=Schema({{"output",output},{"source",T("string","Four-tile skin pack directory")},
                           {"head",T("string","Optional photo pack")},{"eyes",T("string","Optional iris pack")},
                           {"profile",Enum({"skin_sss_wrinkles","skin_stylized"})},
                           {"unrealFolder",T("string")},{"subsurfaceProfile",T("string")}},{"output","source"});
         for (auto* schema : {&skin,&photo,&pack}) (*schema)["additionalProperties"]=false;
-        const std::vector<std::string> files{"photo","visibility","source","head","eyes"};
+        const std::vector<std::string> files{"photo","visibility","source","head","eyes","mesh"};
         std::vector<Operation> all{
             {"shaderixel.character.generate_skin","Generate all four canonical UDIMs and facial wrinkles",skin,files},
             {"shaderixel.character.generate_iris","Generate the 1003 eye pack",skin,files},

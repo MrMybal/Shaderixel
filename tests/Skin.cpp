@@ -145,10 +145,56 @@ void Flatten() {
     }
     Check(std::abs(left[0] - left[1]) < .02, "as good on a dark skin as on a light one");
 }
+
+void Fill() {
+    Bench b("remplissage");
+    const auto& s = b.surface;
+    const Skin skin;
+    const auto set = Photograph(s, skin, b.folder / "photos", kEven);
+    auto photos = Inputs(set);
+    const auto seen = ProjectPhotos(s, set, photos, {});
+    const auto full = FillUnseen(s, seen.color, seen.confidence, {});
+    const auto truth = Truth(s, skin);
+    size_t empty = 0;
+    double error[3] = {}, area[3] = {}, most = 0;
+    for (size_t i = 0; i < s.tri.size(); ++i) {
+        if (!s.Has(i)) continue;
+        const float *p = full.color.At(i), *o = full.origin.At(i);
+        empty += p[0] < .1f || p[1] < .05f || p[2] < .03f;
+        const int kind = o[0] > .99f ? 0 : o[1] > .99f ? 1 : o[2] > .99f ? 2 : -1;
+        Check(std::abs(o[0] + o[1] + o[2] - 1) < 1e-3f, "the mask tells where every texel comes from");
+        if (kind < 0) continue;
+        const float3 at = s.Position(i);
+        if (at.y > -5 && (std::abs(at.z + 6.9f) < 2 || std::abs(at.z - .1f) < 1.5f)) continue;  // lips and rims have their own tone
+        const double e = std::abs(Luma(p) / Luma(truth.At(i)) - 1);
+        error[kind] += e; ++area[kind];
+        if (kind == 0) most = std::max(most, e);
+    }
+    const auto seams = FindSeams(s);
+    const auto gap = MeasureSeams(seams, full.color), raw = MeasureSeams(seams, truth);
+    std::printf("fill: photo %.0f%% mirrored %.0f%% invented %.0f%%, mean error %.1f%% %.1f%% %.1f%%, seams %.1f cm at %.3f levels (worst %.3f), %zu empty\n",
+                100 * full.report["photo_share"].Num(), 100 * full.report["mirrored_share"].Num(), 100 * full.report["invented_share"].Num(),
+                100 * error[0] / area[0], 100 * error[1] / area[1], 100 * error[2] / area[2], gap.length, gap.p95, gap.worst, empty);
+    Check(gap.length > 40 && raw.worst > gap.worst && gap.worst <= 1, "the same color on both sides of a seam");
+    Check(!empty, "no empty skin");
+    Check(area[1] > 1000 && area[2] > 1000 && error[0] / area[0] < .01 && error[1] / area[1] < .08 && error[2] / area[2] < .1, "the fill has the tone of the skin");
+    // The mole of the left cheek stays alone.
+    auto dark = [&](float3 at) {
+        float low = 9;
+        for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i)) {
+            const float3 p = s.Position(i);
+            if (p.y > -4 && std::hypot(p.x - at.x, p.z - at.z) < .25f) low = std::min(low, Luma(full.color.At(i)) / Luma(&skin.tone.x));
+        }
+        return low;
+    };
+    Check(dark({-4.4f, 0, -2.6f}) < .65f && dark({4.4f, 0, -2.6f}) > .75f, "moles are not copied to the other side");
+    const auto again = FillUnseen(s, seen.color, seen.confidence, {});
+    Check(again.color.v == full.color.v && again.origin.v == full.origin.v, "same result twice");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}};
+    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}};
     bool any = false;
     for (const auto& [name, run] : parts) if (argc < 2 || !std::strcmp(argv[1], name)) {
         any = true;

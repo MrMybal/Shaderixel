@@ -17,7 +17,7 @@ prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
 PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
-PHOTOS = {'project_photos', 'flatten_light'}
+PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen'}
 assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
 assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
@@ -174,6 +174,24 @@ def skin_test(root):
     assert call('flatten_light', root / 'grille', color=root / 'ombre.png', method='grid')['method'] == 'grid'
     with Image.open(root / 'grille/couleur.png') as flat:
         assert flat.size == (256, 256) and spread(flat) < spread(lit)
+    skin = dict(color=root / 'projection/couleur.png', confidence=root / 'projection/confiance.png', **model)
+    report = call('fill_unseen', root / 'pleine', origin=[0, 0, 0], **skin)
+    assert abs(report['photo_share'] + report['mirrored_share'] + report['invented_share'] - 1) < 1e-6
+    assert report['mirrored_share'] > .05 and report['seam_levels']['worst'] <= 1
+    with Image.open(root / 'pleine/couleur.png') as im:
+        assert all(all(abs(a - b) <= 6 for a, b in zip(im.getpixel((x, y)), (160, 120, 80))) for x in range(0, 512, 9) for y in range(0, 256, 9))
+    call('fill_unseen', root / 'refus', reject='origin', **skin)
+    assert call('fill_unseen', root / 'teinte', steps=['tone'], **skin)['mirrored_share'] == 0
+    # Light and missing skin without any service. A closed port proves that nothing is asked.
+    hidden = Image.new('L', (256, 256), 255)
+    hidden.paste(0, (0, 0, 60, 256))
+    hidden.save(root / 'vu.png')
+    offline = dict(photo=root / 'ombre.png', visibility=root / 'vu.png', ai=False, endpoint='http://127.0.0.1:9')
+    for name, extra in [('sans_modele', {}), ('modele', model)]:
+        pack = invoke('shaderixel.character.delight_photo_uv', root / name, **offline, **extra)
+        with Image.open(root / name / '1001_Head/Albedo.png') as flat:
+            assert flat.size == (256, 256) and min(flat.getpixel((20, 128))) > 90 and spread(flat) < spread(lit) * (.4 if extra else 1)
+    invoke('shaderixel.character.delight_photo_uv', root / 'refus', reject=True, stylize=True, **offline)
     call('flatten_light', root / 'refus', reject='mesh', color=root / 'ombre.png')
     call('flatten_light', root / 'refus', reject='Zone inconnue', color=root / 'ombre.png', origin=[0, 0, 0], features=['genou'], **model)
 

@@ -218,6 +218,14 @@ Json ZoneField(const char* description) {
     return any;
 }
 
+LightOptions LightSettings(const Json& args, const Surface& surface) {
+    LightOptions options;
+    options.strength = args["strength"].F(1);
+    options.features = Zones(args["features"], surface, {"eyes", "brows", "nose", "mouth"});
+    options.reference = Zones(args["reference_zone"], surface, {"cheeks"});
+    return options;
+}
+
 Json RunFlatten(const Json& args, const fs::path& folder) {
     Json report;
     if (args["method"].S("shape") == "grid") {
@@ -233,11 +241,7 @@ Json RunFlatten(const Json& args, const fs::path& folder) {
         return report;
     }
     auto skin = OpenSkin(args);
-    LightOptions options;
-    options.strength = args["strength"].F(1);
-    options.features = Zones(args["features"], *skin.surface, {"eyes", "brows", "nose", "mouth"});
-    options.reference = Zones(args["reference_zone"], *skin.surface, {"cheeks"});
-    auto result = FlattenShape(*skin.surface, skin.color, skin.confidence, options);
+    auto result = FlattenShape(*skin.surface, skin.color, skin.confidence, LightSettings(args, *skin.surface));
     report = result.report;
     for (float& v : result.light.v) v *= .5f;  // 0.5 is an unchanged texel
     Saver save{folder, args["bits"].I(16)};
@@ -246,6 +250,35 @@ Json RunFlatten(const Json& args, const fs::path& folder) {
     report["files"] = save.Finish();
     report["method"] = "shape";
     return report;
+}
+
+Json RunFill(const Json& args, const fs::path& folder) {
+    const auto skin = OpenSkin(args);
+    FillOptions options;
+    if (args.Has("steps")) {
+        options.mirror = options.tone = options.grain = options.inpaint = false;
+        for (size_t i = 0; i < args["steps"].Size(); ++i) {
+            const auto step = args["steps"].At(i).S();
+            if (step == "mirror") options.mirror = true;
+            else if (step == "tone") options.tone = true;
+            else if (step == "grain") options.grain = true;
+            else if (step == "inpaint") options.inpaint = true;
+            else throw std::runtime_error("Étape inconnue : " + step + " (mirror, tone, grain, inpaint)");
+        }
+    }
+    options.trim = args["trim_edges"].B(true);
+    options.fade = args["fade_cm"].F(options.fade);
+    options.neckFade = args["neck_fade_cm"].F(options.neckFade);
+    options.grainStrength = args["grain_strength"].F(1);
+    options.seed = u64(args["seed"].I(11));
+    if (!skin.surface->face && options.mirror) throw std::runtime_error("La copie en miroir demande origin, le point entre les deux yeux. Sinon retirez mirror de steps");
+    auto result = FillUnseen(*skin.surface, skin.color, skin.confidence, options);
+    Saver save{folder, args["bits"].I(16)};
+    save("color", "couleur.png", result.color, true);
+    save("confidence", "confiance.png", result.confidence, false);
+    save("origin", "origine.png", result.origin, false, 8);
+    result.report["files"] = save.Finish();
+    return result.report;
 }
 
 const std::vector<Entry>& Entries() {
@@ -270,6 +303,16 @@ const std::vector<Entry>& Entries() {
                    {"features", ZoneField("Parts left almost alone (default: eyes, brows, nose, mouth)")},
                    {"reference_zone", ZoneField("Where the normal tone is measured (default: cheeks)")}}, {"color"}),
             {"color", "confidence", "mesh"}}, RunFlatten});
+        Json steps = T("array", "Among mirror (needs origin), tone, grain, inpaint. Default: all of them");
+        steps["items"] = Enum({"mirror", "tone", "grain", "inpaint"});
+        all.push_back({{"shaderixel.character.fill_unseen",
+            "Fill the skin no photo shows: the other side of the face, then the tone of its neighbours with the grain of the cheek laid in space, "
+            "and small holes from what surrounds them. Closes the UV seams. Writes couleur.png, confiance.png, origine.png "
+            "(red photo, green mirrored, blue invented) and report.json",
+            Build({{"color", color}, {"confidence", confidence}, {"steps", steps},
+                   {"trim_edges", T("boolean", "Give up hair roots and backdrop at the end of the photos (default true)")}, {"fade_cm", Range("number", 0, 5)}, {"neck_fade_cm", Range("number", 0, 10)},
+                   {"grain_strength", Range("number", 0, 3)}, {"seed", Range("integer", 0, 2147483647)}}, {"color", "mesh"}),
+            {"color", "confidence", "mesh"}}, RunFill});
         for (auto& e : all) for (const char* key : {"view_weight", "min_facing"})
             if (e.operation.schema["properties"].Has(key)) {
                 Json any = Json::Object();
@@ -310,5 +353,32 @@ Json RunSkin(const std::string& name, const Json& args, const fs::path& folder) 
         return report;
     }
     throw std::runtime_error("Unknown character operation");
+}
+
+Photo DelightOffline(const Json& args) {
+    if (args["stylize"].B()) throw std::runtime_error("stylize demande ai=true");
+    Image color = Read(args["photo"].S(), {}), seen = Read(args["visibility"].S(), {false, 1});
+    if (color.w != color.h || color.w < 64 || color.w > 8192 || color.w % 8 || seen.w != color.w || seen.h != color.h)
+        throw std::runtime_error("Expected matching square UV PNGs, 64..8192, divisible by eight");
+    if (std::ranges::all_of(seen.v, [](float v) { return v <= 0; })) throw std::runtime_error("The visibility mask hides the whole face");
+    NeedMemory(double(color.w) * color.h * 120);
+    if (!args["mesh"].S().empty()) {
+        const auto surface = OpenSurface(args, nullptr, color.w, color.h);
+        for (size_t i = 0; i < seen.v.size(); ++i) if (!surface.Has(i)) seen.v[i] = 0;
+        color = FlattenShape(surface, color, seen, LightSettings(Json::Object(), surface)).color;
+        FillOptions fill;
+        fill.mirror = surface.face;
+        color = FillUnseen(surface, color, seen, fill).color;
+    } else {
+        // Without a model: the coarse light field, then the tone of the visible skin spread over the rest.
+        color = FlattenGrid(color, seen);
+        const Image around = Spread(color, seen);
+        for (size_t i = 0; i < color.v.size(); ++i) color.v[i] = around.v[i] + (color.v[i] - around.v[i]) * seen.v[i / 3];
+    }
+    Photo out;
+    out.size = color.w;
+    out.rgb.resize(color.v.size());
+    for (size_t i = 0; i < out.rgb.size(); ++i) out.rgb[i] = u8(std::clamp(LinearToSrgb(color.v[i]) * 255 + .5f, 0.f, 255.f));
+    return out;
 }
 } // namespace sx::character
