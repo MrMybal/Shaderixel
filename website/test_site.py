@@ -93,10 +93,11 @@ class SiteChecks(unittest.TestCase):
         self.assertIn('Documentation.html', self.html)
         self.assertTrue((self.output/'DocData').is_dir())
 
-    def test_downloads_match_the_declared_published_alpha(self):
+    def test_downloads_match_the_declared_release(self):
         release = json.loads((ROOT/'website/release.json').read_text(encoding='utf-8'))
         self.assertEqual(release['version'], (ROOT/'VERSION').read_text().strip())
-        self.assertEqual(release['status'], 'alpha')
+        self.assertEqual(release['status'], 'alpha' if '-alpha' in release['version'] else 'stable')
+        self.assertEqual(release['tag'], 'v' + release['version'])
         self.assertEqual(release['platforms'], ['Windows x64', 'Linux x64'])
         self.assertEqual(set(release['assets']), {'installer', 'portable', 'linux_run', 'linux_deb', 'linux_portable'})
         for asset in release['assets'].values():

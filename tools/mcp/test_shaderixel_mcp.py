@@ -118,6 +118,8 @@ def provider():
 
 
 class Mcp:
+    timeout = 35
+
     def __init__(self, connection):
         self.url = connection['url'] + '/mcp'
         self.headers = {'Accept': 'application/json, text/event-stream', 'Content-Type': 'application/json'}
@@ -139,7 +141,7 @@ class Mcp:
         if not notification:
             payload['id'] = self.sequence
         req = urllib.request.Request(self.url, data=json.dumps(payload).encode(), headers=self.headers)
-        with urllib.request.urlopen(req, timeout=35) as response:
+        with urllib.request.urlopen(req, timeout=self.timeout) as response:
             body = response.read()
             return (json.loads(body) if body else None), response.headers
 
@@ -313,7 +315,13 @@ def check_instance(build, test_root, fixture, mock, backend, access_profile, hub
                 cursor = page.get('nextCursor')
                 if cursor is None:
                     break
-            assert {t['name'] for t in listed} == {t['name'] for t in discovered_tools}
+            names = {t['name'] for t in discovered_tools}
+            assert {t['name'] for t in listed} == names
+            # Every offline character operation must also be discoverable through MCP,
+            # both by its full name and by the short name used in the guides.
+            character = {t['name'] for t in command('--headless', 'list')}
+            assert character and character <= names
+            assert {name.removeprefix('shaderixel.') for name in character} <= names
             # The expanded registry spans multiple pages even in the categories view.
             categories = {}
             cursor = None

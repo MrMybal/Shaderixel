@@ -1,4 +1,4 @@
-"""Combine fresh Windows and Linux CyInstaller releases for the Shaderixel beta channel."""
+"""Combine fresh Windows and Linux CyInstaller releases for Shaderixel."""
 import argparse
 import json
 import os
@@ -43,6 +43,7 @@ def verified_files(folder, platform, version):
 
 def combine(windows, linux, out):
     version = (ROOT / 'VERSION').read_text(encoding='ascii').strip()
+    channel = 'beta' if '-' in version.partition('+')[0] else 'stable'
     if out.exists():
         raise FileExistsError(f'Choose a new release directory: {out}')
     cli = engine('win-x64') / 'cyinstall.exe' if os.name == 'nt' else engine('linux-x64') / 'cyinstall'
@@ -59,7 +60,7 @@ def combine(windows, linux, out):
                         '--assets', str(stage)], check=True)
         update = json.loads((stage / 'update.json').read_bytes())
         if (set(update['assets']) != PLATFORMS or update['version'] != version
-                or update['channel'] != 'beta' or update['signing'] != {'mode': 'github'}):
+                or update['channel'] != channel or update['signing'] != {'mode': 'github'}):
             raise ValueError('Unexpected update channel, version, platforms or signing mode')
         hashes = {p.name: sha256(p) for p in sorted(stage.iterdir())}
         for platform, entries in update['assets'].items():

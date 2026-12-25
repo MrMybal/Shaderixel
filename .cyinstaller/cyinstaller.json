@@ -108,7 +108,7 @@
       "stable",
       "beta"
     ],
-    "default_channel": "beta",
+    "default_channel": "stable",
     "check_interval_hours": 24,
     "auto_download": false,
     "confirm_startup": true,

@@ -37,12 +37,16 @@ void Check(TextStyle t, const char* what) {
             }
         if (n < 1) { printf("FAIL %s: character %d not drawn\n", what, i); ++failures; return; }
         const float2 p{(float)(x / n), (float)(y / n)};
-        // Side of each caret (> 0: toward the end of the text), and height along the first one (0 top, 1 bottom).
+        // Side of each caret (> 0: toward the end of the text), and height at the center of the glyph (0 top, 1 bottom).
         auto side = [&](const TextCaret& c) {
             const float2 v = c.bottom - c.top, d = p - c.mid;
             return (d.x * v.y - d.y * v.x) / Length(v);
         };
-        const float2 v = carets[i].bottom - carets[i].top, d = p - carets[i].top;
+        // A vertical warp can tilt the carets. Measuring from the left caret alone
+        // would count part of a wide glyph's advance as height.
+        const float2 top = (carets[i].top + carets[i + 1].top) * 0.5f;
+        const float2 bottom = (carets[i].bottom + carets[i + 1].bottom) * 0.5f;
+        const float2 v = bottom - top, d = p - top;
         const float before = side(carets[i]), after = side(carets[i + 1]), along = (d.x * v.x + d.y * v.y) / (v.x * v.x + v.y * v.y);
         if (before < -1 || after > 1 || along < 0.2f || along > 0.95f) {
             printf("FAIL %s: character %d at %.1f %.1f, sides %.1f %.1f, height %.2f\n", what, i, p.x, p.y, before, after, along);

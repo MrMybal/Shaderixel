@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0] - 2026-12-25
+<!-- cyinstaller: severity=recommended -->
+### Added
+- Edit text on the canvas. Click to place the caret, select words and lines, and move rotated text.
+- Use eight new character tools through MCP and the headless CLI to project aligned photos, remove lighting, fill unseen areas, derive maps, clean eyelids and lips, blend facial regions, review results and prepare Unreal texture updates.
+- Combine weighted photos in one Paint 3D layer and wait for an available GPU in batch jobs.
+### Changed
+- Process rectangular textures in strips up to 16384 pixels per side. Paint 3D projects support up to 8192 pixels per side.
+- Run character.delight_photo_uv with ai=false for offline processing without a model server.
+### Compatibility
+- Keep copies of important projects before saving. Older builds cannot open format v4.
+- Review generated texture mappings before running Textures.py in Unreal. Shaderixel does not launch Unreal automatically.
+
 ## [0.1.0-alpha.20261222] - 2026-12-22
 <!-- cyinstaller: severity=recommended -->
 ### Added

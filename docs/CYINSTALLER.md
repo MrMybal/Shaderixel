@@ -2,7 +2,7 @@
 
 [English](CYINSTALLER.md) · [Français](CYINSTALLER.fr.md)
 
-Shaderixel 0.1.0-alpha.20261222 uses the published CyInstaller 0.1.1 engine.
+Shaderixel 0.2.0 uses the published CyInstaller 0.1.1 engine.
 The permanent application ID remains `mrmybal.shaderixel`; its public distribution
 repository remains [MrMybal/Shaderixel](https://github.com/MrMybal/Shaderixel).
 Application and engine versions are independent.
@@ -21,8 +21,7 @@ setup); Program Files is not required. A first install refuses an occupied folde
 The native `.deb` keeps its package-owned `/opt/mrmybal.shaderixel` location.
 
 Existing managed installations keep their recorded path, including the former
-`Shaderixel Alpha CyInstaller` directory. To update in place, enable prereleases,
-check for updates in Shaderixel and choose **Open CyInstaller**. Save any open
+`Shaderixel Alpha CyInstaller` directory. To update in place, check for updates in Shaderixel and choose **Open CyInstaller**. Save any open
 work before confirming the update. After restarting, check the version in
 **About Shaderixel**.
 
@@ -121,8 +120,8 @@ only at build time; no credential is stored in the application or its archives.
 ```text
 python tools/fetch_cyinstaller.py --platform win-x64
 python .CyDocBuild/build_manual.py
-python tools/package.py --source-only-unreal --name Shaderixel-0.1.0-alpha.20261222-windows-x64
-python tools/build_cyinstaller.py --package dist/Shaderixel-0.1.0-alpha.20261222-windows-x64
+python tools/package.py --source-only-unreal --name Shaderixel-0.2.0-windows-x64
+python tools/build_cyinstaller.py --package dist/Shaderixel-0.2.0-windows-x64
 ```
 
 On Linux use `tools/build_cyinstaller_linux.py` with the native build and Slang
@@ -137,7 +136,7 @@ Build provenance, test reports, credentials and private files are not assets.
 Run the following command after copying both release directories to one machine. It checks the input files, rebuilds the shared manifest and writes the checksums in a new directory.
 
 ```text
-python tools/combine_cyinstaller.py --windows dist/cyinstaller/v0.1.0-alpha.20261222 --linux dist/linux-local --out dist/release-20261222
+python tools/combine_cyinstaller.py --windows dist/cyinstaller/v0.2.0 --linux dist/linux-local --out dist/release-0.2.0
 ```
 
 No signing key, `--key`, signing workflow or external verifier is needed. An

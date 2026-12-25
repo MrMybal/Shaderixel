@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.2.0 · Text on the canvas and character skin from photos
+
+- Choose **Text** (T) and click on the image to type or edit a text layer. Double-click to select a word and triple-click to select a line.
+- Use `ShaderixelCli --headless list` to discover the 12 character operations. Eight new tools are available through both MCP and the CLI. Start with `character.project_photos`, then correct lighting, fill occluded areas, derive maps and clean eyelids and lips. Use `character.blend_zones` to combine regions and `character.review` to check the result against the photos.
+- For offline UV photo processing, pass `ai=false` to `character.delight_photo_uv`. The AI path still requires a local ComfyUI checkpoint.
+- Combine weighted views in one Paint 3D layer. Projects support up to 8192 pixels per side. The offline skin tools handle rectangular textures up to 16384 pixels per side.
+- `character.update_unreal_textures` prepares a script to update existing Unreal textures. Check the asset names before running it. Keep a backup of your work.
+
+[Downloads and SHA-256 checksums](https://github.com/MrMybal/Shaderixel/releases/tag/v0.2.0)
+
 ## 0.1.0-alpha.20261222 · Material previews, character textures and recovery
 
 - Use **Try on parts** in Paint 3D to compare a material on up to eight models with their own UVs and scale. Check the size of one repeat and the texel density before exporting.

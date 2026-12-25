@@ -1,7 +1,7 @@
 # Shaderixel showcase
 
 The static EN/FR showcase uses actual application captures, the published Windows and Linux
-alpha downloads, and the complete existing CyDoc export. English is the default;
+release downloads, and the complete existing CyDoc export. English is the default;
 `?lang=fr` selects French, including screenshot UI and manual links.
 
 ## Build and preview
@@ -48,9 +48,9 @@ do not request a Pages build or change its source during such a release.
 Creating or previewing the local site does not publish it. Disable only workflows
 triggered by the release push and restore their previous state afterward.
 
-`release.json` pins the actual alpha and all five Windows/Linux downloads. Update
+`release.json` pins the current release and all five Windows/Linux downloads. Update
 it deliberately when the application release changes; the static check checks it
-against `VERSION`. Keep alpha/platform limitations accurate in both locales.
+against `VERSION`. Keep release and platform limitations accurate in both locales.
 
 ## Captures and content
 

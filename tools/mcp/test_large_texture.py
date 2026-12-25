@@ -34,6 +34,9 @@ def read(path):
 
 
 def exercise(client, work, source):
+    # A full 8192 x 4096 export can exceed the normal interactive request timeout.
+    client.timeout = 180
+
     def call(op, **params):
         start = time.monotonic()
         reply = client.tool(op, **params)

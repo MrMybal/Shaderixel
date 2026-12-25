@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.2.0 · Texte sur l’image et peau de personnage à partir de photos
+
+- Choisissez **Texte** (T) et cliquez dans l’image pour écrire ou modifier un calque de texte. Un double-clic sélectionne un mot et un triple clic sélectionne une ligne.
+- La commande `ShaderixelCli --headless list` présente les 12 opérations de personnages. Huit nouveaux outils sont accessibles via MCP et le CLI. Commencez par `character.project_photos`, puis corrigez l’éclairage, complétez les zones cachées, produisez les cartes et nettoyez les paupières et les lèvres. Assemblez des régions avec `character.blend_zones` et comparez le résultat aux photos avec `character.review`.
+- Pour traiter les photos UV hors ligne, passez `ai=false` à `character.delight_photo_uv`. Le traitement par IA demande toujours un modèle ComfyUI local.
+- Pondérez plusieurs vues dans un même calque Paint 3D. Les projets acceptent jusqu’à 8192 pixels par côté. Les outils de peau hors ligne traitent les textures rectangulaires jusqu’à 16384 pixels par côté.
+- `character.update_unreal_textures` prépare un script pour mettre à jour les textures existantes dans Unreal. Vérifiez les noms des ressources avant de l’exécuter et conservez une copie de votre travail.
+
+[Téléchargements et empreintes SHA-256](https://github.com/MrMybal/Shaderixel/releases/tag/v0.2.0)
+
 ## 0.1.0-alpha.20261222 · Essai sur pièces, textures de personnages et récupération
 
 - Dans Paint 3D, **Essai sur pièces** compare un matériau sur huit modèles au maximum, avec leurs UV et leur échelle. Vérifiez la taille d’une répétition et la densité de texels avant l’export.
