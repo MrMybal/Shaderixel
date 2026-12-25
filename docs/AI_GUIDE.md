@@ -12,7 +12,34 @@ On Linux, use an absolute Linux path and the native `ShaderixelCli` executable.
 Use `character.generate_iris` to replace the eyes on tile 1003. Pass the base
 pack as `source` and the iris pack as `eyes` to `character.export_cychar_textures`.
 Keep the resolution and UV layout identical. Only `character.delight_photo_uv`
-needs a local ComfyUI service and a compatible checkpoint.
+needs a local ComfyUI service and a compatible checkpoint. With `ai=false` it runs
+`character.flatten_light` and `character.fill_unseen` instead, without any service.
+
+## Character skin from photos, without an editor
+
+These functions run on the CPU with `ShaderixelCli --headless`, need no connection and
+give the same files twice. They work on float linear colors, up to 16384 px per side,
+rectangular textures included. Pass the same `mesh`, `mesh_up`, `unit_to_cm` and
+`origin` (the point between the eyes, cm) to every call: they place the eyes, the
+mouth and the cheeks. Usual order:
+
+1. `character.project_photos` with `views`, a `meshshade.photo_views.v1` file. Mask
+   hair, clothes and background per photo with `masks`. Read `gain` and `warning`.
+2. `character.flatten_light` with `color` and `confidence` from step 1.
+3. `character.fill_unseen` for the skin no photo shows.
+4. `character.derive_maps` for the relief and the gloss read in the color.
+5. `character.clean_openings` with `color`, `normal` and `gloss`: painted lashes, dark
+   line of the lips, and one skin for the closed lids.
+6. `character.review` with the photos and `light` (`lumiere.png` of step 2). Report
+   every entry of `checks` that is not `ok`, then look at `planche.png`.
+7. `character.update_unreal_textures` prepares the files and `Textures.py`. It never
+   starts Unreal: run the script in the editor or with `python Textures.py --project`.
+
+`character.blend_zones` composes a face from several people who share the same UVs:
+`base`, `donors` (`zone`, `folder`, `weight`) and `tone_from`. Give it cleaned skins and
+run `clean_openings` again on the result for its closed lids. A zone is a built-in name
+(`eyes`, `brows`, `nose`, `mouth`, `cheeks`, `forehead`, `ears`), a PNG painted on the
+UVs, or `{center, radius}`. Never write photos of people in a repository.
 
 ## Paint 3D in an open editor
 
@@ -60,7 +87,8 @@ For a new UV layout, inspect the target with `paint3d.analyze`, then use
 `paint3d.reproject` in a new directory. Check covered pixels, missRate and
 overlaps before passing the returned maps to `paint3d.import_maps`. Use
 `paint3d.projection` for linked triplanar textures or `paint3d.project_reference`
-for a visible-surface paint layer. Configure `paint3d.finish` and compare
+for a visible-surface paint layer. Give it `views` and `view` for the exact camera of
+an aligned photo, or `views` alone (or `photos`) to blend several of them in one layer. Configure `paint3d.finish` and compare
 `paint3d.preview` camera settings across views. Use `studio` for repeatable lighting. Raster previews accept
 `supersample` from 1 to 4 per axis. Path tracing supports coat, thin film, frost,
 single scattering, refraction and Beer-Lambert attenuation in closed geometry.

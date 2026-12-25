@@ -10,7 +10,7 @@ Les panneaux **Calques 3D → Cartes PBR et masques** et **Glace opaque** appell
 
 ### Cartes PBR et corrections
 
-1. Créez un projet avec `paint3d.new` et les UV d’origine. Pour cet import, utilisez un seul slot sans UDIM et une résolution de projet jusqu’à 4096 px. Les PNG 8 ou 16 bits, JPG, TGA et BMP d’une autre taille sont ramenés à cette résolution, ce que la réponse signale dans `notes`. Les canaux correspondants doivent être actifs.
+1. Créez un projet avec `paint3d.new` et les UV d’origine. Pour cet import, utilisez un seul slot sans UDIM et une résolution de projet jusqu’à 8192 px par côté. Le projet peut être rectangulaire (`aspect`). Les PNG 8 ou 16 bits, JPG, TGA et BMP d’une autre taille sont ramenés à cette résolution, ce que la réponse signale dans `notes`. Les canaux correspondants doivent être actifs.
 2. Lisez `paint3d.info` pour identifier les cartes `embedded`. `paint3d.import_maps` importe la couleur en sRGB et les données en linéaire. Les chemins absolus explicites priment sur les images embarquées. Les normales glTF sont OpenGL. Un fichier externe impose `normalConvention` parmi `DirectX` et `OpenGL`. La conversion vers DirectX inverse le vert une seule fois. La carte `height` est réservée au POM sans l’activer. Un fichier illisible annule la demande entière, sans écraser un import validé. Pour donner une nouvelle version d’une carte déjà liée, ajoutez `replace=true` : les calques restent et les corrections sont recalculées. Toute opération sur un document accepte `document`, l’identifiant `id` donné par `document.list`, pour travailler dans un onglet qui n’est pas affiché.
 3. Le calque de sources est verrouillé. Peignez au-dessus. Consultez les corrections dans `paint3d.info.masks`. Leur ordre est significatif. Chaque étape applique `saturate(rugosité + delta × masque)` en repartant de la source initiale. Un masque neutre ne change pas les données. Les réglages `low`, `high`, `invert`, `opacity` et `blur` modulent son poids. `paint3d.mask` accepte `add`, `update`, `move` avec un index à partir de zéro, et `delete`.
 4. Enregistrez avec `document.save` dans un nouveau fichier `.sx3d`. Les PNG utilisés pour les corrections sont embarqués. La matière exportée par `paint3d.export_unreal` contient les corrections déjà appliquées dans l’ORM. Le manifeste les liste dans `bakedCorrections`. Pour une autre topologie, commencez par `paint3d.reproject`.
@@ -49,6 +49,8 @@ if result["covered"] and not result["missed"] and not result["overlaps"]:
 ### Projections et finitions
 
 `paint3d.project_reference` prend une `image` PNG et un `mask` facultatif de même résolution. La visibilité est calculée par rayon dans une caméra perspective. Les paramètres `yaw`, `pitch` et `fov` sont en radians. La première surface visible reçoit les couleurs pondérées par l’alpha et le canal rouge du masque. Le résultat est un calque modifiable. Rejouez l’étape de recette pour changer la caméra.
+
+Pour une vraie photo, donnez plutôt `views`, le fichier de photos calées de MeshShade (`meshshade.photo_views.v1`), et `view`, le nom de la photo. La caméra exacte de la photo remplace `yaw`, `pitch`, `distance`, `fov` et `target`. Avec `views` seul, toutes les photos du fichier sont accordées en couleur et mélangées dans un seul calque. `photos` choisit lesquelles, avec `weight`, `mask`, `keep` et `minFacing` pour chacune. `unitToCm` vaut 100 pour un modèle en mètres et 1 pour un modèle en centimètres, `meshUp` vaut `z` si le modèle a Z vers le haut.
 
 `paint3d.projection` crée un matériau triplanaire depuis `baseColor`. Passez ensuite son identifiant `material` pour le modifier. Les cartes optionnelles sont `normal` DirectX, `height`, `ao`, `roughness` et `metallic`. Elles restent liées à leurs fichiers. Utilisez `scale` pour la fréquence en espace normalisé ou `periodCm` et `unitToCm` pour les dimensions physiques. `space=world` conserve l’origine du fichier. Une transformation d’instance externe se décrit avec `rotateX/Y/Z` en degrés et `xCm/yCm/zCm` en centimètres. Les masques UV restent liés au modèle.
 
@@ -230,6 +232,59 @@ La tolérance par défaut est nulle. `repairRoundoff=true` simule le bornage dan
 `paint3d.info.effectiveDiffusion` décrit le raster, le path tracing et les parents Unreal standards. `paint3d.ice` accepte `diffusionSource` avec `auto`, `ice` ou `finish`. Le mode automatique conserve la priorité historique de la finition si elle définit `scatter`. Sinon le raster et l’export utilisent le profil actif. `ice` impose sa profondeur, son intensité et sa teinte dans les trois modes. Le path tracing mesure le trajet dans la géométrie fermée. Il utilise la finition dans le mode automatique. Le raster et le parent masqué conservent le masque d’épaisseur de glace. `paint3d.preview` accepte les vues isolées 2 (rugosité), 17 (épaisseur linéaire entre zéro et `whiteCm`), 18 (givre), 19 (poids RVB de diffusion), 20 (damier UV). `faces` accepte les indices de triangles du projet. `islands=true` étend la sélection aux faces reliées par des arêtes indexées partagées. Le cadrage et la sélection sont temporaires.
 
 Après réouverture, `embedded` indique les cartes encore proposées par le slot GLB pour un nouvel import. Lisez `resources` pour vérifier la présence réelle des pixels dans les surfaces ou dans les PNG du document. `sources` conserve la provenance. Un compagnon manquant peut empêcher de refaire la cuisson sans bloquer la lecture du masque déjà stocké.
+
+## Peau d’un personnage à partir de photos
+
+Ces fonctions marchent sans fenêtre, sans carte graphique et sans connexion. Le JSON passe par l’entrée standard :
+
+```powershell
+Get-Content demande.json -Raw | .\ShaderixelCli.exe --headless invoke character.project_photos -
+```
+
+`--headless describe character.project_photos` affiche les paramètres. Chaque appel écrit dans un nouveau dossier (`output`) et n’écrase rien. Deux appels identiques donnent les mêmes fichiers. Les textures peuvent être rectangulaires, jusqu’à 16384 px par côté.
+
+Quatre réglages décrivent le modèle. Donnez les mêmes à chaque étape : `mesh`, `mesh_up` (`y` ou `z`), `unit_to_cm` (100 par défaut en glTF et FBX, 1 en OBJ) et `origin`, le point entre les yeux en centimètres. `origin` permet de trouver les yeux, la bouche et les joues sans dessiner de masque.
+
+| Étape | Fonction | Ce qu’elle écrit |
+| --- | --- | --- |
+| 1. Projeter les photos | `project_photos` | `couleur.png`, `confiance.png` (ce que les photos montrent), `source.png` (quelle photo sert où) |
+| 2. Retirer la lumière | `flatten_light` | `couleur.png`, `lumiere.png` |
+| 3. Remplir ce qu’aucune photo ne montre | `fill_unseen` | `couleur.png`, `confiance.png`, `origine.png` |
+| 4. Lire le relief et la brillance | `derive_maps` | `relief.png` (DirectX), `brillance.png` |
+| 5. Nettoyer les yeux et la bouche | `clean_openings` | `couleur.png`, `relief.png`, `brillance.png`, `oeil_ferme.png` |
+| 6. Contrôler | `review` | `planche.png`, et dans `report.json` chaque mesure avec sa limite |
+| 7. Remplacer les textures d’un projet Unreal | `update_unreal_textures` | `textures/`, `Textures.py` |
+
+```json
+{"mesh":"D:/Visage/tete.obj","mesh_up":"z","origin":[0,0,0],"views":"D:/Visage/photos.json",
+ "masks":{"face":"D:/Visage/cheveux_face.png"},"width":4096,"height":4096,"output":"D:/Visage/1_projection"}
+```
+
+- `masks` est blanc là où une photo ne montre pas de peau : cheveux, vêtements, bijoux, fond. Un `gain` signalé dans le rapport indique presque toujours un masque oublié ou un calage faux.
+- `delight_photo_uv` accepte `ai=false`. Il enchaîne alors les étapes 2 et 3 sans ComfyUI.
+- `clean_openings` ne change rien à plus de `reach_cm` (0,5 cm par défaut) d’un œil ouvert. Augmentez cette valeur si de longs cils restent visibles.
+
+### Composer un visage avec plusieurs personnes
+
+`blend_zones` demande des têtes qui partagent les mêmes UV. La teinte vient d’une seule personne pour tout le visage (`tone_from`, la base par défaut). Le détail de chaque zone vient de son donneur.
+
+```json
+{"mesh":"D:/Visages/tete.obj","mesh_up":"z","origin":[0,0,0],"base":"D:/Visages/A/5_propre",
+ "donors":[{"zone":"nose","folder":"D:/Visages/B/5_propre","weight":1}],"tone_from":"D:/Visages/A/5_propre","output":"D:/Visages/A_nez_B"}
+```
+
+Une zone est un nom (`eyes`, `brows`, `nose`, `mouth`, `cheeks`, `forehead`, `ears`), un PNG peint sur les UV ou `{center, radius}`. Pour reprendre une zone de MeshShade, exportez son masque en PNG sur les UV. Les sourcils, la barbe et les grains de beauté ne sont jamais coupés en deux. Relancez ensuite `clean_openings` sur le résultat pour obtenir ses paupières fermées.
+
+### Mettre à jour les textures d’un projet Unreal
+
+Le fichier `names` dit quelle carte remplace quelle texture :
+
+```json
+{"schema":"shaderixel.unreal_textures.v1","folder":"/Game/Peau",
+ "maps":{"color":{"asset":"T_Photo","srgb":true},"normal":{"asset":"T_Pores","srgb":false}}}
+```
+
+La fonction prépare le dossier et ne lance jamais Unreal. Dans l’éditeur ouvert, tapez `py "D:/Sortie/Textures.py"`. Sans fenêtre et sans carte graphique, lancez `python Textures.py --project D:/Jeu/Jeu.uproject`. Le script contrôle toutes les textures avant d’en changer une, garde les anciens fichiers dans `avant/`, conserve noms, liens et réglages, puis vérifie le résultat. `--revert` remet l’état précédent.
 
 ## Chat intégré
 
