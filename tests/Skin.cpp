@@ -61,10 +61,94 @@ void Project() {
     const auto none = ProjectPhotos(b.surface, set, photos, {});
     Check(std::ranges::all_of(none.confidence.v, [](float v) { return v == 0; }), "masked photos paint nothing");
 }
+
+void Flatten() {
+    // A grey ball lit from one side turns grey again.
+    {
+        const auto folder = std::filesystem::temp_directory_path() / "shaderixel-peau-boule";
+        std::filesystem::create_directories(folder);
+        std::ofstream out(folder / "boule.obj");
+        constexpr int n = 160;
+        for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) {
+            const float a = (float(i) / n - .5f) * 2 * kPi, b = (.5f - float(j) / n) * 3.f;
+            const float3 p{std::sin(a) * std::cos(b), std::cos(a) * std::cos(b), std::sin(b)};
+            out << "v " << 9 * p.x << ' ' << 9 * p.y << ' ' << 9 * p.z << "\nvt " << float(i) / n << ' ' << 1 - float(j) / n << "\nvn " << p.x << ' ' << p.y << ' ' << p.z << '\n';
+        }
+        for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) {
+            const int a = j * (n + 1) + i + 1, b = a + 1, c = a + n + 1, d = c + 1;
+            out << "f " << a << '/' << a << '/' << a << ' ' << c << '/' << c << '/' << c << ' ' << b << '/' << b << '/' << b << "\nf "
+                << b << '/' << b << '/' << b << ' ' << c << '/' << c << '/' << c << ' ' << d << '/' << d << '/' << d << '\n';
+        }
+        out.close();
+        auto o = Bench::Options(1024, 512);
+        o.face = false;
+        const Surface ball(PathUtf8(folder / "boule.obj"), o);
+        Image lit(1024, 512, 3), seen(1024, 512, 1);
+        for (size_t i = 0; i < ball.tri.size(); ++i) if (ball.Has(i)) {
+            const float3 d = ball.Normal(i);
+            if (d.y < .25f) continue;
+            seen.v[i] = 1;
+            const float light = .5f * (.62f + .38f * Dot(d, Normalize({.8f, .5f, .33f})));
+            std::fill_n(lit.At(i), 3, light);
+        }
+        const auto flat = FlattenShape(ball, lit, seen, {});
+        std::vector<float> values;
+        for (size_t i = 0; i < seen.v.size(); ++i) if (seen.v[i] > 0) values.push_back(flat.color.At(i)[1]);
+        const double low = Quantile(values, .01), middle = Median(values), high = Quantile(values, .99);
+        std::printf("ball: %.2f%% to %+.2f%% around its grey\n", 100 * (low / middle - 1), 100 * (high / middle - 1));
+        Check(low > middle * .97 && high < middle * 1.03, "a grey ball lit from the side is grey again within 3%");
+        std::error_code ec;
+        std::filesystem::remove_all(folder, ec);
+    }
+    // The same settings on a light and on a very dark skin.
+    Bench b("lumiere");
+    const auto& s = b.surface;
+    double left[2] = {};
+    for (int dark = 0; dark < 2; ++dark) {
+        Skin skin;
+        if (dark) skin.tone = {.085f, .036f, .019f};
+        auto looks = kEven;
+        for (auto& l : looks) l.light = Normalize({.75f, .5f, .43f}) * .75f;
+        const auto set = Photograph(s, skin, b.folder / (dark ? "foncee" : "claire"), looks);
+        auto photos = Inputs(set);
+        const auto seen = ProjectPhotos(s, set, photos, {});
+        LightOptions options;
+        for (const char* name : {"eyes", "brows", "nose", "mouth"}) options.features.push_back(FaceZone(s, name));
+        options.reference = {FaceZone(s, "cheeks")};
+        const auto flat = FlattenShape(s, seen.color, seen.confidence, options);
+        const auto truth = Truth(s, skin);
+        const double before = flat.report["correlation_before"].Num(), after = flat.report["correlation_after"].Num();
+        // Contrast of a mole against the skin around it.
+        auto contrast = [&](const Image& image, float3 at) {
+            double in = 0, ni = 0, out = 0, no = 0;
+            for (size_t i = 0; i < s.tri.size(); ++i) {
+                if (!s.Has(i)) continue;
+                const float3 p = s.Position(i);
+                if (p.y < -4) continue;
+                const float r = std::hypot(p.x - at.x, p.z - at.z);
+                if (r < .1f) { in += Luma(image.At(i)); ++ni; } else if (r > .7f && r < 1.1f) { out += Luma(image.At(i)); ++no; }
+            }
+            return 1 - (in / ni) / (out / no);
+        };
+        double worst = 0;
+        for (const float3 m : {float3{-4.4f, 0, -2.6f}, float3{1.2f, 0, 5.f}}) worst = std::max(worst, std::abs(contrast(flat.color, m) / contrast(truth, m) - 1));
+        // What is left of the light itself, against the skin the photos were made from.
+        std::vector<float> ratio;
+        for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i) && seen.confidence.v[i] > .95f) ratio.push_back(std::log(Luma(flat.color.At(i)) / Luma(truth.At(i))));
+        const double spread = Quantile(ratio, .95) - Quantile(ratio, .05);
+        left[dark] = after;
+        std::printf("%s skin: correlation %.2f -> %.3f, light left %.3f, mole contrast off by %.1f%%, %.0f%% of the skin used\n",
+                    dark ? "dark" : "light", before, after, spread, 100 * worst, 100 * flat.report["skin_used_share"].Num());
+        Check(before > .5 && after < .1, "the light no longer follows the shape");
+        Check(worst < .1, "moles keep their contrast");
+        Check(flat.report["skin_used_share"].Num() > .95, "the thresholds keep the skin whatever its tone");
+    }
+    Check(std::abs(left[0] - left[1]) < .02, "as good on a dark skin as on a light one");
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}};
+    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}};
     bool any = false;
     for (const auto& [name, run] : parts) if (argc < 2 || !std::strcmp(argv[1], name)) {
         any = true;

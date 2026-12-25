@@ -1,10 +1,12 @@
 #include "ai/CharacterSkin.h"
 
+#include "ai/CharacterPhoto.h"
 #include "skin/Skin.h"
 #include "ui/AiSchema.h"
 
 #include <chrono>
 #include <fstream>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 
@@ -157,6 +159,95 @@ Json RunProject(const Json& args, const fs::path& folder) {
     return result.report;
 }
 
+// ---- Tools working on a texture already made
+struct Skin {
+    Image color, confidence;
+    std::unique_ptr<Surface> surface;
+};
+
+// The color gives the size. Without a confidence image, every painted texel counts as seen.
+Skin OpenSkin(const Json& args, const PhotoViews* views = nullptr) {
+    Skin skin;
+    skin.color = Read(args["color"].S(), {});
+    NeedMemory(double(skin.color.w) * skin.color.h * 120);
+    if (args["mesh"].S().empty()) throw std::runtime_error("mesh requis : le calcul suit la forme du modèle");
+    skin.surface = std::make_unique<Surface>(OpenSurface(args, views, skin.color.w, skin.color.h));
+    auto& conf = skin.confidence;
+    if (args.Has("confidence")) {
+        conf = Read(args["confidence"].S(), {false, 1});
+        conf = Resize(conf, skin.color.w, skin.color.h);
+        for (size_t i = 0; i < conf.v.size(); ++i) if (!skin.surface->Has(i)) conf.v[i] = 0;
+    } else {
+        conf = Image(skin.color.w, skin.color.h, 1);
+        for (size_t i = 0; i < conf.v.size(); ++i)
+            conf.v[i] = skin.surface->Has(i) && skin.color.At(i)[0] + skin.color.At(i)[1] + skin.color.At(i)[2] > 0;
+    }
+    return skin;
+}
+
+// "mouth", "C:/mask.png" or {"center":[x,y,z],"radius":[a,b,c]} in centimetres, one of them or a list.
+std::vector<Zone> Zones(const Json& value, const Surface& surface, std::initializer_list<const char*> defaults) {
+    std::vector<Zone> out;
+    auto add = [&](const Json& z) {
+        if (z.IsObject()) {
+            Zone zone;
+            const auto &c = z["center"], &r = z["radius"];
+            if (!c.IsArray() || c.Size() != 3) throw std::runtime_error("center attend trois nombres, en cm depuis le point entre les yeux");
+            zone.center = {c.At(0).F(), c.At(1).F(), c.At(2).F()};
+            zone.radius = r.IsArray() && r.Size() == 3 ? float3{r.At(0).F(), r.At(1).F(), r.At(2).F()} : float3{r.F(), r.F(), r.F()};
+            if (!(zone.radius.x > 0 && zone.radius.y > 0 && zone.radius.z > 0)) throw std::runtime_error("radius attend un ou trois nombres positifs, en cm");
+            zone.mirrored = z["mirrored"].B();
+            out.push_back(std::move(zone));
+        } else if (const auto name = z.S(); name.find('.') != std::string::npos) {
+            Zone zone;
+            zone.name = name;
+            zone.mask = Read(name, {false, 1});
+            out.push_back(std::move(zone));
+        } else out.push_back(FaceZone(surface, name));
+    };
+    if (value.IsNull()) { if (surface.face) for (const char* name : defaults) out.push_back(FaceZone(surface, name)); }
+    else if (value.IsArray()) for (size_t i = 0; i < value.Size(); ++i) add(value.At(i));
+    else add(value);
+    return out;
+}
+
+Json ZoneField(const char* description) {
+    Json any = Json::Object();
+    any["description"] = std::string(description) + ". A name (eyes, brows, nose, mouth, cheeks, forehead, ears; needs origin), a PNG painted on the UVs, "
+        "or {center, radius, mirrored} in cm from the point between the eyes; several in an array";
+    return any;
+}
+
+Json RunFlatten(const Json& args, const fs::path& folder) {
+    Json report;
+    if (args["method"].S("shape") == "grid") {
+        // The light field of delight_photo_uv alone: 8 bits, square, no model needed.
+        const Image color = Read(args["color"].S(), {});
+        if (color.w != color.h) throw std::runtime_error("La méthode grid attend une texture carrée");
+        Image seen = args.Has("confidence") ? Resize(Read(args["confidence"].S(), {false, 1}), color.w, color.h) : Image(color.w, color.h, 1, 1);
+        const Image flat = FlattenGrid(color, seen);
+        Saver save{folder, 8};
+        save("color", "couleur.png", flat, true);
+        report["files"] = save.Finish();
+        report["method"] = "grid";
+        return report;
+    }
+    auto skin = OpenSkin(args);
+    LightOptions options;
+    options.strength = args["strength"].F(1);
+    options.features = Zones(args["features"], *skin.surface, {"eyes", "brows", "nose", "mouth"});
+    options.reference = Zones(args["reference_zone"], *skin.surface, {"cheeks"});
+    auto result = FlattenShape(*skin.surface, skin.color, skin.confidence, options);
+    report = result.report;
+    for (float& v : result.light.v) v *= .5f;  // 0.5 is an unchanged texel
+    Saver save{folder, args["bits"].I(16)};
+    save("color", "couleur.png", result.color, true);
+    save("light", "lumiere.png", result.light, false);
+    report["files"] = save.Finish();
+    report["method"] = "shape";
+    return report;
+}
+
 const std::vector<Entry>& Entries() {
     static const auto list = [] {
         std::vector<Entry> all;
@@ -170,6 +261,15 @@ const std::vector<Entry>& Entries() {
                    {"view_weight", Json()}, {"min_facing", Json()},
                    {"depth_tolerance_cm", Range("number", .001, 5)}, {"edge_px", Range("number", 0, 200)}}, {"mesh", "views"}),
             {"mesh", "views"}}, RunProject});
+        const auto color = T("string", "Skin texture, PNG 8 or 16 bits");
+        const auto confidence = T("string", "What the photos really show, white where sure. Default: every painted texel");
+        all.push_back({{"shaderixel.character.flatten_light",
+            "Take the light of the photos out of a skin texture, without AI. shape follows the directions of the model and keeps moles and redness; "
+            "grid is the coarse field of delight_photo_uv alone. Writes couleur.png, lumiere.png and report.json",
+            Build({{"color", color}, {"confidence", confidence}, {"method", Enum({"shape", "grid"})}, {"strength", Range("number", 0, 1)},
+                   {"features", ZoneField("Parts left almost alone (default: eyes, brows, nose, mouth)")},
+                   {"reference_zone", ZoneField("Where the normal tone is measured (default: cheeks)")}}, {"color"}),
+            {"color", "confidence", "mesh"}}, RunFlatten});
         for (auto& e : all) for (const char* key : {"view_weight", "min_facing"})
             if (e.operation.schema["properties"].Has(key)) {
                 Json any = Json::Object();

@@ -17,7 +17,7 @@ prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
 PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
-PHOTOS = {'project_photos'}
+PHOTOS = {'project_photos', 'flatten_light'}
 assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
 assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
@@ -155,6 +155,27 @@ def skin_test(root):
     call('project_photos', root / 'refus', reject='vue inconnue', **model, **views, view_weight=dict(dos=1))
     call('project_photos', root / 'refus', reject='hors limites', **model, **views, min_facing=2)
     call('project_photos', root / 'refus', reject='sort entièrement', **model, **views, unit_to_cm=.0001)
+
+    # A shaded ball: both methods run offline, the one following the shape gives the grey back.
+    lit = Image.new('RGB', (256, 256))
+    for x in range(256):
+        a = (((x + .5) / 256) - .5) * 6.2831853
+        for y in range(256):
+            b = (.5 - (y + .5) / 256) * 3
+            light = .5 * (.7 + .3 * (.8 * math.sin(a) * math.cos(b) + .6 * math.cos(a) * math.cos(b)))
+            lit.putpixel((x, y), (round(255 * light ** (1 / 2.2)),) * 3)
+    lit.save(root / 'ombre.png')
+    spread = lambda im: max(v for v in band(im)) - min(v for v in band(im))
+    band = lambda im: [im.convert('RGB').getpixel((x, 128))[1] for x in range(8, 248, 8)]
+    report = call('flatten_light', root / 'plat', color=root / 'ombre.png', bits=8, **model)
+    assert report['method'] == 'shape' and report['correlation_after'] < .3 < .8 < report['correlation_before']
+    with Image.open(root / 'plat/couleur.png') as flat:
+        assert spread(flat) < 16 < 60 < spread(lit)
+    assert call('flatten_light', root / 'grille', color=root / 'ombre.png', method='grid')['method'] == 'grid'
+    with Image.open(root / 'grille/couleur.png') as flat:
+        assert flat.size == (256, 256) and spread(flat) < spread(lit)
+    call('flatten_light', root / 'refus', reject='mesh', color=root / 'ombre.png')
+    call('flatten_light', root / 'refus', reject='Zone inconnue', color=root / 'ombre.png', origin=[0, 0, 0], features=['genou'], **model)
 
 
 def photo_test(root):

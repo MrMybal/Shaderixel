@@ -84,6 +84,19 @@ void Append(void* context, void* data, int n) {
 }
 } // namespace
 
+skin::Image FlattenGrid(const skin::Image& color, const skin::Image& visible) {
+    Photo photo;
+    photo.size=color.w;
+    photo.rgb.resize(color.v.size());
+    for (size_t i=0;i<color.v.size();++i) photo.rgb[i]=u8(std::clamp(LinearToSrgb(color.v[i])*255.f+.5f,0.f,255.f));
+    Bytes seen(visible.v.size());
+    for (size_t i=0;i<seen.size();++i) seen[i]=u8(std::clamp(visible.v[i]*255.f+.5f,0.f,255.f));
+    FlattenLight(photo,seen);
+    skin::Image out(color.w,color.h,3);
+    for (size_t i=0;i<out.v.size();++i) out.v[i]=SrgbToLinear(photo.rgb[i]/255.f);
+    return out;
+}
+
 Photo Delight(const Json& args, const std::string& service) {
     comfy::Job job;
     job.endpoint=args["endpoint"].S(job.endpoint);
