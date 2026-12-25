@@ -426,7 +426,7 @@ Json RunUnreal(const Json& args, const fs::path& folder) {
     };
     std::string root = names["folder"].S();
     while (root.size() > 1 && root.back() == '/') root.pop_back();
-    if (!plain(root, true) || root[0] != '/' || root.size() < 2 || root.find("//") != std::string::npos) throw std::runtime_error("folder doit être un dossier Unreal, comme /Game/Personnages/Hana");
+    if (!plain(root, true) || root[0] != '/' || root.size() < 2 || root.find("//") != std::string::npos) throw std::runtime_error("folder doit être un dossier Unreal, comme /Game/Personnages/Ada");
     if (!args["maps"].IsObject() || !args["maps"].Size()) throw std::runtime_error("maps attend un PNG par carte du fichier de noms");
     Json request = Json::Object(), files = Json::Object(), untouched = Json::Array();
     request["folder"] = root;
