@@ -184,15 +184,40 @@ LightResult FlattenShape(const Surface& s, const Image& color, const Image& conf
         return WeightedBlur(v, inside, .09f * px);
     };
     const Image again = follow(divided(shade), -.2f, .2f, .5);
+    Parallel(count, 1 << 14, [&](size_t a, size_t b) { for (size_t i = a; i < b; ++i) shade.v[i] += again.v[i]; });
+    // Shadows are warmer than lit skin and reflections paler. How much, per unit of light, is the same all over a photo.
+    const Image tint = WeightedBlur(color, inside, .09f * px);
+    std::array<float, 3> hue{};
+    for (int c = 0; c < 3; ++c) {
+        std::vector<double> trust(skin.texels.size(), 1);
+        std::array<double, 2> line{};
+        for (int turn = 0; turn < 8; ++turn) {
+            auto value = [&](u32 i) { return double(Log(tint.At(i)[c]) - Log(Luma(tint.At(i)))); };
+            line = Fit<2>(skin.texels.size(), [&](size_t k, std::array<double, 2>& x, double& y, double& w) {
+                x = {1, shade.v[skin.texels[k]]};
+                y = value(skin.texels[k]);
+                w = trust[k];
+            });
+            for (size_t k = 0; k < trust.size(); ++k) {
+                const double e = (value(skin.texels[k]) - line[0] - line[1] * shade.v[skin.texels[k]]) / .08;
+                trust[k] = 1 / (1 + e * e);
+            }
+        }
+        hue[c] = std::clamp(float(line[1]), -.6f, .6f);
+    }
     LightResult out;
     out.color = color;
     out.light = Image(s.w, s.h, 1, 1);
     Parallel(count, 1 << 14, [&](size_t a, size_t b) {
         for (size_t i = a; i < b; ++i) {
-            shade.v[i] = (shade.v[i] + again.v[i]) * o.strength;
+            shade.v[i] *= o.strength;
             if (!s.Has(i)) continue;
             out.light.v[i] = std::exp(shade.v[i]);
-            for (int c = 0; c < 3; ++c) out.color.At(i)[c] = color.At(i)[c] / out.light.v[i];
+            float* rgb = out.color.At(i);
+            const float before = Luma(rgb);
+            for (int c = 0; c < 3; ++c) rgb[c] *= std::exp(-hue[c] * std::clamp(shade.v[i], -.45f, .35f));
+            const float level = before / std::max(Luma(rgb), 1e-6f) / out.light.v[i];
+            for (int c = 0; c < 3; ++c) rgb[c] *= level;
         }
     });
     const Image after = divided(shade);
@@ -201,6 +226,7 @@ LightResult FlattenShape(const Surface& s, const Image& color, const Image& conf
     out.report["skin_used_share"] = skin.used;
     out.report["reference_luminance"] = std::exp(skin.tone);
     for (double v : numbers) out.report["light"].Push(v);
+    for (float v : hue) out.report["light_tint"].Push(v);
     std::vector<float> range;
     for (u32 i : skin.texels) range.push_back(std::log(out.light.v[i]));
     out.report["correction_log"]["p5"] = Quantile(range, .05);

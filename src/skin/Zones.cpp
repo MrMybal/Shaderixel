@@ -21,7 +21,7 @@ Zone FaceZone(const Surface& s, const std::string& name) {
         }
         z.center.y = front;
         z.radius.y = -7;  // negative: a plain limit behind the center
-        if (name == "ears") { z.center = {side - .4f, front - 10.5f, -1.7f}; z.radius = {1.9f, 3.6f, 4.2f}; }
+        if (name == "ears") { z.center = {side - .4f, front - 9, -2.4f}; z.radius = {2.6f, 5, 5}; }
         return z;
     }
     throw std::runtime_error("Zone inconnue : " + name + " (eyes, brows, nose, mouth, cheeks, forehead, ears)");
