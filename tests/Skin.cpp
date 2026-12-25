@@ -13,12 +13,12 @@ void Check(bool ok, const char* label) { if (!ok) { std::fprintf(stderr, "FAIL %
 struct Bench {
     std::filesystem::path folder;
     Surface surface;
-    explicit Bench(const char* name, int w = 1024, int h = 1024) : folder(Prepare(name)), surface(PathUtf8(folder / Utf8Path("tête.obj")), Options(w, h)) {}
+    explicit Bench(const char* name, int w = 1024, int h = 1024, bool closed = false) : folder(Prepare(name, closed)), surface(PathUtf8(folder / Utf8Path("tête.obj")), Options(w, h)) {}
     ~Bench() { std::error_code ec; std::filesystem::remove_all(folder, ec); }
-    static std::filesystem::path Prepare(const char* name) {
+    static std::filesystem::path Prepare(const char* name, bool closed) {
         auto folder = std::filesystem::temp_directory_path() / Utf8Path(std::string("shaderixel-peau-") + name);
         std::filesystem::create_directories(folder);
-        WriteHead(folder / Utf8Path("tête.obj"));
+        WriteHead(folder / Utf8Path("tête.obj"), closed);
         return folder;
     }
     static SurfaceOptions Options(int w, int h) { SurfaceOptions o; o.unitToCm = 1; o.zUp = true; o.face = true; o.w = w; o.h = h; return o; }
@@ -230,10 +230,83 @@ void Control() {
     for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i) && s.Position(i).x > 3.4f) { copied.At(i)[0] = 0; copied.At(i)[1] = 1; }
     Check(review(mole, "a skin with a mole copied to the other side", &copied).find("doubled_spots") != std::string::npos, "a doubled mole is seen");
 }
+
+void CheckOpenings(const std::vector<sx::skin::Opening>& found, const char* how, size_t count) {
+    Check(found.size() == count, "every opening is found");
+    for (const auto& o : found) {
+        std::printf("openings: %s by %s at %.2f %.2f %.2f, %.2f x %.2f cm\n", o.name.c_str(), o.found.c_str(), o.center.x, o.center.y, o.center.z, o.size.x, o.size.z);
+        const bool mouth = o.name == "mouth";
+        const float3 at = mouth ? float3{0, 0, -6.9f} : float3{o.name == "eye_left" ? 3.2f : -3.2f, 0, .1f};
+        Check(o.found == how && std::abs(o.center.x - at.x) < .15f && std::abs(o.center.z - at.z) < .15f, "an opening stands where the model opens");
+        Check(std::abs(o.size.x - (mouth ? 4.8f : 2.9f)) < .3f, "an opening has the width of the hole");
+    }
+}
+
+void Maps() {
+    Bench b("relief", 2048, 2048);
+    const auto& s = b.surface;
+    const auto openings = FindOpenings(s, true, true);
+    CheckOpenings(openings, "edges", 3);
+    {
+        Bench closed("ferme", 1024, 1024, true);
+        const auto eyes = FindOpenings(closed.surface, true, true);
+        CheckOpenings(eyes, "cap", 2);
+        for (const auto& o : eyes) Check(o.inside.size() > 500, "the texels of a closing polygon are known");
+        // The mouth of this head is not modelled: it can be painted.
+        Image mouth(512, 512, 1);
+        for (int y = 0; y < 512; ++y) for (int x = 0; x < 512; ++x) {
+            const size_t i = size_t(y * 2 + 1) * 1024 + x * 2 + 1;
+            if (closed.surface.Has(i)) { const float3 p = closed.surface.Position(i); mouth.v[size_t(y) * 512 + x] = p.y > -5 && std::abs(p.x) < 2.4f && std::abs(p.z + 6.9f) < .2f; }
+        }
+        CheckOpenings(FindOpenings(closed.surface, false, true, {}, mouth), "painted", 1);
+    }
+    Skin skin;
+    skin.lashes = true;
+    for (const float3 tone : {float3{.46f, .25f, .17f}, float3{.075f, .034f, .021f}}) {
+        skin.tone = tone;
+        skin.tinted = tone.x < .1f;
+        const Image color = Truth(s, skin), seen(s.w, s.h, 1, 1);
+        MapsOptions options;
+        options.reference = {FaceZone(s, "cheeks")};
+        options.openings = openings;
+        const auto maps = DeriveMaps(s, color, seen, options);
+        double cheek = 0, lid = 0, lips = 0, plain = 0, mole = 0, thin = 0, lit = 0, wrong = 0;
+        size_t cheeks = 0, lids = 0, lipCount = 0, plains = 0;
+        for (size_t i = 0; i < s.tri.size(); ++i) if (s.Has(i)) {
+            const float3 p = s.Position(i);
+            const float *n = maps.normal.At(i), *g = maps.gloss.At(i);
+            thin = std::max(thin, double(g[3]));
+            if (p.y < -5) continue;
+            const float slope = std::hypot(n[0] - .5f, n[1] - .5f), x = std::abs(p.x);
+            const float ex = (x - 3.2f) / 1.45f, ez = (p.z - .1f) / .6f, r = std::sqrt(ex * ex + ez * ez);
+            if (x > 4 && x < 6 && p.z > -5 && p.z < -2.8f) { cheek += slope; ++cheeks; plain = std::max(plain, double(g[1])); }
+            if (r < 1.7f && p.z > .2f) { lid += slope; ++lids; }
+            if (x < 1.5f && std::abs(p.z + 6.9f) > .3f && std::abs(p.z + 6.9f) < .6f) { lips += g[1]; ++lipCount; }
+            if ((p.x - 3.6f) * (p.x - 3.6f) + (p.z + 4.2f) * (p.z + 4.2f) < .02f) mole = std::max(mole, 1.0 - g[0]);
+            // The normal leans away from the brighter side, on both axes: DirectX.
+            if (p.z < -3 && p.z > -5 && x > 4 && x < 5) {
+                const int y = int(i / s.w), at = int(i % s.w);
+                auto light = [&](int u, int v) { return Luma(color.At(size_t(y + v) * s.w + at + u)); };
+                const float gx = light(2, 0) - light(-2, 0), gy = light(0, 2) - light(0, -2);
+                lit += -(n[0] - .5f) * gx - (n[1] - .5f) * gy; wrong += (n[0] - .5f) * gx > 0 ? std::abs((n[0] - .5f) * gx) : 0;
+                ++plains;
+            }
+        }
+        std::printf("relief: slope %.4f on the cheeks, %.4f under the lashes; lips %.2f, cheek %.2f, mole %.2f, thin %.2f, tint slope %.2f\n",
+                    cheek / cheeks, lid / lids, lips / lipCount, plain, mole, thin, maps.report["pore_tint_slope"].Num());
+        Check(cheek / cheeks > .004 && lid / lids < .35 * cheek / cheeks, "pores are engraved, lashes are not");
+        Check(lit > 0 && wrong < .25 * lit, "the relief follows the light parts, y down");
+        Check(lips / lipCount > .85 && plain < .02, "lips alone in the green channel");
+        Check(mole < .03 && thin < .1, "a mole is no hole and a plain head has no thin ear");
+        Check(skin.tinted == (maps.report["pore_tint_slope"].Num() < -.6), "the tint of the pores is measured");
+        const auto again = DeriveMaps(s, color, seen, options);
+        Check(again.normal.v == maps.normal.v && again.gloss.v == maps.gloss.v, "same maps twice");
+    }
+}
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}, {"review", Control}};
+    const std::pair<const char*, std::function<void()>> parts[] = {{"project", Project}, {"flatten", Flatten}, {"fill", Fill}, {"review", Control}, {"maps", Maps}};
     bool any = false;
     for (const auto& [name, run] : parts) if (argc < 2 || !std::strcmp(argv[1], name)) {
         any = true;

@@ -100,4 +100,31 @@ struct ReviewResult {
 };
 ReviewResult Review(const Surface& surface, const PhotoViews& set, const std::vector<PhotoInput>& photos, const ReviewInput& input);
 
+// ---- Openings of the face
+struct Opening {
+    std::string name;            // "eye_right", "eye_left" (sides of the subject), "mouth"
+    std::string found;           // "edges" of the mesh, "cap" of large triangles, "contact" of closed lips, "painted"
+    float3 center{}, size{};     // of the rim, cm
+    std::vector<float3> rim;
+    std::vector<u32> inside;     // texels behind the rim, when the mesh goes on there
+};
+// Found on the shape. A mask painted on the UVs, white inside the opening, replaces the search.
+std::vector<Opening> FindOpenings(const Surface& surface, bool eyes, bool mouth, const Image& eyeMask = {}, const Image& mouthMask = {});
+// Centimetres to the rim, negative inside, never more than reach.
+Image RimDistance(const Surface& surface, const Opening& opening, float reach);
+Json Describe(const std::vector<Opening>& openings);
+
+// ---- Relief and gloss
+struct MapsOptions {
+    float relief = 1, roughness = .47f;
+    std::vector<Zone> reference;     // plain skin
+    std::vector<Opening> openings;
+};
+struct MapsResult {
+    Image normal;  // tangent space, DirectX
+    Image gloss;   // red: 1 open, 0 hollow; green: lips; blue: roughness; alpha: thin ears
+    Json report;
+};
+MapsResult DeriveMaps(const Surface& surface, const Image& color, const Image& confidence, const MapsOptions& options);
+
 }  // namespace sx::skin

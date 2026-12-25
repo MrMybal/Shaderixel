@@ -298,6 +298,30 @@ Json RunReview(const Json& args, const fs::path& folder) {
     return result.report;
 }
 
+// Eyes and mouth, from the shape or from the masks of opening_masks.
+std::vector<Opening> Openings(const Json& args, const Surface& surface, bool eyes, bool mouth) {
+    const auto& painted = args["opening_masks"];
+    auto mask = [&](const char* name) { return painted.IsObject() && painted.Has(name) ? Read(painted[name].S(), {false, 1}) : Image(); };
+    const Image a = mask("eyes"), b = mask("mouth");
+    return FindOpenings(surface, eyes, mouth, a, b);
+}
+
+Json RunMaps(const Json& args, const fs::path& folder) {
+    const auto skin = OpenSkin(args);
+    MapsOptions options;
+    options.relief = args["relief"].F(1);
+    options.roughness = args["roughness"].F(.47f);
+    options.reference = Zones(args["reference_zone"], *skin.surface, {"cheeks"});
+    const bool painted = args.Has("opening_masks");
+    if (skin.surface->face || painted) options.openings = Openings(args, *skin.surface, skin.surface->face || args["opening_masks"].Has("eyes"), skin.surface->face || args["opening_masks"].Has("mouth"));
+    auto result = DeriveMaps(*skin.surface, skin.color, skin.confidence, options);
+    Saver save{folder, args["bits"].I(8)};
+    save("normal", "relief.png", result.normal, false);
+    save("gloss", "brillance.png", result.gloss, false);
+    result.report["files"] = save.Finish();
+    return result.report;
+}
+
 const std::vector<Entry>& Entries() {
     static const auto list = [] {
         std::vector<Entry> all;
@@ -338,6 +362,13 @@ const std::vector<Entry>& Entries() {
                    {"light", T("string", "lumiere.png of flatten_light, to compare a flattened skin with the photos as they were lit")},
                    {"origin_mask", T("string", "origine.png of fill_unseen")}}, {"color", "mesh", "views"}),
             {"color", "confidence", "mesh", "views", "light", "origin_mask"}}, RunReview});
+        const auto openings = T("object", "PNG painted on the UVs, white inside the openings: {eyes, mouth}. Default: found on the shape of the model");
+        all.push_back({{"shaderixel.character.derive_maps",
+            "Read the relief (pores and fine wrinkles, tangent normal, DirectX) and the gloss (red hollows, green lips, blue roughness, alpha thin ears) in a skin color. "
+            "Hairs, brows and moles are not engraved; the unseen skin is softer. Writes relief.png, brillance.png and report.json",
+            Build({{"color", color}, {"confidence", confidence}, {"relief", Range("number", 0, 4)}, {"roughness", Range("number", .05, 1)},
+                   {"reference_zone", ZoneField("Plain skin the rest is compared with (default: cheeks)")}, {"opening_masks", openings}}, {"color", "mesh"}),
+            {"color", "confidence", "mesh"}}, RunMaps});
         for (auto& e : all) for (const char* key : {"view_weight", "min_facing"})
             if (e.operation.schema["properties"].Has(key)) {
                 Json any = Json::Object();

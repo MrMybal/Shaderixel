@@ -17,7 +17,7 @@ prefix = [cli, '--headless']
 ops = {o['name']: o['inputSchema'] for o in json.loads(subprocess.check_output(prefix + ['list']))}
 skin = 'shaderixel.character.generate_skin'
 PACKS = {'generate_skin', 'generate_iris', 'delight_photo_uv', 'export_cychar_textures'}
-PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review'}
+PHOTOS = {'project_photos', 'flatten_light', 'fill_unseen', 'review', 'derive_maps'}
 assert {n.rsplit('.', 1)[1] for n in ops} == PACKS | PHOTOS and len(ops) == len(PACKS | PHOTOS)
 assert {2048, 4096, 8192} <= set(ops[skin]['properties']['resolution']['enum'])
 
@@ -187,6 +187,17 @@ def skin_test(root):
     assert all(c['ok'] == (c['value'] <= c['limit']) for c in report['checks']) and max(v['delta_e'] for v in report['views']) < 1
     with Image.open(root / 'controle/planche.png') as sheet:
         assert sheet.mode == 'RGB' and sheet.width > sheet.height
+    # Relief and gloss: 8 bits, flat where the color is even.
+    lips = Image.new('L', (512, 256), 0)
+    lips.paste(255, (246, 150, 266, 154))
+    lips.save(root / 'bouche.png')
+    skin['color'] = root / 'pleine/couleur.png'
+    report = call('derive_maps', root / 'cartes', opening_masks=dict(mouth=root / 'bouche.png'), **skin)
+    assert [(o['name'], o['found_by']) for o in report['openings']] == [('mouth', 'painted')]
+    with Image.open(root / 'cartes/relief.png') as im, Image.open(root / 'cartes/brillance.png') as gloss:
+        assert (im.mode, gloss.mode, im.size, gloss.size) == ('RGB', 'RGBA', (512, 256), (512, 256))
+        assert all(abs(a - b) <= 6 for a, b in zip(im.getpixel((256, 100)), (128, 128, 255)))
+        assert gloss.getpixel((256, 100))[0] > 250 and abs(gloss.getpixel((256, 100))[2] - 120) <= 6
     # Light and missing skin without any service. A closed port proves that nothing is asked.
     hidden = Image.new('L', (256, 256), 255)
     hidden.paste(0, (0, 0, 60, 256))

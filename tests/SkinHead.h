@@ -22,37 +22,87 @@ inline float3 ShapeNormal(float turn, float rise) {
     const float3 n = Normalize(Cross(Shape(turn + d, rise) - Shape(turn - d, rise), Shape(turn, rise + d) - Shape(turn, rise - d)));
     return Dot(n, Shape(turn, rise) - float3{0, -7.6f, -2.5f}) < 0 ? n * -1.f : n;
 }
-inline bool Opening(float3 p) {  // eyes and mouth
+inline bool Hole(float3 p) {  // eyes and mouth
     if (p.y < -5) return false;
     const float ex = (std::abs(p.x) - 3.2f) / 1.45f, ez = (p.z - .1f) / .6f, mx = p.x / 2.4f, mz = (p.z + 6.9f) / .22f;
     return ex * ex + ez * ez < 1 || mx * mx + mz * mz < 1;
 }
 
+// A polygon over the hole left by one opening: triangles between points of its rim, none inside.
+inline std::string Cap(const std::vector<std::pair<int, int>>& rim, const std::vector<float3>& points) {
+    std::vector<int> loop{rim[0].first};
+    for (int at = rim[0].second; at != loop[0] && loop.size() <= rim.size();) {
+        loop.push_back(at);
+        for (const auto& [a, b] : rim) if (a == at) { at = b; break; }
+    }
+    auto side = [&](int a, int b, int c) {
+        const float3 u = points[b - 1] - points[a - 1], v = points[c - 1] - points[a - 1];
+        return u.x * v.z - u.z * v.x;
+    };
+    float turn = 0;
+    for (size_t i = 0; i < loop.size(); ++i) { const float3 a = points[loop[i] - 1], b = points[loop[(i + 1) % loop.size()] - 1]; turn += a.x * b.z - a.z * b.x; }
+    std::string faces;
+    while (loop.size() > 2) {
+        size_t ear = 0;
+        float best = 1e9f;
+        for (size_t i = 0; i < loop.size(); ++i) {
+            const int a = loop[(i + loop.size() - 1) % loop.size()], b = loop[i], c = loop[(i + 1) % loop.size()];
+            if (side(a, b, c) * turn < 0) continue;
+            bool clear = true;
+            for (int p : loop) if (p != a && p != b && p != c) clear &= !(side(a, b, p) * turn >= 0 && side(b, c, p) * turn >= 0 && side(c, a, p) * turn >= 0);
+            if (const float d = Length(points[a - 1] - points[c - 1]); clear && d < best) { best = d; ear = i; }
+        }
+        const int a = loop[(ear + loop.size() - 1) % loop.size()], b = loop[ear], c = loop[(ear + 1) % loop.size()];
+        char line[120];
+        std::snprintf(line, sizeof line, "f %d/%d/%d %d/%d/%d %d/%d/%d\n", a, a, a, b, b, b, c, c, c);
+        faces += line;
+        loop.erase(loop.begin() + ear);
+    }
+    return faces;
+}
+
 // Front island upright. Back island turned a quarter and half as dense, from 90 to 270 degrees.
-inline void WriteHead(const std::filesystem::path& file) {
+// closed: the lids turn inwards and a polygon closes each eye, as on scanned heads; the mouth is not cut.
+inline void WriteHead(const std::filesystem::path& file, bool closed = false) {
     constexpr int nx = 220, nz = 240;
     std::ofstream out(file, std::ios::binary);
     std::string faces;
     char line[160];
+    std::vector<float3> points;
+    std::vector<std::pair<int, int>> rims[2];
+    auto open = [&](int i, int j) {
+        const float3 p = Shape(((i + .5f) / nx - .5f) * kPi, (.5f - (j + .5f) / nz) * 2.8f);
+        return Hole(p) && !(closed && p.z < -3);
+    };
     for (int part = 0; part < 2; ++part) {
         for (int j = 0; j <= nz; ++j) for (int i = 0; i <= nx; ++i) {
             const float a = float(i) / nx, b = float(j) / nz, turn = (a - .5f) * kPi + part * kPi, rise = (.5f - b) * 2.8f;
             float3 p = Shape(turn, rise);
             if (part && (i == 0 || i == nx)) p = Shape(i ? -.5f * kPi : .5f * kPi, rise);  // the same bits on both sides
             const float3 n = ShapeNormal(turn, rise);
+            if (closed && !part && i && j && i < nx && j < nz && (open(i, j) || open(i - 1, j) || open(i, j - 1) || open(i - 1, j - 1))) p = p - n * .25f;
+            points.push_back(p);
             const float2 uv = part ? float2{.68f + .28f * b, .05f + .3f * a} : float2{.03f + .6f * a, .04f + .92f * b};
             std::snprintf(line, sizeof line, "v %.6f %.6f %.6f\nvt %.7f %.7f\nvn %.5f %.5f %.5f\n", p.x, p.y, p.z, uv.x, 1 - uv.y, n.x, n.y, n.z);
             out << line;
         }
         for (int j = 0; j < nz; ++j) for (int i = 0; i < nx; ++i) {
-            const float turn = ((i + .5f) / nx - .5f) * kPi + part * kPi, rise = (.5f - (j + .5f) / nz) * 2.8f;
-            if (Opening(Shape(turn, rise))) continue;
             const int a = part * (nx + 1) * (nz + 1) + j * (nx + 1) + i + 1, b = a + 1, c = a + nx + 1, d = c + 1;
+            if (!part && open(i, j)) {
+                if (!closed) continue;
+                auto& rim = rims[i > nx / 2];
+                if (!open(i, j - 1)) rim.push_back({b, a});
+                if (!open(i - 1, j)) rim.push_back({a, c});
+                if (!open(i, j + 1)) rim.push_back({c, d});
+                if (!open(i + 1, j)) rim.push_back({d, b});
+                continue;
+            }
             std::snprintf(line, sizeof line, "f %d/%d/%d %d/%d/%d %d/%d/%d\nf %d/%d/%d %d/%d/%d %d/%d/%d\n",
                           a, a, a, c, c, c, b, b, b, b, b, b, c, c, c, d, d, d);
             faces += line;
         }
     }
+    for (const auto& rim : rims) if (closed) faces += Cap(rim, points);
     out << faces;
 }
 
@@ -61,6 +111,7 @@ struct Look3 { double yaw, pitch, roll; float3 light; float3 gain; };
 struct Skin {
     float3 tone{.46f, .25f, .17f};
     bool lashes = false;   // what an open eye and a closed mouth print on the skin
+    bool tinted = false;   // pores redder than the skin, as on photos
     // Slow change of tone, three moles and a fine grain.
     float3 At(float3 p) const {
         const float slow = 1 + .06f * std::sin(p.x * 1.7f + 1) * std::cos(p.z * 1.3f);  // follows no light
@@ -71,6 +122,7 @@ struct Skin {
             if (p.y > -5) dark *= 1 - .55f * std::exp(-r2 / .045f);
         }
         float3 c = tone * (slow * grain * dark);
+        if (tinted) c = {c.x * std::pow(grain, -.3f), c.y * std::pow(grain, .1f), c.z * std::pow(grain, .5f)};
         if (p.y > -5) {
             const float ex = (std::abs(p.x) - 3.2f) / 1.45f, ez = (p.z - .1f) / .6f, mx = p.x / 2.4f;
             const float lip = std::exp(-std::pow((mx * mx + (p.z + 6.9f) * (p.z + 6.9f) / .8f) / 1.1f, 4.f));
@@ -79,7 +131,8 @@ struct Skin {
                 const float r = std::sqrt(ex * ex + ez * ez), comb = .5f + .5f * std::sin(std::abs(p.x) * 26);
                 const float lash = p.z > .1f ? Smooth(1.9f - r, 0, .5f) * (.35f + .65f * comb) : Smooth(1.35f - r, 0, .3f) * .5f * comb;
                 const float seam = Smooth(1.25f - mx * mx, 0, .2f) * std::exp(-std::pow((p.z + 6.9f) / .34f, 4.f));
-                c = c * (1 - .85f * std::clamp(lash, 0.f, 1.f)) * (1 - .8f * seam);
+                const float black = std::max(.92f * std::clamp(lash, 0.f, 1.f), .85f * seam);
+                c = c * (1 - black) + float3{.02f, .018f, .017f} * black;  // hairs and shadows are gray
             }
         }
         return c;
