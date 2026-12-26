@@ -2,6 +2,7 @@
 // small scene (backdrop, primitives, imported meshes, lights, HDRI) on the GPU (any
 // vendor: plain compute shader) or on the CPU, and the "Scène de rendu" panel.
 #include "ui/App.h"
+#include "io/ImageWrite.h"
 #include "ui/IceInspection.h"
 #include "ui/Lang.h"
 #include "ui/Filter.h"
@@ -544,6 +545,7 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
             if (o.type == PtObjectType::Project) o.mesh.reset();
         r.projectRevision = rev;
         r.texDirty = true;
+        r.geometryKey.clear();  // (the new model may take the address of the old one)
     }
     for (auto& o : r.objects)
         if (!o.mesh) {
@@ -592,6 +594,7 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
         const u32 tile = n == 1 ? std::min(d.Width(), 4096u) : std::max(512u, std::min(2048u, 4096u / g));
         const u32 size = tile * g;
         r.gpu.BeginAtlas(size);
+        const std::vector<float4> placed = r.tiles;
         r.tiles.assign(n, float4{0, 0, 1, 1});
         std::vector<gpu::TexturePtr> keep;
         for (u32 i = 0; i < n; ++i) {
@@ -674,7 +677,9 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
         r.texDirty = false;
         r.cpuTex.reset();
         r.texReadbacks.clear();
-        r.geometryKey.clear();  // UVs go to the new tiles
+        // The UVs go to the new tiles. While painting, the tiles stay where they are: only the pixels change, and the
+        // scene (long to sort for a large model) is kept.
+        if (placed.size() != r.tiles.size() || std::memcmp(placed.data(), r.tiles.data(), placed.size() * sizeof(float4))) r.geometryKey.clear();
         restart = true;
     }
     // Environment.
@@ -694,6 +699,9 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
     for (auto& o : r.objects) {
         gk += std::to_string((int)o.type) + o.path + (o.visible ? "v" : "h") + std::to_string((uintptr_t)o.mesh.get());
         gk+=o.UsesParts()?"parts":"single";
+        auto tile = [&](const PtMaterial& m) { gk += m.useProject ? "t" + std::to_string(m.texSet) : "-"; };
+        tile(o.material);
+        for (auto& m : o.parts) tile(m);
         Key(gk, o.position);
         Key(gk, o.rotation);
         Key(gk, o.scale);
@@ -829,8 +837,10 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
             float n = std::max(src[p * 4 + 3], 1.0f), e = std::exp2(s.exposure);
             for (int c = 0; c < 3; ++c) rgb[p * 3 + c] = src[p * 4 + c] / n * e;
         }
-        int ok = stbi_write_hdr(r.hdrPath.c_str(), (int)rb.width, (int)rb.height, 3, rgb.data());
-        Status(ok ? "Rendu exporté : " + r.hdrPath : "Échec de l'export : " + r.hdrPath);
+        const std::string failed = WriteThenRename(r.hdrPath, [&](const std::string& file) {
+            return EncodeToFile(file, [&](auto write, void* to) { return stbi_write_hdr_to_func(write, to, (int)rb.width, (int)rb.height, 3, rgb.data()) != 0; });
+        });
+        Status(failed.empty() ? "Rendu exporté : " + r.hdrPath : "Échec de l'export : " + r.hdrPath + " (" + failed + ")");
         r.hdrReadback.reset();
     }
     // Camera effects on the accumulation (exposure and tone curve of the render settings).

@@ -72,7 +72,23 @@ static void ComputeBounds(MeshData& m) {
     }
 }
 
+// Positions that are not numbers (a damaged file) spoil the bounds, then every vertex, then whatever sorts the triangles.
+// Their triangles shrink to nothing; the lists that go with the triangles keep their size.
+static void DropBadPositions(MeshData& m) {
+    auto bad = [](float3 p) { return !std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z); };
+    if (std::none_of(m.vertices.begin(), m.vertices.end(), [&](const auto& v) { return bad(v.pos); })) return;
+    const auto good = std::find_if(m.vertices.begin(), m.vertices.end(), [&](const auto& v) { return !bad(v.pos); });
+    const float3 place = good == m.vertices.end() ? float3{0, 0, 0} : good->pos;
+    for (size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        bool any = false;
+        for (int k = 0; k < 3; ++k) any |= m.indices[t + k] < m.vertices.size() && bad(m.vertices[m.indices[t + k]].pos);
+        if (any) m.indices[t + 1] = m.indices[t + 2] = m.indices[t];
+    }
+    for (auto& v : m.vertices) if (bad(v.pos)) v.pos = place;
+}
+
 void NormalizeMesh(MeshData& m) {
+    DropBadPositions(m);
     ComputeBounds(m);
     float3 c = (m.boundsMin + m.boundsMax) * 0.5f;
     float r = 0;

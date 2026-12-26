@@ -119,8 +119,8 @@ BlendResult BlendZones(const Surface& s, const std::vector<BlendPerson>& people,
     if (s.face) {
         cheeks = ZoneMask(s, {FaceZone(s, "cheeks")});
         core = Image(s.w, s.h, 1);  // eyelids, nostrils and lips, without the skin around them
+        const float front = FaceZone(s, "nose").center.y;  // (looks at every vertex: once)
         Parallel(count, 4096, [&](size_t a, size_t b) {
-            const float front = FaceZone(s, "nose").center.y;
             for (size_t i = a; i < b; ++i) if (s.Has(i)) {
                 const float3 p = s.Position(i);
                 auto oval = [&](float x, float z, float rx, float rz) { x = (std::abs(p.x) - x) / rx; z = (p.z - z) / rz; return x * x + z * z < 1; };

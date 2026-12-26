@@ -6,13 +6,6 @@
 namespace sx {
 
 namespace {
-// Content node of a layer in the generated graph = top input of its blend node.
-Id ContentNode(Document& doc, Id layer) {
-    for (auto& n : doc.S().graph.nodes)
-        if (n.kind == NodeKind::Blend && n.layer == layer && n.inputs.size() > 1) return n.inputs[1];
-    return 0;
-}
-
 void MakePixelLayer(Layer& l, Id surface) {
     l.kind = LayerKind::Pixel;
     l.surface = surface;
@@ -36,17 +29,23 @@ void App::MergeDown(DocView& v) {
     if (!B) { Status("Aucun calque en dessous à fusionner"); return; }
     if (L->kind == LayerKind::Group || B->kind == LayerKind::Group) { Status("Fusion des groupes : utilisez Fusionner les calques visibles"); return; }
     if (B->kind == LayerKind::Adjustment) { Status("Impossible de fusionner sur un calque de réglage"); return; }
+    if (L->HasCustomBlend()) { Status("Fusion personnalisée : utilisez Fusionner les calques visibles"); return; }
+    // Clipped to B: laid on its content, under its opacity. Otherwise laid on B as it is seen: its opacity goes into the
+    // pixels, the layer above would be faded by it too.
+    const bool inside = L->clipped && !B->clipped;
+    const bool bakeOpacity = !inside && L->kind != LayerKind::Adjustment;
     const u32 W = d.Width(), H = d.Height();
     const gpu::Format fmt = SurfaceFormat(d.GetPrecision());
     Renderer& r = v.renderer;
     r.EvaluateComplete(d, *ctx);
-    gpu::Texture* bContent = r.EvaluateNode(d, *ctx, ContentNode(d, B->id));
+    gpu::Texture* bContent = r.EvaluateNode(d, *ctx, d.LayerContent(B->id));
+    if (!bContent) { Status("Effet en cours de compilation, réessayez"); return; }
     Surface* bMask = B->mask && B->maskEnabled ? d.GetSurface(B->mask) : nullptr;
     Surface* lMask = L->mask && L->maskEnabled ? d.GetSurface(L->mask) : nullptr;
     // Lower layer with its mask applied.
     auto lower = gpu::Dev().CreateTexture(W, H, fmt, "MergeLower");
     if (!lower) return;
-    r.Composite(d, *ctx, lower.get(), nullptr, bContent, bMask ? bMask->tex.get() : nullptr, BlendMode::Normal, 1.0f, false, nullptr);
+    r.Composite(d, *ctx, lower.get(), nullptr, bContent, bMask ? bMask->tex.get() : nullptr, BlendMode::Normal, bakeOpacity ? B->opacity : 1.0f, false, nullptr);
     // Upper content: adjustments apply to the lower layer only (like Photoshop).
     gpu::TexturePtr adjusted;
     gpu::Texture* lContent = nullptr;
@@ -57,12 +56,13 @@ void App::MergeDown(DocView& v) {
         if (!adjusted) { Status("Effet en cours de compilation, réessayez"); return; }
         lContent = adjusted.get();
     } else {
-        lContent = r.EvaluateNode(d, *ctx, ContentNode(d, L->id));
+        lContent = r.EvaluateNode(d, *ctx, d.LayerContent(L->id));
+        if (!lContent) { Status("Effet en cours de compilation, réessayez"); return; }
     }
     auto result = gpu::Dev().CreateTexture(W, H, fmt, "MergeResult");
     if (!result) return;
     r.Composite(d, *ctx, result.get(), lower.get(), L->visible ? lContent : nullptr, lMask ? lMask->tex.get() : nullptr, L->blend, L->opacity,
-                L->clipped, &L->blendIf);
+                inside, &L->blendIf);
     r.DropNodeCaches(d);
 
     Edit e(d, v.history, "Fusionner vers le bas");
@@ -70,7 +70,10 @@ void App::MergeDown(DocView& v) {
     ctx->CopyTexture(d.GetSurface(surface)->tex.get(), result.get());
     d.TouchSurface(surface);
     Id lid = L->id, bid = B->id;
-    if (Layer* b = d.FindLayer(bid)) MakePixelLayer(*b, surface);
+    if (Layer* b = d.FindLayer(bid)) {
+        MakePixelLayer(*b, surface);
+        if (bakeOpacity) b->opacity = 1;
+    }
     d.RemoveLayer(lid);
     d.S().activeLayer = bid;
     d.SyncGraph();
@@ -85,12 +88,13 @@ void App::MergeVisible(DocView& v, bool flatten) {
     const gpu::Format fmt = SurfaceFormat(d.GetPrecision());
     gpu::Texture* image = v.renderer.EvaluateComplete(d, *ctx);
     if (!image) return;
+    gpu::TexturePtr white;
+    if (flatten && !(white = gpu::Dev().CreateTexture(W, H, fmt, "White"))) { Status("Mémoire vidéo insuffisante"); return; }
     Edit e(d, v.history, flatten ? "Aplatir l'image" : "Fusionner les calques visibles");
     Id surface = d.CreateSurfaceRaw(fmt, "Surface");
     gpu::Texture* dst = d.GetSurface(surface)->tex.get();
     if (flatten) {
         // Transparent areas become white, like Photoshop's background.
-        auto white = gpu::Dev().CreateTexture(W, H, fmt, "White");
         v.renderer.FillTexture(*ctx, white.get(), {1, 1, 1, 1});
         v.renderer.Composite(d, *ctx, dst, white.get(), image, nullptr, BlendMode::Normal, 1.0f, false, nullptr);
     } else {

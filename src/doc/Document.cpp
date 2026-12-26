@@ -807,6 +807,7 @@ struct GraphBuilder {
             e.id = GenId(l.id, role);
             e.kind = NodeKind::Effect;
             e.name = "Fusion " + l.name;
+            l.blendFx.Def();  // (kept by the layer: its copies do not read the definition again)
             e.fx = l.blendFx;
             if (auto def = e.fx.Def())
                 for (size_t i = 0; i < def->params.size() && i < e.fx.params.size(); ++i)
@@ -868,6 +869,7 @@ struct GraphBuilder {
             n.id = GenId(l.id, l.kind == LayerKind::Adjustment ? RoleAdjust : RoleSource);
             n.kind = NodeKind::Effect;
             n.name = l.name;
+            l.effect.Def();
             n.fx = l.effect;
             n.pos = {x, y};
             n.layer = l.id;
@@ -945,6 +947,17 @@ struct GraphBuilder {
 };
 }  // namespace
 
+Id Document::LayerContent(Id layer) const {
+    const Layer* l = FindLayerConst(layer);
+    const Node* blend = state.graph.Find(GenId(layer, RoleBlend));  // (a custom blend is an effect node)
+    if (!l || !blend || blend->inputs.size() < 2) return 0;
+    Id id = blend->inputs[1];
+    // The layers clipped to it are blended over its content before it is laid down: they come first.
+    if (l->kind != LayerKind::Group)
+        for (const Node* n = state.graph.Find(id); n && n->layer != layer && !n->inputs.empty(); n = state.graph.Find(id)) id = n->inputs[0];
+    return id;
+}
+
 void Document::RebuildFromLayers() {
     GraphBuilder b{*this};
     Id result = b.Stack(0, 0);
@@ -960,7 +973,9 @@ void Document::RebuildFromLayers() {
     for (auto& n : b.g.nodes)
         if (auto it = state.layerNodePos.find(n.id); it != state.layerNodePos.end()) n.pos = it->second;
     state.graph = std::move(b.g);
-    state.activeNode = 0;
+    // A node chosen in the graph (a filter being set) stays chosen as long as it belongs to the active layer.
+    const Node* chosen = state.graph.Find(state.activeNode);
+    if (!chosen || chosen->layer != state.activeLayer) state.activeNode = 0;
 }
 
 void Document::ConvertToNodes() {
@@ -999,7 +1014,8 @@ static bool ExtractLayers(const Graph& g, const std::vector<Layer>* prev, std::v
         const Node* n = g.Find(cur);
         if (!n || n->kind != NodeKind::Blend) return fail("la chaîne principale doit être composée de nœuds de fusion");
         blends.push_back(n);
-        cur = n->inputs[0];
+        if (blends.size() > g.nodes.size()) return fail("la chaîne principale forme une boucle");
+        cur = n->inputs.empty() ? 0 : n->inputs[0];
     }
     std::reverse(blends.begin(), blends.end());
     std::set<Id> used;
@@ -1033,6 +1049,7 @@ static bool ExtractLayers(const Graph& g, const std::vector<Layer>* prev, std::v
             if (n->kind == NodeKind::Surface) { chain.push_back(n); break; }
             if (n->kind != NodeKind::Effect) return fail("nœud non supporté dans un calque");
             chain.push_back(n);
+            if (chain.size() > g.nodes.size()) return fail("les effets d'un calque forment une boucle");
             int nin = NodeInputCount(*n);
             for (int i = 1; i < (int)n->inputs.size(); ++i)
                 if (n->inputs[i]) return fail("effet à plusieurs entrées");

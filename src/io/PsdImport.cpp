@@ -44,6 +44,7 @@ struct PsdLayer {
     // Pixel mask of a layer that also has a vector mask (channel -3): its own rectangle and default.
     i32 rtop = 0, rleft = 0, rbottom = 0, rright = 0;
     u8 realDefault = 255, realFlags = 0;
+    u8 fill = 255;  // fill opacity
     bool real = false;
     std::string name;
     std::string blend = "norm";
@@ -320,6 +321,7 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
     int depth = r.U16(), mode = r.U16();
     if (!r.ok || W <= 0 || H <= 0 || W > 300000 || H > 300000 || (depth != 8 && depth != 16 && depth != 32) || (mode != 1 && mode != 3) || channels <= 0)
         return fail("PSD RVB ou niveaux de gris 8/16/32 bits uniquement");
+    if (W > 16384 || H > 16384) return fail("image trop grande (16384 pixels de côté au plus)");
     r.Skip(r.U32());  // color mode data
     // Image resources: keep saved paths (ids 2000-2997).
     std::vector<VectorPath> paths;
@@ -439,6 +441,8 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
             } else if (key == "lsct" || key == "lsdk") {
                 if (len >= 4) L.section = r.U32();
                 if (len >= 12) { r.Tag(); L.blend = r.Tag(); }
+            } else if (key == "iOpa") {
+                if (len >= 1) L.fill = r.U8();
             } else if (IsAdjustment(key)) {
                 L.adjKey = key;
                 L.adjData.assign(data.begin() + ds, data.begin() + de);
@@ -460,12 +464,13 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
             if (!DecodePlane(r, c, cw, chh, depth, psb)) report.warnings.push_back("canal non décodé : " + L.name);
         }
     if (!r.ok) return fail("données de canaux invalides");
+    std::vector<u8>().swap(data);  // (decoded: the file is no longer needed)
 
     auto doc = std::make_unique<Document>((u32)W, (u32)H, depth == 32 ? Precision::Float32 : Precision::Half16, DocMode::Layers,
                                           PathUtf8(Utf8Path(path).filename()));
     DocState& st = doc->S();
     std::vector<Id> groupStack;
-    struct PixelJob { Id surface; const PsdLayer* src; };
+    struct PixelJob { Id surface; PsdLayer* src; };
     struct MaskJob { Id surface; const PsdLayer* src; };
     std::vector<PixelJob> pixelJobs;
     std::vector<MaskJob> maskJobs;
@@ -474,7 +479,7 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
         bool ok;
         l.blend = (BlendMode)BlendFromKey(s.blend, ok);
         if (!ok) report.warnings.push_back("mode de fusion non supporté (" + s.blend + ") : " + s.name);
-        l.opacity = s.opacity / 255.0f;
+        l.opacity = s.opacity / 255.0f * (s.fill / 255.0f);  // (without layer styles, both do the same)
         l.visible = (s.flags & 0x02) == 0;
         l.clipped = s.clipping != 0;
         memcpy(l.blendIf.self, s.blendSrc, sizeof(l.blendIf.self));
@@ -482,15 +487,22 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
         l.parent = groupStack.empty() ? 0 : groupStack.back();
         if (s.styles) report.warnings.push_back("styles de calque ignorés : " + s.name);
         if ((Plane(s, -2) || Plane(s, -3)) && s.mright > s.mleft && s.mbottom > s.mtop) {
-            float def = s.maskDefault / 255.0f;
+            // (outside the rectangle of the mask that is read: see the mask jobs)
+            float def = (Plane(s, -3) && s.real ? s.realDefault : s.maskDefault) / 255.0f;
             l.mask = doc->CreateSurface({def, def, def, 1});
             l.maskEnabled = (s.maskFlags & 0x02) == 0;
             maskJobs.push_back({l.mask, &s});
             report.masks++;
+        } else if (s.maskDefault == 0 && s.mright == s.mleft && s.mbottom == s.mtop &&
+                   std::any_of(s.channels.begin(), s.channels.end(), [](const Channel& c) { return c.id == -2; })) {
+            // "Hide all": a mask with no pixels, black everywhere.
+            l.mask = doc->CreateSurface({0, 0, 0, 1});
+            l.maskEnabled = (s.maskFlags & 0x02) == 0;
+            report.masks++;
         }
     };
 
-    for (const PsdLayer& s : layers) {
+    for (PsdLayer& s : layers) {
         if (s.section == 3) {  // group start (bottom of group)
             groupStack.push_back(doc->NewId());
             continue;
@@ -538,8 +550,9 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
 
     // Clear surfaces, then upload layer rectangles.
     renderer.Prepare(*doc, ctx);
+    int lost = 0;
     for (auto& job : pixelJobs) {
-        const PsdLayer& s = *job.src;
+        PsdLayer& s = *job.src;
         int w = s.W(), h = s.H();
         const auto *c0 = Plane(s, 0), *c1 = Plane(s, 1), *c2 = Plane(s, 2), *ca = Plane(s, -1);
         std::vector<float> px((size_t)w * h * 4);
@@ -551,7 +564,8 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
             if (depth != 32) { rr = SrgbToLinear(rr); gg = SrgbToLinear(gg); bb = SrgbToLinear(bb); }
             px[i * 4] = rr; px[i * 4 + 1] = gg; px[i * 4 + 2] = bb; px[i * 4 + 3] = aa;
         }
-        renderer.Import(*doc, ctx, job.surface, px.data(), (u32)w, (u32)h, true, {s.left, s.top});
+        if (!renderer.Import(*doc, ctx, job.surface, px.data(), (u32)w, (u32)h, true, {s.left, s.top})) ++lost;
+        for (auto& c : s.channels) if (c.id > -2) std::vector<u8>().swap(c.plane);  // (the masks are still to come)
     }
     for (auto& job : maskJobs) {
         const PsdLayer& s = *job.src;
@@ -566,8 +580,9 @@ std::unique_ptr<Document> ImportPsd(const std::string& path, Renderer& renderer,
             px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v;
             px[i * 4 + 3] = 1;
         }
-        renderer.Import(*doc, ctx, job.surface, px.data(), (u32)w, (u32)h, true, {ox, oy});
+        if (!renderer.Import(*doc, ctx, job.surface, px.data(), (u32)w, (u32)h, true, {ox, oy})) ++lost;
     }
+    if (lost) report.warnings.push_back("mémoire vidéo insuffisante : " + std::to_string(lost) + " calque(s) ou masque(s) sans pixels");
     for (auto& p : paths) {
         p.id = doc->NewId();
         st.paths.push_back(std::move(p));

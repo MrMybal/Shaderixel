@@ -839,10 +839,12 @@ void App::DrawProperties() {
                     EffectInstance fx;
                     fx.customCode = kCustomEffectTemplate;
                     if (auto def = fx.Def()) fx.params = def->DefaultParams();
-                    if ((int)l->filters.size() >= kMaxLayerFilters) { Status("Ce calque a déjà " + std::to_string(kMaxLayerFilters) + " filtres (le maximum)"); return; }
-                    l->filters.push_back(fx);
-                    d.SyncGraph();
-                    v->history.PushState("Ajouter un filtre", before, d.S());
+                    if ((int)l->filters.size() >= kMaxLayerFilters) Status("Ce calque a déjà " + std::to_string(kMaxLayerFilters) + " filtres (le maximum)");
+                    else {
+                        l->filters.push_back(fx);
+                        d.SyncGraph();
+                        v->history.PushState("Ajouter un filtre", before, d.S());
+                    }
                 }
                 ImGui::Separator();
                 EffectMenu([&](const std::string& id) {

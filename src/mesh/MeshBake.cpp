@@ -42,15 +42,16 @@ struct Bvh {
         P = &pos;
         I = &idx;
         const size_t n = idx.size() / 3;
-        tris.resize(n);
+        tris.reserve(n);
         std::vector<float3> cen(n);
         for (size_t t = 0; t < n; ++t) {
-            tris[t] = (u32)t;
             cen[t] = (pos[idx[t * 3]] + pos[idx[t * 3 + 1]] + pos[idx[t * 3 + 2]]) * (1.0f / 3.0f);
+            // (a position that is not a number would be a hit for every ray)
+            if (std::isfinite(cen[t].x) && std::isfinite(cen[t].y) && std::isfinite(cen[t].z)) tris.push_back((u32)t);
         }
         nodes.reserve(n * 2 + 1);
         nodes.push_back({});
-        if (n) Split(0, 0, (int)n, cen);
+        if (!tris.empty()) Split(0, 0, (int)tris.size(), cen);
     }
     void Bounds(Node& nd, int s, int c) {
         nd.mn = {1e30f, 1e30f, 1e30f};
@@ -198,12 +199,17 @@ struct Analyzed {
         if (trace) bvh.Build(P, W);
         if (surfaceOnly) return; // UV analysis and reprojection need no curvature grids.
         std::unordered_map<u64, std::vector<u32>> edgeTris;
-        for (size_t t = 0; t < nt; ++t)
+        for (size_t t = 0; t < nt; ++t) {
+            // A flat triangle (a corner in the middle of a side) has no direction of its own: not a side of an edge.
+            const float3 e1 = P[W[t * 3 + 1]] - P[W[t * 3]], e2 = P[W[t * 3 + 2]] - P[W[t * 3]];
+            const float longest = std::max({Dot(e1, e1), Dot(e2, e2), Dot(e2 - e1, e2 - e1)});
+            if (!(Length(Cross(e1, e2)) > 1e-6f * longest)) continue;
             for (int k = 0; k < 3; ++k) {
                 u32 a = W[t * 3 + k], b = W[t * 3 + (k + 1) % 3];
                 if (a > b) std::swap(a, b);
                 edgeTris[((u64)a << 32) | b].push_back((u32)t);
             }
+        }
         const float sharpCos = std::cos(sharpAngle * 0.0174533f);
         std::vector<u8> sharpVertex(P.size(), 0);
         std::vector<float3> vn(P.size());
@@ -333,15 +339,20 @@ void VisitUv(const Analyzed& A,int W,int H,std::vector<u8>& filled,std::vector<u
     const auto& V = A.m->vertices;
     const auto& I = A.m->indices;
     if (filled.size() != (size_t)W * H) filled.assign((size_t)W * H, 0);  // kept from one band of rows to the next
+    // With normals (the bakes): every triangle takes the texels it covers, then the margin around it only fills what is
+    // left empty. In one pass, the first of two neighbours took a band of the other one.
+    const int passes = normals && !overlaps ? 2 : 1;
+    for (int pass = 0; pass < passes; ++pass)
     for (size_t t = 0; t < I.size() / 3; ++t) {
         float2 uv[3];
         for (int k = 0; k < 3; ++k) uv[k] = {V[I[t * 3 + k]].uv.x * W, V[I[t * 3 + k]].uv.y * H};
         const float area = (uv[1].x - uv[0].x) * (uv[2].y - uv[0].y) - (uv[1].y - uv[0].y) * (uv[2].x - uv[0].x);
-        if (std::fabs(area) < 1e-9f) continue;
+        if (!(std::fabs(area) >= 1e-9f)) continue;
         int x0 = std::max(0, (int)std::floor(std::min({uv[0].x, uv[1].x, uv[2].x}))), x1 = std::min(W - 1, (int)std::ceil(std::max({uv[0].x, uv[1].x, uv[2].x})));
         int y0 = std::max(firstRow, (int)std::floor(std::min({uv[0].y, uv[1].y, uv[2].y}))), y1 = std::min(std::min(H - 1, lastRow), (int)std::ceil(std::max({uv[0].y, uv[1].y, uv[2].y})));
         for (int y = y0; y <= y1; ++y)
             for (int x = x0; x <= x1; ++x) {
+                if (pass && filled[(size_t)y * W + x]) continue;
                 const float px = x + 0.5f, py = y + 0.5f;
                 float w0 = ((uv[1].x - px) * (uv[2].y - py) - (uv[1].y - py) * (uv[2].x - px)) / area;
                 float w1 = ((uv[2].x - px) * (uv[0].y - py) - (uv[2].y - py) * (uv[0].x - px)) / area;
@@ -360,9 +371,7 @@ void VisitUv(const Analyzed& A,int W,int H,std::vector<u8>& filled,std::vector<u
                     if (minimum < 0) continue;
                     interior = minimum > 0;
                 } else {
-                    // A padded sample must never steal a texel from a panel
-                    // across an internal diagonal or UV island boundary.
-                    float margin=normals?-.02f:-.00001f;
+                    float margin=pass?-.02f:-.00001f;
                     if (std::min({w0,w1,w2})<margin) continue;
                 }
                 const size_t idx = (size_t)y * W + x;
@@ -488,6 +497,18 @@ void ParallelFor(size_t n, std::atomic<float>* progress, std::atomic<bool>* canc
     for (auto& th : pool) th.join();
 }
 
+// Every covered texel once, on all the cores. Same result as VisitUv: a texel only depends on its own triangle.
+template<class Fn>
+void VisitUvParallel(const Analyzed& A, int W, int H, Fn emit) {
+    std::vector<u8> filled;
+    std::vector<Texel> texels;
+    for (int row = 0; row < H; row += kBandRows) {
+        texels.clear();
+        VisitUv(A, W, H, filled, nullptr, [&](const Texel& tx) { texels.push_back(tx); }, false, row, row + kBandRows - 1);
+        ParallelFor(texels.size(), nullptr, nullptr, 0, 1, [&](size_t i) { emit(texels[i]); });
+    }
+}
+
 }  // namespace
 
 struct MeshRaycaster::Impl {
@@ -599,10 +620,12 @@ BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptio
     std::vector<int> lowParts, highParts;
     out.error = MatchMeshes(low, high, cage, o.matchByName, lowParts, highParts);
     if (!out.error.empty()) return out;
+    // Edges and curvature: minutes on a sculpted model, only for the maps that show them.
+    const bool curved = o.maps || o.curvature;
     Analyzed L;
-    L.Build(low, o.sharpAngle, o.edgeWidth);
+    L.Build(low, o.sharpAngle, o.edgeWidth, !curved);
     Analyzed H;
-    if (high) H.Build(*high, o.sharpAngle, o.edgeWidth);
+    if (high) H.Build(*high, o.sharpAngle, o.edgeWidth, !curved);
     const Analyzed& D = high ? H : L;  // the detail
     std::vector<u8> filled;
     std::vector<Texel> texels = RasterUv(L, S, S, filled);
@@ -701,8 +724,8 @@ BakeResult BakeMeshes(const MeshData& low, const MeshData* high, const BakeOptio
         const auto& detailParts = onDetail ? highParts : lowParts;
         if (o.maps || o.ao || o.thickness) OcclusionThickness(A, dirs, p, n, tx.idx, o.aoDistance, ao, th,
                            detailParts.empty() ? nullptr : &detailParts, detailParts.empty() ? -1 : detailParts[dtri]);
-        const float curv = A.Curv(dtri, dw0, dw1, dw2);
-        const float cv = A.Convex(p, curv), cc = A.Concave(p, curv);
+        const float curv = curved ? A.Curv(dtri, dw0, dw1, dw2) : 0;
+        const float cv = curved ? A.Convex(p, curv) : 0, cc = curved ? A.Concave(p, curv) : 0;
         if (o.maps) {
             float* m4 = &out.maps[(size_t)tx.idx * 4];
             m4[0] = ao, m4[1] = cv, m4[2] = cc, m4[3] = th;
@@ -982,8 +1005,8 @@ std::vector<u8> studio::Bake(const MeshData& m,const form::Analysis& a,int size,
     if (!BakeSize(size,height) || a.corners.size()!=m.indices.size() || a.corners.empty()) return {};
     Field field(m,a,group,config);
     Analyzed model; model.m=&m;
-    std::vector<u8> pixels(size_t(size)*height*4),filled;
-    VisitUv(model,size,height,filled,nullptr,[&](const Texel& tx) {
+    std::vector<u8> pixels(size_t(size)*height*4);
+    VisitUvParallel(model,size,height,[&](const Texel& tx) {
         auto pos=tx.p;
         if (group==45 || group==46) {
             // A continuous tangent displacement softens the regular paths
@@ -997,7 +1020,7 @@ std::vector<u8> studio::Bake(const MeshData& m,const form::Analysis& a,int size,
         auto c=field.Sample(a,tx.tri,pos,{tx.w0,tx.w1,tx.w2});
         auto dst=pixels.data()+4*size_t(tx.idx);
         for (float v:{c.x,c.y,c.z,c.w}) *dst++=u8(255*std::clamp(v,0.f,1.f)+.5f);
-    },false);
+    });
     return pixels;
 }
 
@@ -1014,8 +1037,8 @@ std::vector<u8> form::Bake(const MeshData& mesh,const Analysis& a,int size,int g
             if (edge.flags&(1<<k)) lines[k].push_back({edge.a,edge.b,a.patchOf[edge.first],a.patchOf[edge.second]});
         for (int k=0;k<3;++k) model.BuildGrid(lines[k],grid[k]);
     }
-    std::vector<u8> pixels(size_t(size)*height*4),filled;
-    VisitUv(model,size,height,filled,nullptr,[&](const Texel& tx) {
+    std::vector<u8> pixels(size_t(size)*height*4);
+    VisitUvParallel(model,size,height,[&](const Texel& tx) {
         auto dst=&pixels[4*size_t(tx.idx)];
         auto byte=[](float v){return u8(255*std::clamp(v,0.f,1.f)+.5f);};
         auto t=tx.tri;
@@ -1034,7 +1057,7 @@ std::vector<u8> form::Bake(const MeshData& mesh,const Analysis& a,int size,int g
             dst[0]=byte(.5f+.5f*v.x); dst[1]=byte(.5f+.5f*v.y); dst[2]=byte(.5f+.5f*v.z);
             dst[3]=byte(.5f+.5f*(a.bend[i]*tx.w0+a.bend[j]*tx.w1+a.bend[k]*tx.w2));
         }
-    },false);
+    });
     return pixels;
 }
 
@@ -1149,7 +1172,7 @@ TransferResult TransferMaterial(const MeshData& low, const MeshData* high, const
         if (o.tiles->size()!=high->indices.size()/3) { out.error="Tuiles source incompatibles"; return out; }
         tiles=*o.tiles;
     }
-    auto valid=[&](const TransferMap& m){return m.w>0 && m.h>0 && (deep?m.deep:std::vector<u16>()).size()+m.rgba.size()==size_t(m.w)*m.h*4;};
+    auto valid=[&](const TransferMap& m){return m.w>0 && m.h>0 && (deep?m.deep.size():0)+m.rgba.size()==size_t(m.w)*m.h*4;};
     for (auto& map:maps) {
         if (high && !map.tiles.empty()) {
             if (tiles.empty()) for (u32 t=0;t<high->indices.size()/3;t++) tiles.push_back(MaterialTile(*high,t));

@@ -197,7 +197,7 @@ ThumbResult MakeThumb(const std::string& path, bool mesh) {
                 }
                 stbi_image_free(hp);
             }
-        } else if (stbi_uc* p = stbi_load_from_file(f, &w, &h, &comp, 4)) {
+        } else if (u8* p = LoadUpright(f, w, h)) {
             src.assign(p, p + (size_t)w * h * 4);
             stbi_image_free(p);
         }
@@ -245,13 +245,15 @@ gpu::Texture* App::ExplorerThumb(const std::string& path, bool mesh, std::string
     // A finished job becomes the entry's texture (whether or not its path is still listed).
     auto finish = [&](ExplorerThumbEntry& t) {
         if (!t.job || t.job->wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        ExplorerThumbData d = t.job->get();
+        ExplorerThumbData d;
+        try { d = t.job->get(); }
+        catch (const std::exception& e) { d.info = e.what(); }  // (a damaged file: no thumbnail)
         t.job.reset();
         --E.running;
         t.info = d.info;
         if (!d.rgba.empty()) {
             t.tex = gpu::Dev().CreateTexture((u32)d.w, (u32)d.h, gpu::Format::RGBA8, "ExplorerThumb");
-            ctx->Upload(t.tex.get(), d.rgba.data(), (u32)d.w * 4);
+            if (t.tex) ctx->Upload(t.tex.get(), d.rgba.data(), (u32)d.w * 4);
         }
         t.done = true;
     };

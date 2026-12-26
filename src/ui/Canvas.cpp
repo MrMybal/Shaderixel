@@ -596,6 +596,7 @@ void App::DrawCanvas() {
 void App::CanvasInput(DocView& v, ImVec2 canvasMin, ImVec2 canvasSize, bool hovered) {
     ImGuiIO& io = ImGui::GetIO();
     Document& doc = *v.doc;
+    if (stroking) tool = strokeTool;  // a shortcut pressed while painting would leave the stroke open
     ImVec2 mouse = io.MousePos;
     std::vector<PointerSample> samples = frameSamples;
 
@@ -804,6 +805,7 @@ void App::CanvasInput(DocView& v, ImVec2 canvasMin, ImVec2 canvasSize, bool hove
         bool begun = materialBrush ? v.renderer.BeginStrokeMulti(doc, *ctx, strokeTargets) : v.renderer.BeginStroke(doc, *ctx, target);
         if (begun) {
             stroking = true;
+            strokeTool = tool;
             strokeErase = tool == Tool::Eraser;
             if (tool == Tool::Clone || tool == Tool::Heal) {
                 if (!cloneOffsetValid || !cloneAligned) {

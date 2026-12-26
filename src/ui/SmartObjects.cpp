@@ -4,6 +4,7 @@
 // own tab, the layer follows its edits) or linked to an image file (reloaded
 // when the file changes). Filters on the layer act as smart filters.
 #include "ui/App.h"
+#include "core/Files.h"
 #include "ui/Theme.h"
 #include "doc/DocFile.h"
 
@@ -192,16 +193,20 @@ void App::ReplaceSmartContents(DocView& v, SmartObject& so, const std::string& p
     u32 w = 0, h = 0;
     auto tex = LoadImageTexture(v, path, w, h);
     if (!tex) { Status("Image illisible : " + path); return; }
-    so.content = tex;
-    so.width = w;
-    so.height = h;
-    so.child.reset();  // the inner document described the old contents
+    // The layers get another object: the old one, with the layers it is made of, comes back when this is undone.
+    Document& d = *v.doc;
+    Edit e(d, v.history, "Remplacer le contenu");
+    SmartObject* now = NewSmartObject(d, so.name, tex);
     if (!so.linkedPath.empty()) {
-        so.linkedPath = path;
-        so.linkedTime = FileTime(path);
+        now->linkedPath = path;
+        now->linkedTime = FileTime(path);
+    } else if (loadedSubDoc) {
+        now->child = std::move(loadedSubDoc);
+        now->child->path.clear();
     }
-    ++so.version;
-    v.doc->dirty = true;
+    for (auto& l : d.S().layers) if (l.kind == LayerKind::Smart && l.smart == so.id) l.smart = now->id;
+    d.SyncGraph();
+    e.Commit();
     Status("Contenu remplacé : " + PathUtf8(Utf8Path(path).filename()));
 }
 
@@ -308,7 +313,11 @@ void App::SmartPropertiesUI(DocView& v, Layer& l) {
     ImGui::Text("%s  -  %u x %u", so->name.c_str(), so->width, so->height);
     if (!so->linkedPath.empty()) {
         ImGui::TextDisabled("Lié : %s", so->linkedPath.c_str());
-        if (!std::filesystem::exists(Utf8Path(so->linkedPath))) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Fichier introuvable");
+        static std::string asked;  // (the disk is read once every few seconds, not at every frame)
+        static double at = -1e9;
+        static bool there = true;
+        if (asked != so->linkedPath || ImGui::GetTime() - at > 2) asked = so->linkedPath, at = ImGui::GetTime(), there = FileExists(asked);
+        if (!there) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Fichier introuvable");
     } else {
         ImGui::TextDisabled(so->childOpen ? "Incorporé (contenu ouvert dans un onglet)" : "Incorporé");
     }

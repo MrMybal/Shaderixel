@@ -11,6 +11,14 @@
 
 namespace sx {
 
+// Orientation of a JPEG (EXIF, 1..8; 1 when absent): the way the camera was held. The place in the file is kept.
+int JpegOrientation(FILE* f);
+// Pixels decoded as stored (malloc) set upright: replaced, with the new size, when the orientation asks for it.
+void SetUpright(void*& pixels, int& w, int& h, size_t bytesPerPixel, int orientation);
+// 8-bit RGBA pixels of an image stb_image reads, set upright (stbi_image_free). nullptr: not such a file.
+u8* LoadUpright(const std::string& path, int& w, int& h);
+u8* LoadUpright(FILE* f, int& w, int& h);
+
 // Shot metadata (EXIF / maker notes), used to find the lens profile.
 struct RawInfo {
     std::string make, model;          // camera (normalized by LibRaw)

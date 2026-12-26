@@ -294,6 +294,19 @@ bool WriteSxl(const std::string& path, const Json& meta, const std::vector<Surfa
             return false;
         }
     }
+    // On the disk before the name changes hands: a power cut would leave an empty file in place of the previous one.
+#ifdef _WIN32
+    if (HANDLE disk = CreateFileW(temporary.path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        disk != INVALID_HANDLE_VALUE) {
+        FlushFileBuffers(disk);
+        CloseHandle(disk);
+    }
+#else
+    if (const int disk = ::open(temporary.path.c_str(), O_RDONLY); disk >= 0) {
+        ::fsync(disk);
+        ::close(disk);
+    }
+#endif
     std::error_code ec;
     std::filesystem::rename(temporary.path, Utf8Path(path), ec);
     if (ec) {

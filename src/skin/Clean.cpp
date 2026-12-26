@@ -92,6 +92,7 @@ struct Patch {
 };
 Patch FindPatch(const Image& cost, int size) {
     Patch best;
+    if (size < 8) return best;  // smaller than two of its pieces (a face of few pixels): no grain to take
     float least = 1e9f;
     for (int y = 0; y + size <= cost.h; y += 4) for (int x = 0; x + size <= cost.w; x += 4) {
         float sum = 0;

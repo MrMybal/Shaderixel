@@ -334,6 +334,7 @@ void App::ExportArtboards(DocView& v, const std::string& basePath) {
         std::string name = l.name;
         for (auto& ch : name) if (strchr("\\/:*?\"<>|", ch)) ch = '_';
         exports.push_back({stem + "_" + name + ext, rb, l.board.Clipped((int)d.Width(), (int)d.Height())});
+        exports.back().icc = d.iccProfile;
         ++n;
     }
     if (!n) Status("Aucun plan de travail (Calque > Nouveau plan de travail)");

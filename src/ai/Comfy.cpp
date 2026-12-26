@@ -208,13 +208,16 @@ bool Run(const Job& job, std::vector<u8>& png, std::string& error, const std::fu
     std::string id = j["prompt_id"].S("");
     if (id.empty()) { error = "pas d'identifiant de tâche"; return false; }
     // Wait for the result.
-    auto start = std::chrono::steady_clock::now();
+    auto start = std::chrono::steady_clock::now(), answered = start;
     Json outputs;
     for (;;) {
         if (std::chrono::steady_clock::now() - start > std::chrono::minutes(15)) { error = "délai dépassé (15 min)"; return false; }
         if (gCancel) { error = "annulé"; return false; }
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
         auto h = net::Http("GET", ep + "/history/" + UrlEncode(id), {}, "", 15000);
+        // Busy, ComfyUI may answer late; closed, it never will.
+        if (h.error.empty()) answered = std::chrono::steady_clock::now();
+        else if (std::chrono::steady_clock::now() - answered > std::chrono::minutes(2)) { error = "ComfyUI ne répond plus (" + ep + ") : " + h.error; return false; }
         Json hj;
         if (!h.error.empty() || !Json::Parse(h.body, hj) || !hj.Has(id)) continue;
         const Json& e = hj[id];

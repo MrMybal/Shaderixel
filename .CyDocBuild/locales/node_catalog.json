@@ -1,10 +1,10 @@
 {
   "sources": {
-    "src/doc/EffectGraph.cpp": "3ecf6c06d8a1e5921a97a2364b571e45246a1c1414310fee6e1eca7fcd112680",
+    "src/doc/EffectGraph.cpp": "d4c6af7a9e1ce56d6150eb7edc164b93c351f5deda249c449baf07c11325ae09",
     "src/doc/EffectGraph.h": "2bfae0e6b09ec67a02e63b123f5d6b96e912dada5b253637141bdd70cf8d3d59",
     "src/doc/GraphTypes.cpp": "3d2df5a027e07cfba37dc49130115e811a045d76bcd418f92f6c0de45296e305",
     "src/doc/GraphTypes.h": "ffe42956a9c8955f2f3fbe4d8a00967a8f5fd4ff6a8d9895d1e3ea5dcd4b5f61",
-    "src/doc/Document.h": "79ce738db1e82889b79be5d02e1e050456c5777c69063f9000c98074c142d5ee",
+    "src/doc/Document.h": "b9abe310b12e265f87c8a4d8ab691fdee2413153c9b6bf8340181238a4d542e7",
     "src/ui/ManualCatalog.cpp": "026fbb6f7b4aadeebf5eec451e1a50ba7e9693e66ed4e9dbd50febe82a387c28"
   },
   "catalog": {

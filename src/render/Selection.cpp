@@ -242,7 +242,8 @@ void Renderer::FillSelection(Document& doc, gpu::CommandContext& ctx, History* h
     if (!s) return;
     const u32 W = s->tex->Width(), H = s->tex->Height();
     auto before = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoBefore");
-    if (!before) return;
+    auto after = hist ? gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoAfter") : nullptr;
+    if (!before || (hist && !after)) return;
     ctx.CopyTexture(before.get(), s->tex.get());
     Surface* sel = useSelection ? doc.Selection() : nullptr;
     gpu::DispatchDesc d;
@@ -255,7 +256,6 @@ void Renderer::FillSelection(Document& doc, gpu::CommandContext& ctx, History* h
     Dispatch2D(ctx, d, W, H);
     PreserveDisabledPaint(ctx,surface,s->tex.get(),before.get(),{0,0,(int)W,(int)H});
     if (hist) {
-        auto after = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoAfter");
         ctx.CopyTexture(after.get(), s->tex.get());
         hist->PushPaint(label, surface, {0, 0, (int)W, (int)H}, before, after);
     }
@@ -272,6 +272,7 @@ bool Renderer::StrokeSelection(Document& doc, gpu::CommandContext& ctx, History&
     auto outer = gpu::Dev().CreateTexture(W, H, gpu::Format::R8, "StrokeOuter");
     auto inner = gpu::Dev().CreateTexture(W, H, gpu::Format::R8, "StrokeInner");
     auto ring = gpu::Dev().CreateTexture(W, H, gpu::Format::R8, "StrokeRing");
+    if (!outer || !inner || !ring || !selTmp[0] || !selTmp[1]) return false;
     gpu::Texture* src = sel->tex.get();
     float outR = position == 0 ? 0 : position == 1 ? width * 0.5f : width;
     float inR = position == 0 ? width : position == 1 ? width * 0.5f : 0;

@@ -159,7 +159,9 @@ void App::StartMeshMapsBake(DocView& v) {
 void App::PollMeshMapsBake() {
     auto& B = mapsBake;
     if (!B.running || B.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    MeshMaps r = B.job.get();
+    MeshMaps r;
+    try { r = B.job.get(); }
+    catch (const std::exception& e) { r = {}; r.error = e.what(); }
     B.running = false;
     bool alive = false;
     for (auto& d : docs) alive |= d.get() == B.view;

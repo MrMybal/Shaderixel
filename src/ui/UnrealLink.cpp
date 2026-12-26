@@ -195,7 +195,7 @@ bool App::OpenLinkSession(const std::string& sessionFile) {
     std::error_code ec;
     fs::create_directories(Utf8Path(L->dir + "/out"), ec);
     const std::string project = j["project"].S("");
-    const bool hasProject = !project.empty() && fs::exists(Utf8Path(Abs(L->dir, project)));
+    const bool hasProject = !project.empty() && fs::exists(Utf8Path(Abs(L->dir, project)), ec);
     // A document opened / created for this session is pushed at the end of the list and made active;
     // anything else (failure, asynchronous load) must not rename or relink the current document.
     const size_t docsBefore = docs.size();

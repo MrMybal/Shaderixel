@@ -158,6 +158,12 @@ const ComputePipeline* ShaderSystem::Builtin(const std::string& relPath) {
     return p->state.load() == Program::State::Ready ? p->pipeline.get() : nullptr;
 }
 
+bool ShaderSystem::Compiling() {
+    std::lock_guard lock(mutex);
+    for (auto& [h, p] : programs) if (p->state.load() == Program::State::Pending) return true;
+    return false;
+}
+
 std::vector<ProgramPtr> ShaderSystem::FailedPrograms() {
     std::vector<ProgramPtr> out;
     std::lock_guard lock(mutex);
@@ -180,7 +186,12 @@ void ShaderSystem::Worker() {
             p = queue.front();
             queue.pop_front();
         }
-        Compile(*p);
+        // (on this thread, an exception would end the application: a shader that fails says why)
+        try { Compile(*p); }
+        catch (const std::exception& e) {
+            p->errors = e.what();
+            p->state = Program::State::Failed;
+        }
     }
     if (gs) gs->release();
     globalSession = nullptr;
@@ -376,11 +387,19 @@ void ShaderSystem::Compile(Program& p) {
         p.state = Program::State::Failed;
         return;
     }
-    std::ofstream f(Utf8Path(cachePath), std::ios::binary);
-    u32 gx = (u32)groups[0], gy = (u32)groups[1];
-    f.write((const char*)&gx, 4);
-    f.write((const char*)&gy, 4);
-    f.write((const char*)code->getBufferPointer(), code->getBufferSize());
+    // Written beside, then renamed: two instances, or a full disk, never leave half a shader in the cache.
+    {
+        const auto partial = Utf8Path(cachePath + "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp");
+        std::ofstream f(partial, std::ios::binary);
+        u32 gx = (u32)groups[0], gy = (u32)groups[1];
+        f.write((const char*)&gx, 4);
+        f.write((const char*)&gy, 4);
+        f.write((const char*)code->getBufferPointer(), code->getBufferSize());
+        f.close();
+        std::error_code ec;
+        if (!f.fail()) std::filesystem::rename(partial, Utf8Path(cachePath), ec);
+        if (f.fail() || ec) std::filesystem::remove(partial, ec);
+    }
     Log("Compiled '%s' in %.0f ms", p.name.c_str(), (Now() - t0) * 1000.0);
     p.state = Program::State::Ready;
 }

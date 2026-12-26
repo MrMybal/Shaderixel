@@ -5173,7 +5173,7 @@ void App::DemoTick() {
             StartUvUnwrap(*a);
         }
         if (frameCounter == 40) Log("[demo] uv: result %d, %s, charts %u", uvTool.hasResult ? 1 : 0, uvTool.message.c_str(), uvJob ? uvJob->result.charts : 0u);
-        if (frameCounter == 44 && GetEnvironmentVariableA("SX_APPLY", nullptr, 0) > 0) {
+        if (frameCounter >= 44 && uvTool.hasResult && GetEnvironmentVariableA("SX_APPLY", nullptr, 0) > 0) {  // (once: applying clears the result)
             ApplyUvUnwrap(*a);
             uvTool.open = false;
             Log("[demo] uv applied: %zu vertices", a->mesh ? a->mesh->data.vertices.size() : 0);

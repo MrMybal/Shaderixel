@@ -829,6 +829,7 @@ void App::RegisterMaterialInputs() {
         }).share();
         AiResult job;
         job.done=false;
+        job.ended=[work]{return work.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
         job.poll=[active,place,p,work,view=&view,version=view.doc->ContentVersion(),rev=view.mesh->revision](AiResult& out) {
             if (work.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
             if (view!=active() || view->mesh->revision!=rev || view->doc->ContentVersion()!=version) {
@@ -917,6 +918,7 @@ void App::RegisterMaterialInputs() {
             }).share();
             AiResult job;
             job.done=false;
+            job.ended=[work]{return work.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
             job.poll=[active,place,view,work,p,o,yaw,pitch,distance,version=doc.ContentVersion(),rev=scene.revision](AiResult& out) {
                 if (work.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
                 if (view!=active() || view->mesh->revision!=rev || view->doc->ContentVersion()!=version) {
@@ -1286,6 +1288,7 @@ void App::RegisterMaterialInputs() {
                 }).share();
                 AiResult job;
                 job.done=false;
+                job.ended=[task]{return task.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
                 job.poll=[pack,task](AiResult& out) {
                     if (task.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
                     try { out=task.get(); }
@@ -1506,6 +1509,7 @@ void App::RegisterMaterialInputs() {
             }));
             AiResult job;
             job.done = false;
+            job.ended = [task] { return !task->valid() || task->wait_for(std::chrono::seconds(0)) == std::future_status::ready; };
             job.poll = [task, apply](AiResult& out) {
                 if (task->wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
                 std::map<std::string, PngMap> ready;
@@ -1537,6 +1541,7 @@ void App::RegisterMaterialInputs() {
             }).share();
             AiResult job;
             job.done=false;
+            job.ended=[task]{return task.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
             job.poll=[task](AiResult& out) {
                 if (task.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return false;
                 try { out=task.get(); }

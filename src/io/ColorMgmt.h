@@ -40,6 +40,9 @@ float4 LabToSrgb(float4 lab);
 
 // Embedded ICC profile of a PNG (iCCP) or JPEG (APP2) file, empty if none.
 std::vector<u8> ReadEmbeddedIcc(const std::string& path);
+std::vector<u8> ReadProfile(const std::string& path);  // the bytes of a profile file, empty if it cannot be read
+// The bytes of a PNG or JPEG file with this profile embedded (others: unchanged).
+std::string WithIcc(std::string file, const std::vector<u8>& icc);
 // Saves an embedded profile under UserProfileDir (by content hash) and returns its path ("" if it is sRGB).
 std::string StoreEmbeddedIcc(const std::vector<u8>& icc);
 

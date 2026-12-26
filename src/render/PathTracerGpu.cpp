@@ -113,7 +113,8 @@ bool PtGpuRenderer::Render(gpu::CommandContext& ctx, const std::vector<PtMateria
         if (geo) ctx.Upload(geo.get(), px.data(), kGeoWidth * sizeof(float4));
         envTex.reset();
         envCdf.reset();
-        if (scene->env && scene->env->width > 0) {
+        // (the last row of the table holds one marginal value per image row: never more rows than columns)
+        if (scene->env && scene->env->height > 0 && scene->env->width >= scene->env->height) {
             const PtEnvironment& e = *scene->env;
             envTex = gpu::Dev().CreateTexture(e.width, e.height, gpu::Format::RGBA32F, "PtEnv");
             if (envTex) ctx.Upload(envTex.get(), e.pixels.data(), e.width * sizeof(float4));

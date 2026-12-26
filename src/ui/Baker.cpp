@@ -129,7 +129,9 @@ void App::StartBake(DocView& v) {
 void App::PollBake() {
     auto& B = baker;
     if (!B.running || B.job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-    BakeResult r = B.job.get();
+    BakeResult r;
+    try { r = B.job.get(); }
+    catch (const std::exception& e) { r = {}; r.error = e.what(); }  // (out of memory: the editor goes on)
     B.running = false;
     bool alive = false;
     for (auto& d : docs) alive |= d.get() == B.view;

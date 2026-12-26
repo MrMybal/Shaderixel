@@ -449,7 +449,7 @@ void App::UpdateExec() {
     if (!execRun) return;
     ExecRun& r = *execRun;
     if (!ViewAlive(r.view)) { execRun.reset(); return; }
-    if (r.waiting) return;
+    if (r.waiting && (r.pendingSent || !r.pendingImage)) return;  // (an image read back is still to be sent, below)
     Document& d = *r.view->doc;
     Renderer& rd = r.view->renderer;
     auto flat = [&](Id inner) { return r.owner ? FlatChildId(r.owner, inner) : inner; };

@@ -39,6 +39,7 @@ gpu::Texture* Renderer::PoolGet(u32 w, u32 h, gpu::Format f) {
         }
     PoolEntry e;
     e.tex = gpu::Dev().CreateTexture(rw, rh, f, "TileTmp");
+    if (!e.tex) return nullptr;
     e.used = true;
     pool.push_back(e);
     return e.tex.get();
@@ -49,11 +50,73 @@ void Renderer::PoolReset(bool trim) {
     if (trim && pool.size() > 48) pool.erase(pool.begin() + 48, pool.end());
 }
 
+u64 Renderer::StructHashDeep(Document& doc, Id root, std::unordered_map<Id, u64>& memo, int& maxHalo, bool& compiling) {
+    std::vector<Id> stack{root};
+    std::unordered_set<Id> open;
+    while (!stack.empty()) {
+        const Id id = stack.back();
+        if (memo.count(id)) { stack.pop_back(); continue; }
+        if (open.insert(id).second) {
+            const size_t before = stack.size();
+            const Node* n = FindNode(doc, id);
+            // (as in StructHash: the inputs of a stored result do not count)
+            if (n && !(n->kind == NodeKind::Action && n->surface) && !(n->kind == NodeKind::Tool && ToolBaked(*n)))
+                for (size_t k = n->inputs.size(); k-- > 0;)
+                    if (!memo.count(n->inputs[k]) && !open.count(n->inputs[k])) stack.push_back(n->inputs[k]);
+            if (stack.size() > before) continue;
+        }
+        stack.pop_back();
+        StructHash(doc, id, memo, maxHalo, compiling);
+    }
+    return StructHash(doc, root, memo, maxHalo, compiling);
+}
+
+static u64 TileKey(Id id, const Rect& need) {
+    Hasher h;
+    h.Pod(id);
+    h.Pod(need);
+    return h.h;
+}
+
+Renderer::TileRes Renderer::EvalTileDeep(Document& doc, gpu::CommandContext& ctx, Id root, const Rect& need) {
+    struct Item { Id id; Rect need; };
+    std::vector<Item> stack{{root, need}};
+    std::unordered_set<u64> open;
+    while (!stack.empty()) {
+        const Item at = stack.back();
+        const u64 key = TileKey(at.id, at.need);
+        if (!at.id || at.need.Empty() || tileMemo.count(key)) { stack.pop_back(); continue; }
+        if (open.insert(key).second) {
+            const size_t before = stack.size();
+            if (const Node* n = FindNode(doc, at.id)) {
+                Rect area = at.need;
+                bool full = false;
+                if (n->kind == NodeKind::Effect && !n->bypass)
+                    if (const EffectDefPtr def = n->fx.Def(); def && ProgramFor(def)->state.load() == gpu::Program::State::Ready) {
+                        const int halo = EffectHalo(*def, EffectParams(doc, *n));
+                        full = halo < 0;
+                        if (!full) area = Grow(at.need, halo, (int)doc.Width(), (int)doc.Height());
+                    }
+                int in[4];
+                for (int k = full ? 0 : UsedInputs(doc, *n, true, in); k-- > 0;) {
+                    const Id src = n->inputs[in[k]];
+                    const u64 sk = TileKey(src, area);
+                    if (src && !tileMemo.count(sk) && !open.count(sk)) stack.push_back({src, area});
+                }
+            }
+            if (stack.size() > before) continue;
+        }
+        stack.pop_back();
+        EvalTile(doc, ctx, at.id, at.need, 0);
+    }
+    return EvalTile(doc, ctx, root, need, 0);
+}
+
 u64 Renderer::StructHash(Document& doc, Id id, std::unordered_map<Id, u64>& memo, int& maxHalo, bool& compiling) {
     auto it = memo.find(id);
     if (it != memo.end()) return it->second;
     memo[id] = 0;
-    const Node* n = EvalGraph(doc).Find(id);
+    const Node* n = FindNode(doc, id);
     if (!n) return 0;
     Hasher h;
     h.Pod(n->kind);
@@ -85,7 +148,7 @@ u64 Renderer::StructHash(Document& doc, Id id, std::unordered_map<Id, u64>& memo
                 auto packed = PackParams(*def, EffectParams(doc, *n), &n->fx.curves, &n->fx.luts);
                 h.Bytes(packed.data(), packed.size() * sizeof(float4));
                 if (!n->bypass) {
-                    int halo = EffectHalo(*def, n->fx.params);
+                    int halo = EffectHalo(*def, EffectParams(doc, *n));  // (a linked radius counts as linked)
                     if (halo < 0 || maxHalo < 0) maxHalo = -1;
                     else maxHalo += halo;
                 }
@@ -108,6 +171,7 @@ Renderer::TileRes Renderer::EvalTileInput(Document& doc, gpu::CommandContext& ct
     auto* k = Kernel("channel_extract.slang");
     if (!k) { pending = true; return {}; }
     gpu::Texture* out = PoolGet((u32)need.Width(), (u32)need.Height(), src.tex->GetFormat());
+    if (!out) { tileFailed = true; return {}; }
     struct { u32 w, h; i32 ox, oy; u32 ch; } root = {(u32)need.Width(), (u32)need.Height(), need.x0 - src.origin.x, need.y0 - src.origin.y, ch};
     gpu::DispatchDesc d;
     d.pipeline = k;
@@ -120,10 +184,10 @@ Renderer::TileRes Renderer::EvalTileInput(Document& doc, gpu::CommandContext& ct
 
 Renderer::TileRes Renderer::EvalTile(Document& doc, gpu::CommandContext& ctx, Id id, const Rect& need, int depth) {
     if (!id || depth > 256 || need.Empty()) return {};
-    u64 key = ((u64)id << 32) ^ ((u64)need.x0 * 73856093u) ^ ((u64)need.y0 * 19349663u) ^ ((u64)need.x1 * 83492791u) ^ ((u64)need.y1 * 2654435761u);
+    const u64 key = TileKey(id, need);
     auto memo = tileMemo.find(key);
     if (memo != tileMemo.end()) return memo->second;
-    const Node* n = EvalGraph(doc).Find(id);
+    const Node* n = FindNode(doc, id);
     if (!n) return {};
     const int W = (int)doc.Width(), H = (int)doc.Height();
     const gpu::Format fmt = SurfaceFormat(doc.GetPrecision());
@@ -158,6 +222,7 @@ Renderer::TileRes Renderer::EvalTile(Document& doc, gpu::CommandContext& ctx, Id
             if (n->bypass || !in[1].tex) { res = in[0]; break; }
             auto* p = Kernel("composite.slang");
             gpu::Texture* out = PoolGet((u32)need.Width(), (u32)need.Height(), fmt);
+            if (!p || !out) { tileFailed = true; break; }
             gpu::DispatchDesc d;
             d.pipeline = p;
             d.srv[0] = in[0].tex;
@@ -184,17 +249,20 @@ Renderer::TileRes Renderer::EvalTile(Document& doc, gpu::CommandContext& ctx, Id
             }
             auto prog = ProgramFor(def);
             if (prog->state.load() != gpu::Program::State::Ready) {
-                pending = prog->state.load() == gpu::Program::State::Pending;
+                if (prog->state.load() == gpu::Program::State::Pending) pending = true;
+                else failed[id] = prog->errors;
                 res = n->inputs.empty() ? TileRes{} : EvalTileInput(doc, ctx, *n, 0, need, depth + 1);
                 break;
             }
-            int halo = EffectHalo(*def, n->fx.params);
+            failed.erase(id);
+            int halo = EffectHalo(*def, EffectParams(doc, *n));
             Rect area = halo < 0 ? need : Grow(need, halo, W, H);
             TileRes in[4];
             for (int i = 0; i < 4 && i < nin && i < (int)n->inputs.size(); ++i) {
                 if (!n->inputs[i]) continue;
                 if (halo < 0) {
                     // Global effect: full-resolution input from the cached path.
+                    EvalDeep(doc, ctx, n->inputs[i]);
                     EvalResult full = EvalInput(doc, ctx, *n, i, depth + 1);
                     in[i] = {full.tex, {0, 0}};
                 } else {
@@ -206,6 +274,7 @@ Renderer::TileRes Renderer::EvalTile(Document& doc, gpu::CommandContext& ctx, Id
             for (int i = 0; i < 4; ++i) if (in[i].tex) mask |= 1u << i;
             gpu::Texture* a = PoolGet((u32)area.Width(), (u32)area.Height(), fmt);
             gpu::Texture* b = def->passes > 1 ? PoolGet((u32)area.Width(), (u32)area.Height(), fmt) : nullptr;
+            if (!a || (def->passes > 1 && !b)) { tileFailed = true; break; }
             gpu::Texture* last = a;
             for (int p = 0; p < def->passes; ++p) {
                 gpu::Texture* dst = (p % 2 == 0) ? a : b;
@@ -234,12 +303,12 @@ Renderer::TileRes Renderer::EvalTile(Document& doc, gpu::CommandContext& ctx, Id
 
 gpu::Texture* Renderer::TiledNodePreview(Document& doc, gpu::CommandContext& ctx, Id node, const Rect& area, u64* hash) {
     const Rect r = area.Clipped((int)doc.Width(), (int)doc.Height());
-    if (!doc.tiled || r.Empty() || !EvalGraph(doc).Find(node)) return nullptr;
+    if (!doc.tiled || r.Empty() || !FindNode(doc, node)) return nullptr;
     // What the preview depends on: the node and everything upstream (structure, parameters), the pixels, the area.
     std::unordered_map<Id, u64> memo;
     int halo = 0;
     bool compiling = false;
-    u64 h = StructHash(doc, node, memo, halo, compiling) * 1099511628211ull;
+    u64 h = StructHashDeep(doc, node, memo, halo, compiling) * 1099511628211ull;
     for (auto& [sid, s] : doc.S().surfaces) h = (h ^ (s.version + sid * 2654435761ull)) * 1099511628211ull;
     h ^= ((u64)r.x0 << 48) ^ ((u64)r.y0 << 32) ^ ((u64)r.Width() << 16) ^ (u64)r.Height();
     // Previews of deleted nodes are dropped (their textures freed).
@@ -253,9 +322,9 @@ gpu::Texture* Renderer::TiledNodePreview(Document& doc, gpu::CommandContext& ctx
     tiledPreviewFrame = frame;
     tileMemo.clear();
     PoolReset(false);
-    TileRes res = EvalTile(doc, ctx, node, r, 0);
-    if (res.tex) {
-        Ensure(P.tex, (u32)r.Width(), (u32)r.Height(), SurfaceFormat(doc.GetPrecision()), "TiledPreview");
+    tileFailed = false;
+    TileRes res = EvalTileDeep(doc, ctx, node, r);
+    if (res.tex && !tileFailed && Ensure(P.tex, (u32)r.Width(), (u32)r.Height(), SurfaceFormat(doc.GetPrecision()), "TiledPreview")) {
         ctx.CopyRegion(P.tex.get(), 0, 0, res.tex, {r.x0 - res.origin.x, r.y0 - res.origin.y, r.x1 - res.origin.x, r.y1 - res.origin.y});
         P.hash = h;
     }
@@ -274,6 +343,7 @@ gpu::Texture* Renderer::EvaluateTiled(Document& doc, gpu::CommandContext& ctx, c
     // (Re)allocate the output and the tile grid.
     if (!tiledOut || tiledOut->Width() != W || tiledOut->Height() != H || tiledOut->GetFormat() != fmt) {
         tiledOut = gpu::Dev().CreateTexture(W, H, fmt, "TiledOutput");
+        if (!tiledOut) return nullptr;
         tilesX = ((int)W + T - 1) / T;
         tilesY = ((int)H + T - 1) / T;
         tileDirty.assign((size_t)tilesX * tilesY, 1);
@@ -284,7 +354,7 @@ gpu::Texture* Renderer::EvaluateTiled(Document& doc, gpu::CommandContext& ctx, c
     std::unordered_map<Id, u64> memo;
     int maxHalo = 0;
     bool compiling = false;
-    u64 sh = StructHash(doc, EvalGraph(doc).output, memo, maxHalo, compiling);
+    u64 sh = StructHashDeep(doc, EvalGraph(doc).output, memo, maxHalo, compiling);
     sh ^= ((u64)W << 20) ^ H;
     if (sh != tiledStruct) {
         std::fill(tileDirty.begin(), tileDirty.end(), 1);
@@ -330,7 +400,9 @@ gpu::Texture* Renderer::EvaluateTiled(Document& doc, gpu::CommandContext& ctx, c
         Rect tile = Rect{(i % tilesX) * T, (i / tilesX) * T, (i % tilesX + 1) * T, (i / tilesX + 1) * T}.Clipped((int)W, (int)H);
         tileMemo.clear();
         PoolReset(false);
-        TileRes r = EvalTile(doc, ctx, EvalGraph(doc).output, tile, 0);
+        tileFailed = false;
+        TileRes r = EvalTileDeep(doc, ctx, EvalGraph(doc).output, tile);
+        if (tileFailed) break;  // out of video memory: the tile stays to be done
         if (r.tex) {
             ctx.CopyRegion(tiledOut.get(), tile.x0, tile.y0, r.tex, {tile.x0 - r.origin.x, tile.y0 - r.origin.y, tile.x1 - r.origin.x, tile.y1 - r.origin.y});
         } else {

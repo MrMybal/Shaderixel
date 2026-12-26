@@ -3,6 +3,7 @@
 // names below on another (two page-sized layers whatever the count); flattened on request. One image per frame,
 // progress and cancel in the job window; an unreadable file takes no cell.
 #include "ui/App.h"
+#include "core/Files.h"
 #include "render/Dispatch.h"
 #include "io/WicLoad.h"
 #include "io/TextRaster.h"
@@ -81,12 +82,7 @@ void App::StartContactSheet() {
         for (auto* x : exts) image |= e == x;
         if (image) C.files.push_back(PathUtf8(p));
     };
-    std::error_code ec;
-    if (C.subfolders) {
-        for (auto& e : std::filesystem::recursive_directory_iterator(Utf8Path(C.folder), ec)) if (e.is_regular_file()) consider(e.path());
-    } else {
-        for (auto& e : std::filesystem::directory_iterator(Utf8Path(C.folder), ec)) if (e.is_regular_file()) consider(e.path());
-    }
+    ForEachFile(C.folder, C.subfolders, consider);
     std::sort(C.files.begin(), C.files.end());
     if (C.files.empty()) { Status("Planche contact : aucune image dans " + C.folder); return; }
     C.index = 0;
@@ -175,6 +171,13 @@ void App::ContactSheetTick() {
     gpu::TexturePtr img;
     u32 iw = 0, ih = 0;
     DocView* host = C.page ? C.page : Active();
+    if (!host) {
+        // No document open yet: the first image is decoded with a renderer of its own.
+        auto loader = std::make_shared<DocView>();
+        loader->doc = std::make_unique<Document>(1, 1, Precision::Half16, DocMode::Layers, "");
+        deferredViews.push_back({frameCounter, loader});
+        host = loader.get();
+    }
     if (wic) {
         std::vector<float> px;
         int w = 0, h = 0;
@@ -183,7 +186,7 @@ void App::ContactSheetTick() {
             iw = (u32)w;
             ih = (u32)h;
         }
-    } else if (host) {
+    } else {
         img = LoadImageTexture(*host, file, iw, ih);
         loadedSubDoc.reset();  // (only the image is used)
     }

@@ -41,7 +41,10 @@ gpu::Texture* App::ChannelTexture(DocView& v, PbrChannel c) {
             return source;
         }
         Hasher hash;
-        hash.Pod(source); hash.Pod(v.renderer.NodeHash(n.inputs[1])); hash.Pod(d.ContentVersion());
+        // (the hash of the node follows the pixels it is made of; the whole document only counts when it has none)
+        const u64 content = v.renderer.NodeHash(n.inputs[1]);
+        hash.Pod(source); hash.Pod(content);
+        if (!content) hash.Pod(d.ContentVersion());
         std::vector<Rect> disabled;
         for (const auto& [set,rect] : ExportParts(v,true)) if (!(d.TextureSetChannels(set) & (1u << (int)c))) {
             disabled.push_back(rect);

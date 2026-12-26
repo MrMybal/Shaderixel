@@ -167,6 +167,11 @@ void App::UpdateSelectSubject() {
             const auto stop = modelHubStop.get_token();
             J.model = std::make_shared<modelhub::Result>();
             J.proc = std::async(std::launch::async, [cmd, service, modelId, stop, result = J.model] {
+                // The copy of the image goes with the run, even when the document was closed meanwhile.
+                struct Remove {
+                    std::filesystem::path file;
+                    ~Remove() { std::error_code ec; std::filesystem::remove(file, ec); }
+                } input{Utf8Path(cmd[2])};
                 *result = modelhub::Subject(service, modelId, false, stop);
                 if (!result->ready()) return 5;
                 // Pass the actual shared entry; rembg must not create a private weight cache.

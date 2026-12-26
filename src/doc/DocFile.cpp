@@ -725,7 +725,8 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
                     if (encoded.empty() || encoded.size() > 48u*1024*1024) return false;
                     bytes = net::Base64Decode(encoded);
                 }
-                if (bytes.size() < 24 || bytes.size() > 32u*1024*1024 || std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8)) return false;
+                // The size accepted by the import of a map: a smaller limit here refused projects just saved.
+                if (bytes.size() < 24 || bytes.size() > 256u*1024*1024 || std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8)) return false;
                 data = std::make_shared<const std::vector<u8>>(std::move(bytes));
             }
             target = data;
@@ -768,7 +769,7 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
             for (const auto& mask : m["corrections"].Elements()) {
                 if (!mask.IsObject() || !mask["id"].U() || !ids.insert(mask["id"].U()).second ||
                     mask["channel"].S().size() != 1 || std::string("rgba").find(mask["channel"].S()) == std::string::npos ||
-                    !in.masks || (!in.roughness && mask["delta"].F()!=0)) {
+                    !in.masks || (!in.roughness && mask["enabled"].B(true) && mask["delta"].F()!=0)) {
                     if (error) *error = "Masque de matière invalide";
                     return nullptr;
                 }
@@ -1008,6 +1009,12 @@ std::unique_ptr<Document> DeserializeDocument(const Json& j, const std::vector<S
     for (auto& [id, sf] : s.surfaces) maxId = std::max(maxId, id + 1);
     for (auto& n : s.graph.nodes) if (n.id < 0x40000000u) maxId = std::max(maxId, n.id + 1);
     s.nextId = std::max(s.nextId, maxId);
+    // Layers without an identifier of their own (a damaged file) would be mistaken for one another.
+    {
+        std::set<Id> known;
+        for (auto& l : s.layers)
+            if (!l.id || l.id >= 0x40000000u || !known.insert(l.id).second) known.insert(l.id = doc->NewId());
+    }
     // Parents that loop (a damaged file) would hang the layer tree: such layers go to the top level.
     for (auto& l : s.layers) {
         Id p = l.parent;

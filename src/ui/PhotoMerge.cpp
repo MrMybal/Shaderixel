@@ -3,6 +3,7 @@
 // Feature matching and the heavy per-pixel work run on worker threads; the
 // results are applied on the main thread (GPU warps, layer masks).
 #include "ui/App.h"
+#include "core/Files.h"
 #include "io/Align.h"
 #include "io/WicLoad.h"
 #include "doc/Effects.h"
@@ -221,8 +222,7 @@ void App::UpdatePhotoJob() {
             if (J.kind == 1 || J.kind == 4) {
                 for (auto& f : J.files) {
                     PhotoJob::Img im;
-                    int c = 0;
-                    u8* p = stbi_load(f.c_str(), &im.w, &im.h, &c, 4);
+                    u8* p = LoadUpright(f, im.w, im.h);
                     if (!p) {
                         // WIC (TIFF, RAW...): linear float -> 8-bit sRGB for the analysis.
                         std::vector<float> fl;
@@ -448,7 +448,10 @@ void App::UpdatePhotoJob() {
             Status(b);
             return;
         }
-        if (!J.work.get()) { finishError("Échec : " + J.error); return; }
+        bool done = false;
+        try { done = J.work.get(); }
+        catch (const std::exception& e) { J.error = e.what(); }  // (out of memory...)
+        if (!done) { finishError("Échec : " + J.error); return; }
         ApplyPhotoJob(J);
         photoJob.reset();
     }
@@ -558,6 +561,11 @@ void App::ApplyPhotoJob(PhotoJob& J) {
     }
     DocView* v = J.view;
     Document& d = *v->doc;
+    for (auto& im : J.imgs)
+        if (const Surface* s = d.GetSurface(im.surface); s && s->tex && ((int)s->tex->Width() != im.w || (int)s->tex->Height() != im.h)) {
+            Status("Alignement / fusion automatique : l'image a changé de taille entre-temps");
+            return;
+        }
     if (J.kind == 2) {
         v->history.BeginGroup();
         int moved = 0;
@@ -570,6 +578,8 @@ void App::ApplyPhotoJob(PhotoJob& J) {
             Surface* s = d.GetSurface(im.surface);
             if (!s) continue;
             auto before = gpu::Dev().CreateTexture(s->tex->Width(), s->tex->Height(), s->tex->GetFormat(), "UndoBefore");
+            auto after = gpu::Dev().CreateTexture(s->tex->Width(), s->tex->Height(), s->tex->GetFormat(), "UndoAfter");
+            if (!before || !after) continue;  // out of video memory: this layer stays where it is
             ctx->CopyTexture(before.get(), s->tex.get());
             WarpMesh mesh;
             mesh.nx = mesh.ny = 16;
@@ -580,7 +590,6 @@ void App::ApplyPhotoJob(PhotoJob& J) {
                     mesh.dst.push_back(align::Apply(im.m, p));
                 }
             v->renderer.WarpPreview(d, *ctx, im.surface, before.get(), nullptr, Rect{0, 0, im.w, im.h}, mesh, false);
-            auto after = gpu::Dev().CreateTexture(s->tex->Width(), s->tex->Height(), s->tex->GetFormat(), "UndoAfter");
             ctx->CopyTexture(after.get(), s->tex.get());
             v->history.PushPaint("Alignement automatique", im.surface, {0, 0, im.w, im.h}, before, after);
             ++moved;
@@ -622,6 +631,10 @@ bool App::OpenWithWic(const std::string& path, bool asLayer) {
     if (!LoadPhotoFloat(path, px, w, h, &info, &err)) {
         Status("Impossible d'ouvrir " + path + " : " + err);
         return false;
+    }
+    if (w > 16384 || h > 16384) {
+        Status("Image trop grande : " + std::to_string(w) + " x " + std::to_string(h) + " (16384 pixels de côté au plus)");
+        return true;  // (read, and refused: no other reader to try)
     }
     std::string name = PathUtf8(Utf8Path(path).filename());
     DocView* v = Active();
@@ -723,7 +736,7 @@ void App::DrawPhotoDialog() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Documents ouverts"))
-            for (auto& dv : docs) if (!dv->doc->path.empty() && std::filesystem::exists(Utf8Path(dv->doc->path))) P.files.push_back(dv->doc->path);
+            for (auto& dv : docs) if (FileExists(dv->doc->path)) P.files.push_back(dv->doc->path);
     }
     ImGui::SeparatorText("Options");
     if (P.kind == 1 || P.kind == 2) {

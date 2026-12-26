@@ -237,7 +237,7 @@ void App::UpdateGenerativeFill() {
             if (!err.empty() || !alive) { Status("Remplissage génératif : " + (err.empty() ? std::string("document fermé") : err)); return; }
             Document& d = *v->doc;
             Edit e(d, v->history, "Remplissage génératif");
-            Layer& l = d.AddPixelLayer("IA : " + prompt.substr(0, 40));
+            Layer& l = d.AddPixelLayer("IA : " + Utf8Cut(prompt, 40));
             Id layerId = l.id, surface = l.surface;
             d.CancelPendingClear(surface);
             v->renderer.Import(d, *ctx, surface, pixels.data(), (u32)cw, (u32)ch, false, {r.x0, r.y0});

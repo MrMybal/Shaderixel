@@ -1,5 +1,6 @@
 // Shared colour math and ICC/TIFF container I/O (all platforms).
 #include "io/ColorMgmt.h"
+#include "core/Deflate.h"
 #include <stb_image.h>
 #include <algorithm>
 #include <cmath>
@@ -85,6 +86,51 @@ std::vector<u8> ReadEmbeddedIcc(const std::string& path) {
     return icc;
 }
 
+std::vector<u8> ReadProfile(const std::string& path) {
+    std::ifstream f(Utf8Path(path), std::ios::binary);
+    std::vector<u8> icc((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (icc.size() < 132 || memcmp(&icc[36], "acsp", 4)) icc.clear();
+    return icc;
+}
+
+std::string WithIcc(std::string file, const std::vector<u8>& icc) {
+    if (icc.empty()) return file;
+    auto be = [](std::string& to, u32 v, int bytes) { while (bytes--) to += (char)(v >> (bytes * 8)); };
+    std::string add;
+    if (file.size() > 33 && !file.compare(1, 3, "PNG")) {
+        // One iCCP chunk, right after the header.
+        std::string body = "iCCPICC profile";
+        body.append(2, '\0');  // end of the name, then the method: deflate
+        const std::vector<u8> z = deflate::ZlibCompress(icc.data(), icc.size());
+        body.append((const char*)z.data(), z.size());
+        u32 crc = ~0u;
+        for (const char c : body) {
+            crc ^= (u8)c;
+            for (int k = 0; k < 8; ++k) crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320u : 0);
+        }
+        be(add, (u32)body.size() - 4, 4);
+        add += body;
+        be(add, ~crc, 4);
+        file.insert(33, add);
+    } else if (file.size() > 20 && (u8)file[0] == 0xFF && (u8)file[1] == 0xD8) {
+        // APP2 segments of 64 KB at most, after the JFIF one.
+        const size_t part = 65519, count = (icc.size() + part - 1) / part;
+        if (count > 255) return file;
+        for (size_t i = 0; i < count; ++i) {
+            const size_t n = std::min(part, icc.size() - i * part);
+            be(add, 0xFFE2, 2);
+            be(add, (u32)n + 16, 2);
+            add.append("ICC_PROFILE", 12);
+            be(add, (u32)i + 1, 1);
+            be(add, (u32)count, 1);
+            add.append((const char*)&icc[i * part], n);
+        }
+        const size_t jfif = (u8)file[2] == 0xFF && (u8)file[3] == 0xE0 ? 2 + ((size_t)(u8)file[4] << 8 | (u8)file[5]) : 0;
+        file.insert(std::min(2 + jfif, file.size()), add);
+    }
+    return file;
+}
+
 std::string StoreEmbeddedIcc(const std::vector<u8>& icc) {
     if (icc.size() < 132) return "";
     // sRGB-like profiles: keep the document in sRGB (description tag mentions sRGB).
@@ -93,13 +139,19 @@ std::string StoreEmbeddedIcc(const std::vector<u8>& icc) {
     if (BE32(&icc[16]) != 'RGB ') return "";
     Hasher h;
     h.Bytes(icc.data(), icc.size());
-    std::filesystem::create_directories(Utf8Path(UserProfileDir()));
+    std::error_code ec;
+    std::filesystem::create_directories(Utf8Path(UserProfileDir()), ec);
     char name[64];
     snprintf(name, sizeof(name), "/embedded_%016llx.icc", (unsigned long long)h.h);
     std::string path = UserProfileDir() + name;
-    if (!std::filesystem::exists(Utf8Path(path))) {
+    if (!std::filesystem::exists(Utf8Path(path), ec)) {
         std::ofstream o(Utf8Path(path), std::ios::binary);
         o.write((const char*)icc.data(), (std::streamsize)icc.size());
+        o.close();
+        if (!o) {  // disk full, read-only folder: no half profile under this name
+            std::filesystem::remove(Utf8Path(path), ec);
+            return "";
+        }
         Profiles(true);
     }
     return path;
@@ -113,7 +165,9 @@ bool WriteCmykTiff(const std::string& path, const u8* cmyk, u32 w, u32 h, const 
         std::ifstream f(Utf8Path(iccPath), std::ios::binary);
         icc.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     }
-    std::ofstream o(Utf8Path(path), std::ios::binary);
+    // Written beside, then renamed: a full disk leaves the previous file as it was.
+    const std::string part = path + ".part";
+    std::ofstream o(Utf8Path(part), std::ios::binary);
     if (!o) return false;
     auto u16le = [&](u16 v) { o.put((char)(v & 255)); o.put((char)(v >> 8)); };
     auto u32le = [&](u32 v) { for (int i = 0; i < 4; ++i) o.put((char)((v >> (i * 8)) & 255)); };
@@ -142,7 +196,12 @@ bool WriteCmykTiff(const std::string& path, const u8* cmyk, u32 w, u32 h, const 
         else u32le(t.value);
     }
     u32le(0);
-    return (bool)o;
+    o.close();
+    std::error_code ec;
+    if (o) std::filesystem::rename(Utf8Path(part), Utf8Path(path), ec);
+    if (o && !ec) return true;
+    std::filesystem::remove(Utf8Path(part), ec);
+    return false;
 }
 
 }  // namespace sx::color

@@ -200,6 +200,7 @@ void App::RegisterApi() {
                     result=std::move(ready);
                     return true;
                 };
+                pending.ended=[job]{return job.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
                 return pending;
             },{},true});
     }

@@ -613,10 +613,12 @@ void App::RegisterAiOps() {
                              if (i + 1 < pts.size() && pts[i + 1].IsArray() && pts[i + 1].Size() >= 2) {
                                  float2 c{pts[i + 1].At(0).F(), pts[i + 1].At(1).F()};
                                  float pc = pts[i + 1].Size() > 2 ? pts[i + 1].At(2).F(1) : 1.0f;
-                                 float len = Length(c - a);
-                                 float step = std::max(1.0f, b.size * 0.1f);
-                                 for (float t = 0; t < len; t += step) {
-                                     float k = t / std::max(len, 1e-4f);
+                                 const float len = Length(c - a), step = std::max(1.0f, b.size * 0.1f);
+                                 // (counted: adding the step to a far larger distance would never end)
+                                 if (!(len < 1e6f)) return AiResult::Fail("InvalidParameters", "point hors limites");
+                                 const int count = (int)std::ceil(len / step);
+                                 for (int n = 0; n < count; ++n) {
+                                     const float k = n * step / std::max(len, 1e-4f);
                                      float pr = pa + (pc - pa) * k;
                                      dabs.push_back({a.x + (c.x - a.x) * k, a.y + (c.y - a.y) * k, b.size * 0.5f * pr, 1.0f});
                                  }
@@ -670,7 +672,7 @@ void App::RegisterAiOps() {
                          if (ext == ".sx3d" && v->doc->kind != 1)
                              return AiResult::Fail("InvalidParameters", "Le format SX3D nécessite un projet Paint 3D");
                          if (ext == ".sxl" || ext == ".sx3d") SaveDocument(*v, path, false, noteResult);
-                         else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tga" || ext == ".bmp")
+                         else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tif" || ext == ".tiff" || ext == ".tga" || ext == ".bmp")
                              ExportImage(path, v, noteResult);
                          else return AiResult::Fail("InvalidParameters", "extension non supportée");
                          AiResult result;

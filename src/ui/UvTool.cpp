@@ -141,7 +141,9 @@ void App::DrawUvToolWindow() {
     // Job state.
     bool running = uvJob && uvJob->work.valid() && uvJob->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
     if (uvJob && uvJob->work.valid() && !running) {
-        bool ok = uvJob->work.get();
+        bool ok = false;
+        try { ok = uvJob->work.get(); }
+        catch (const std::exception& e) { uvJob->result.error = e.what(); }
         T.hasResult = ok;
         T.message = ok ? uvJob->result.error : "Échec : " + uvJob->result.error;
         if (ok) T.preview = true;

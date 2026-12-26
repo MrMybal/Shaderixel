@@ -51,6 +51,7 @@ bool Renderer::HealRegion(Document& doc, gpu::CommandContext& ctx, History& hist
     Ensure(healD, W, H, gpu::Format::RGBA32F, "HealDiff");
     Ensure(healW, W, H, gpu::Format::RGBA32F, "HealWeight");
     Ensure(healTmp, W, H, gpu::Format::RGBA32F, "HealTmp");
+    if (!before || !healD || !healW || !healTmp) { healD.reset(); healW.reset(); healTmp.reset(); return false; }
     gpu::Texture* src = source ? source : before.get();
     auto run = [&](u32 mode, gpu::Texture* out0, gpu::Texture* out1) {
         HealCB cb = {W, H, mode, 0, offset.x, offset.y, 0, 0};
@@ -72,6 +73,8 @@ bool Renderer::HealRegion(Document& doc, gpu::CommandContext& ctx, History& hist
     BoxBlurInPlace(ctx, healD.get(), healTmp.get(), radius, 3);
     BoxBlurInPlace(ctx, healW.get(), healTmp.get(), radius, 3);
     run(3, s->tex.get(), nullptr);
+    // 48 bytes a pixel (1.7 GB for 6000 x 6000): given back until the next stroke.
+    healD.reset(); healW.reset(); healTmp.reset();
     auto after = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoAfter");
     ctx.CopyTexture(after.get(), s->tex.get());
     hist.PushPaint(label, surface, {0, 0, (int)W, (int)H}, before, after);
@@ -86,6 +89,7 @@ bool Renderer::PasteMasked(Document& doc, gpu::CommandContext& ctx, History& his
     if (!s || !crop || !mask || !k) return false;
     const u32 W = s->tex->Width(), H = s->tex->Height();
     auto before = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoBefore");
+    if (!before) return false;
     ctx.CopyTexture(before.get(), s->tex.get());
     HealCB cb = {W, H, 4, 0, 0, 0, origin.x, origin.y};
     gpu::DispatchDesc d;

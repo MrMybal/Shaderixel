@@ -745,7 +745,7 @@ struct Gen {
         else if (op == "oneminus") one("(1.0 - " + a[0].expr + ")", a[0].n);
         else if (op == "abs" || op == "frac" || op == "floor" || op == "ceil" || op == "sin" || op == "cos" || op == "exp2" || op == "saturate" || op == "normalize")
             one(op + "(" + a[0].expr + ")", a[0].n);
-        else if (op == "negate") one("(-" + a[0].expr + ")", a[0].n);
+        else if (op == "negate") one("(-(" + a[0].expr + "))", a[0].n);  // ("--0.5" is not an expression)
         else if (op == "reroute" || op == "funcout") one(a[0].expr, a[0].n);
         else if (op == "funcin") one("float4(" + F(n->value.x) + ", " + F(n->value.y) + ", " + F(n->value.z) + ", " + F(n->value.w) + ")", 4);  // alone: its default
         else if (op == "function") { Fail(id, "fonction non développée"); one("0.0", 1); }
@@ -770,8 +770,8 @@ struct Gen {
         } else if (op == "append") {
             int k = std::min(a[0].n + a[1].n, 4);
             int nb = k - a[0].n;
-            one("float" + std::to_string(k) + "(" + a[0].expr + ", " + Conv(a[1], std::max(nb, 1)) + ")", k);
-            if (k == 1) out.back() = a[0];
+            if (nb <= 0) one(a[0].expr, a[0].n);  // four components already: no room for B
+            else one("float" + std::to_string(k) + "(" + a[0].expr + ", " + Conv(a[1], nb) + ")", k);
         } else if (op == "make4") one("float4(" + S(0) + ", " + S(1) + ", " + S(2) + ", " + S(3) + ")", 4);
         else if (op == "make3") one("float3(" + S(0) + ", " + S(1) + ", " + S(2) + ")", 3);
         else if (op == "make2") one("float2(" + S(0) + ", " + S(1) + ")", 2);

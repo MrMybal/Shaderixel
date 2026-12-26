@@ -257,6 +257,7 @@ void App::TrimInput(DocView& v, ImVec2 canvasMin, bool hovered) {
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         if (trimUi.hoverEdge >= 0) {
             trimUi.dragging = true;
+            trimUi.uid = v.uid;
             trimUi.before = d.S();
             d.S().activeTrim = trimUi.hoverTrim;
         } else {
@@ -265,8 +266,9 @@ void App::TrimInput(DocView& v, ImVec2 canvasMin, bool hovered) {
         }
     }
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && trimUi.hoverEdge < 0) TrimSelectPixels(v, TrimAt(ts, dp));
+    if (trimUi.dragging && trimUi.uid != v.uid) trimUi.dragging = false;  // another document came to the front: its state must not get this step
     if (trimUi.dragging) {
-        Trim* t = trimUi.hoverTrim < (int)ts.trims.size() ? &ts.trims[trimUi.hoverTrim] : nullptr;
+        Trim* t = trimUi.hoverTrim >= 0 && trimUi.hoverTrim < (int)ts.trims.size() ? &ts.trims[trimUi.hoverTrim] : nullptr;
         if (t) {
             // Snapped to 8 px (Shift: 1 px), kept inside the document; the neighbor sharing the edge follows.
             const float step = io.KeyShift ? 1.0f : 8.0f;
@@ -456,11 +458,7 @@ void App::DrawTrimPanel() {
         ImGui::InputInt("##cols", &trimUi.splitCols, 0);
         trimUi.splitCols = std::clamp(trimUi.splitCols, 2, 32);
         ImGui::SameLine();
-        if (ImGui::Button("Découper en colonnes")) {
-            DocState before = d.S();
-            SplitTrim(ts, a, trimUi.splitCols, 1);
-            v->history.PushState("Découper le trim", before, d.S());
-        }
+        const bool split = ImGui::Button("Découper en colonnes");  // (done at the end: it replaces the trim shown here)
         ui::HelpTooltip("Coupe le trim en N tuiles (sans raccord horizontal).");
         ImGui::SliderFloat("Fondu du raccord", &trimUi.seamBlend, 0.05f, 0.5f, "%.2f");
         if (ImGui::Button("Rendre raccordable (calque actif)")) TrimMakeSeamless(*v, a);
@@ -488,6 +486,11 @@ void App::DrawTrimPanel() {
             }
             dl->PopClipRect();
             ImGui::Dummy(ImVec2(aw, th));
+        }
+        if (split) {
+            DocState before = d.S();
+            SplitTrim(ts, a, trimUi.splitCols, 1);
+            v->history.PushState("Découper le trim", before, d.S());
         }
     }
 

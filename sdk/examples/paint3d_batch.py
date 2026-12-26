@@ -190,7 +190,7 @@ class Worker:
             self.process.terminate()
         self.process.wait(timeout=20)
 
-    def invoke(self, op, **args):
+    def invoke(self, op, /, **args):  # (an operation may have a parameter called op)
         if op == 'download':
             command = [op,args['uri'],str(args['file'])]
         else:

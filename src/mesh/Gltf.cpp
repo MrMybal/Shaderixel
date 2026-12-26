@@ -139,6 +139,7 @@ struct Gltf {
         const Json& bv = doc["bufferViews"].At(acc["bufferView"].I());
         int buf = bv["buffer"].I();
         if (buf < 0 || buf >= (int)buffers.size()) { error = "tampon manquant"; return false; }
+        if (bv["byteOffset"].I() < 0 || acc["byteOffset"].I() < 0 || bv["byteStride"].I() < 0) { error = "accesseur hors du tampon"; return false; }
         size_t base = (size_t)bv["byteOffset"].I() + (size_t)acc["byteOffset"].I();
         size_t stride = bv.Has("byteStride") ? (size_t)bv["byteStride"].I() : (size_t)comps * csize;
         const std::vector<u8>& b = buffers[buf];

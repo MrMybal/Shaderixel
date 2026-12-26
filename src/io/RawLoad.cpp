@@ -16,6 +16,78 @@
 
 namespace sx {
 
+int JpegOrientation(FILE* f) {
+    const long start = ftell(f);
+    int result = 1;
+    auto byte = [&] { const int c = fgetc(f); return c == EOF ? 0u : (u32)c; };
+    if (byte() == 0xFF && byte() == 0xD8) {
+        // Segments up to the image data: FF, kind, length (which counts itself).
+        while (!feof(f)) {
+            if (byte() != 0xFF) break;
+            u32 kind = byte();
+            while (kind == 0xFF) kind = byte();
+            if (kind == 0xDA || kind == 0xD9 || !kind) break;
+            const u32 high = byte(), length = high << 8 | byte();
+            if (length < 2) break;
+            if (kind != 0xE1) { if (fseek(f, (long)length - 2, SEEK_CUR)) break; continue; }
+            std::vector<u8> d(length - 2);
+            if (fread(d.data(), 1, d.size(), f) != d.size()) break;
+            if (d.size() < 14 || memcmp(d.data(), "Exif\0\0", 6)) continue;  // (XMP uses the same kind)
+            const u8* t = d.data() + 6;
+            const size_t n = d.size() - 6;
+            const bool little = t[0] == 'I';
+            auto u16At = [&](size_t at) { return at + 2 > n ? 0u : little ? (u32)(t[at] | t[at + 1] << 8) : (u32)(t[at] << 8 | t[at + 1]); };
+            auto u32At = [&](size_t at) { return little ? u16At(at) | u16At(at + 2) << 16 : u16At(at) << 16 | u16At(at + 2); };
+            const size_t ifd = u32At(4);
+            if (ifd + 2 > n) break;
+            for (u32 i = 0, count = u16At(ifd); i < count && ifd + 2 + (i + 1) * 12 <= n; ++i)
+                if (const size_t at = ifd + 2 + i * 12; u16At(at) == 0x0112) {
+                    if (const u32 v = u16At(at + 8); v >= 1 && v <= 8) result = (int)v;
+                    break;
+                }
+            break;
+        }
+    }
+    fseek(f, start, SEEK_SET);
+    return result;
+}
+
+void SetUpright(void*& pixels, int& w, int& h, size_t bpp, int orientation) {
+    if (!pixels || orientation < 2 || orientation > 8 || w <= 0 || h <= 0) return;
+    const bool turned = orientation >= 5;
+    const int nw = turned ? h : w, nh = turned ? w : h;
+    u8* out = (u8*)malloc((size_t)nw * nh * bpp);
+    if (!out) return;
+    const u8* in = (const u8*)pixels;
+    for (int y = 0; y < nh; ++y)
+        for (int x = 0; x < nw; ++x) {
+            int sx = turned ? y : x, sy = turned ? x : y;
+            if (orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8) sx = w - 1 - sx;
+            if (orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7) sy = h - 1 - sy;
+            memcpy(out + ((size_t)y * nw + x) * bpp, in + ((size_t)sy * w + sx) * bpp, bpp);
+        }
+    free(pixels);
+    pixels = out;
+    w = nw;
+    h = nh;
+}
+
+u8* LoadUpright(FILE* f, int& w, int& h) {
+    const int orientation = JpegOrientation(f);
+    int comp = 0;
+    void* pixels = stbi_load_from_file(f, &w, &h, &comp, 4);
+    SetUpright(pixels, w, h, 4, orientation);
+    return (u8*)pixels;
+}
+
+u8* LoadUpright(const std::string& path, int& w, int& h) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, Widen(path).c_str(), L"rb") != 0 || !f) return nullptr;
+    u8* pixels = LoadUpright(f, w, h);
+    fclose(f);
+    return pixels;
+}
+
 std::string RawInfo::Summary() const {
     std::string s = make.empty() ? model : (model.find(make) == 0 ? model : make + " " + model);
     if (!lens.empty()) s += (s.empty() ? "" : ", ") + lens;

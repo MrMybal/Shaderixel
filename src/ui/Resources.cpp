@@ -2,6 +2,8 @@
 // .pat import), swatches (Nuancier panel, .aco / .ase / .gpl libraries) and
 // Photoshop brushes (.abr sampled tips -> textured brushes of the library).
 #include "ui/App.h"
+#include "core/Files.h"
+#include "io/ImageWrite.h"
 #include "ui/Lang.h"
 #include "ui/Theme.h"
 #include "io/AdobeFormats.h"
@@ -28,7 +30,7 @@ std::string Slugify(const std::string& s) {
         else if (!out.empty() && out.back() != '_') out.push_back('_');
     }
     while (!out.empty() && out.back() == '_') out.pop_back();
-    return out.empty() ? "item" : out.substr(0, 40);
+    return out.empty() ? "item" : Utf8Cut(out, 40);
 }
 
 std::string DirOfFile(const std::string& p) { return PathUtf8(Utf8Path(p).parent_path()); }
@@ -65,7 +67,7 @@ void App::EnsureDefaultPatterns() {
                 p[2] = (u8)std::lround(std::clamp(c.z, 0.0f, 1.0f) * 255);
                 p[3] = (u8)std::lround(std::clamp(c.w, 0.0f, 1.0f) * 255);
             }
-        stbi_write_png((PatternDir() + "/" + name + ".png").c_str(), n, n, 4, px.data(), n * 4);
+        WritePngFile(PatternDir() + "/" + name + ".png", px, (u32)n, (u32)n);
     };
     save("Damier", 64, [](int x, int y) { float v = ((x / 32 + y / 32) & 1) ? 0.85f : 0.35f; return float4{v, v, v, 1}; });
     save("Rayures", 32, [](int x, int y) { float v = ((x + y) % 32) < 12 ? 0.2f : 0.9f; return float4{v, v * 0.95f, v * 0.8f, 1}; });
@@ -246,7 +248,7 @@ void App::UpdateResources() {
                std::filesystem::exists(Utf8Path(texDir + "/brush_" + std::to_string(idx) + ".png"), ec))
             ++idx;
         const std::string texRel = "textures/user/brush_" + std::to_string(idx) + ".png";
-        if (!stbi_write_png((Brushes().Dir() + "/" + texRel).c_str(), side, side, 4, px.data(), side * 4)) {
+        if (!WritePngFile(Brushes().Dir() + "/" + texRel, px, (u32)side, (u32)side).empty()) {
             Status("Définir un pinceau : écriture impossible dans " + Brushes().Dir() + " (dossier en lecture seule ?)");
             return;
         }
@@ -272,16 +274,16 @@ void App::UpdateResources() {
     std::vector<u8> px((size_t)r.Width() * r.Height() * 4);
     for (int y = 0; y < r.Height(); ++y)
         memcpy(&px[(size_t)y * r.Width() * 4], &P.image->data[((size_t)(y + r.y0) * P.image->width + r.x0) * 4], (size_t)r.Width() * 4);
-    std::filesystem::create_directories(Utf8Path(PatternDir()));
+    std::error_code ec;
+    std::filesystem::create_directories(Utf8Path(PatternDir()), ec);
     // First "Motif N" no file uses (deleted patterns leave gaps: never overwrite one).
     std::string name, path;
-    std::error_code ec;
     for (size_t k = patterns.size() + 1;; ++k) {
         name = "Motif " + std::to_string(k);
         path = PatternDir() + "/" + name + ".png";
         if (!std::filesystem::exists(Utf8Path(path), ec)) break;
     }
-    if (!stbi_write_png(path.c_str(), r.Width(), r.Height(), 4, px.data(), r.Width() * 4)) {
+    if (!WritePngFile(path, px, (u32)r.Width(), (u32)r.Height()).empty()) {
         Status("Définir un motif : écriture impossible (" + path + ")");
         return;
     }
@@ -294,14 +296,22 @@ void App::ImportPatFile(const std::string& path) {
     std::vector<PatternImage> pats;
     std::string err;
     if (!ReadPat(path, pats, &err)) { Status("Motifs : " + err); return; }
-    std::filesystem::create_directories(Utf8Path(PatternDir()));
+    std::error_code ec;
+    std::filesystem::create_directories(Utf8Path(PatternDir()), ec);
+    int kept = 0;
+    std::string failed;
     for (auto& p : pats) {
         std::string name = p.name;
         for (auto& c : name) if (strchr("\\/:*?\"<>|", c)) c = '_';
-        stbi_write_png((PatternDir() + "/" + name + ".png").c_str(), p.w, p.h, 4, p.rgba.data(), p.w * 4);
+        // A pattern of the same name stays: unnamed patterns are all called "Motif N", like the user's own.
+        std::string file = PatternDir() + "/" + name + ".png";
+        for (int k = 2; FileExists(file); ++k) file = PatternDir() + "/" + name + " (" + std::to_string(k) + ").png";
+        const std::string error = WritePngFile(file, p.rgba, (u32)p.w, (u32)p.h);
+        if (error.empty()) ++kept;
+        else failed = error;
     }
     ScanPatterns();
-    Status(std::to_string(pats.size()) + " motif(s) importé(s)");
+    Status(std::to_string(kept) + " motif(s) importé(s)" + (failed.empty() ? "" : " ; échec : " + failed));
 }
 
 void App::DrawPatternsPanel() {
@@ -422,9 +432,14 @@ void App::DrawSwatchesPanel() {
         std::string f = platform::OpenFileDialog(hwnd, L"Nuanciers (*.aco, *.ase, *.gpl)\0*.aco;*.ase;*.gpl\0");
         if (!f.empty()) {
             // Kept in the swatches folder so it stays in the list.
-            std::string dst = SwatchDir() + "/" + PathUtf8(Utf8Path(f).filename());
+            const auto from = Utf8Path(f);
+            std::string dst = SwatchDir() + "/" + PathUtf8(from.filename());
+            // Another library of the same name (its swatches may have been changed here) stays.
+            if (!SameFile(f, dst))
+                for (int k = 2; FileExists(dst); ++k)
+                    dst = SwatchDir() + "/" + PathUtf8(from.stem()) + " (" + std::to_string(k) + ")" + PathUtf8(from.extension());
             std::error_code ec;
-            std::filesystem::copy_file(Utf8Path(f), Utf8Path(dst), std::filesystem::copy_options::overwrite_existing, ec);
+            if (!FileExists(dst)) std::filesystem::copy_file(from, Utf8Path(dst), ec);
             LoadSwatchLibrary(ec ? f : dst);
         }
     }
@@ -492,7 +507,9 @@ void App::ImportAbrFile(const std::string& path) {
         }
     }
     std::string texDir = Brushes().Dir() + "/textures/abr/" + set;
-    std::filesystem::create_directories(Utf8Path(texDir));
+    std::error_code denied;
+    std::filesystem::create_directories(Utf8Path(texDir), denied);
+    if (denied) { Status("Pinceaux : écriture impossible dans " + texDir + " (" + denied.message() + ")"); return; }
     std::ofstream(Utf8Path(texDir + "/source.txt"), std::ios::binary) << source;
     int n = 0;
     for (auto& t : tips) {
@@ -508,7 +525,10 @@ void App::ImportAbrFile(const std::string& path) {
             }
         ++n;
         std::string texRel = "textures/abr/" + set + "/" + std::to_string(n) + ".png";
-        stbi_write_png((Brushes().Dir() + "/" + texRel).c_str(), side, side, 4, px.data(), side * 4);
+        if (const std::string error = WritePngFile(Brushes().Dir() + "/" + texRel, px, (u32)side, (u32)side); !error.empty()) {
+            Status("Pinceaux : " + error);
+            return;
+        }
         char spacing[32];
         snprintf(spacing, sizeof(spacing), "%.2f", std::clamp(t.spacing, 0.01f, 10.0f));
         std::string code = "//@name " + t.name + "\n//@category " + category + "\n//@user\n//@spacing " + spacing +

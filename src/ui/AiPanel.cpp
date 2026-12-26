@@ -63,8 +63,14 @@ void App::LoadAiSettings() {
         if (j["tablet"]["api"].S("ink") == "wintab" && !platform::SetTabletApi(platform::TabletApi::Wintab))
             Log("Tablet: Wintab unavailable, Windows Ink used");
 #endif
+    } else if (std::error_code ec; std::filesystem::exists(Utf8Path(settingsPath), ec)) {
+        // Damaged or held by another program: the next change writes the whole file again, so what is there is kept aside.
+        // The access chosen for the assistants is unknown: the most restricted one, as for an unknown profile.
+        std::filesystem::copy_file(Utf8Path(settingsPath), Utf8Path(settingsPath + ".bad"), std::filesystem::copy_options::overwrite_existing, ec);
+        aiSettings.mcpProfile = cymcp::LocalAccessProfile::protected_access;
+        Log("Settings: %s cannot be read, defaults used (previous file kept as .bad)", settingsPath.c_str());
+        Status("Réglages illisibles : valeurs par défaut, ancien fichier gardé (.bad)");
     }
-
 }
 
 bool App::SaveAiSettings() {
@@ -580,7 +586,7 @@ void App::StartImageGeneration() {
                 const bool opened = asLayer ? v && v == before && v->doc->S().layers.size() > layersBefore
                                             : v && docs.size() > docsBefore && v == docs.back().get();
                 if (!opened) { Status("Génération : ouverture de l'image générée impossible (" + path + ")"); return; }
-                if (Layer* l = v->doc->ActiveLayer()) l->name = "IA : " + prompt.substr(0, 40);
+                if (Layer* l = v->doc->ActiveLayer()) l->name = "IA : " + Utf8Cut(prompt, 40);
                 Status("Image générée");
             };
         });
@@ -681,7 +687,7 @@ void App::DrawImageGenPanel() {
                 working=bridge.Submit("character.delight_photo_uv",args,{},[](const AiResult& reply) {
                     message=reply.errorCode.empty()?reply.result["manifest"].S():reply.errorMessage;
                     working=false;
-                });
+                },true);  // asked for in the window, not by an assistant
                 message=working?"Traitement en cours…":"File d’attente indisponible";
             }
             ImGui::EndDisabled();

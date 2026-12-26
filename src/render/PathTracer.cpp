@@ -71,7 +71,7 @@ struct Builder {
             struct Bin { float3 bmin{1e30f, 1e30f, 1e30f}, bmax{-1e30f, -1e30f, -1e30f}; u32 count = 0; } bins[B];
             float k = B / (hi - lo);
             for (u32 i = 0; i < n.count; ++i) {
-                int b = std::min(B - 1, (int)((Comp(centroid[n.leftFirst + i], axis) - lo) * k));
+                int b = std::clamp((int)((Comp(centroid[n.leftFirst + i], axis) - lo) * k), 0, B - 1);
                 bins[b].count++;
                 for (auto& p : tris[n.leftFirst + i].p) { bins[b].bmin = Min3(bins[b].bmin, p); bins[b].bmax = Max3(bins[b].bmax, p); }
             }
@@ -100,7 +100,7 @@ struct Builder {
         float lo = Comp(cmin, bestAxis), k = B / (Comp(cmax, bestAxis) - lo);
         u32 i = n.leftFirst, j = i + n.count - 1;
         while (i <= j) {
-            int b = std::min(B - 1, (int)((Comp(centroid[i], bestAxis) - lo) * k));
+            int b = std::clamp((int)((Comp(centroid[i], bestAxis) - lo) * k), 0, B - 1);
             if (b <= bestBin) ++i;
             else {
                 std::swap(tris[i], tris[j]);
@@ -166,6 +166,9 @@ void BuildPtScene(const std::vector<PtObject>& objects, const std::vector<PtLigh
                 tri.n[k] = Normalize(R(v.normal));
                 tri.uv[k] = v.uv;
             }
+            // A damaged model can hold positions that are not numbers: no place in the scene for such a triangle.
+            const float3 sum = tri.p[0] + tri.p[1] + tri.p[2];
+            if (!std::isfinite(sum.x) || !std::isfinite(sum.y) || !std::isfinite(sum.z)) continue;
             tri.material = parts ? base + std::min((int)m.triMaterial[t / 3], (int)o.parts.size() - 1) : base;
             const PtMaterial& pm = out.materials[tri.material];
             if (pm.useProject && tiles && pm.texSet >= 0 && pm.texSet < (int)tiles->size()) {
@@ -195,24 +198,27 @@ std::shared_ptr<PtEnvironment> LoadPtEnvironment(const std::string& path, std::s
     float* src = stbi_loadf_from_file(f, &w, &h, &comp, 3);
     fclose(f);
     if (!src) { if (error) *error = "image illisible"; return nullptr; }
-    // Large panoramas: halved until 2048 wide (the GPU texture and the tables stay reasonable).
+    // Large panoramas: halved until 2048 wide (the GPU texture and the tables stay reasonable). A direction map covers
+    // twice as much around as from top to bottom: an image taller than wide is averaged down to a square.
     int step = 1;
     while (w / step > 2048) step *= 2;
     auto env = std::make_shared<PtEnvironment>();
     env->width = w / step;
-    env->height = h / step;
+    env->height = std::clamp(h / step, 1, env->width);
     env->pixels.resize((size_t)env->width * env->height);
-    for (int y = 0; y < env->height; ++y)
+    for (int y = 0; y < env->height; ++y) {
+        const int y0 = (int)((long long)y * h / env->height), y1 = std::max(y0 + 1, (int)((long long)(y + 1) * h / env->height));
         for (int x = 0; x < env->width; ++x) {
             float3 acc{0, 0, 0};
-            for (int j = 0; j < step; ++j)
+            for (int j = y0; j < y1; ++j)
                 for (int i = 0; i < step; ++i) {
-                    const float* p = &src[((size_t)(y * step + j) * w + (x * step + i)) * 3];
+                    const float* p = &src[((size_t)j * w + (x * step + i)) * 3];
                     acc = acc + float3{p[0], p[1], p[2]};
                 }
-            acc = acc * (1.0f / (step * step));
+            acc = acc * (1.0f / ((float)step * (y1 - y0)));
             env->pixels[(size_t)y * env->width + x] = {acc.x, acc.y, acc.z, 1};
         }
+    }
     stbi_image_free(src);
     BuildEnvTables(*env);
     return env;
@@ -903,7 +909,7 @@ void PtCpuRenderer::Loop() {
     float3 fwd = Normalize(camera.target - camera.position);
     float3 right = Normalize(Cross(camera.up, fwd)), up = Cross(fwd, right);
     float ty = std::tan(settings.fov * 0.5f) * (settings.ortho ? Length(camera.target - camera.position) : 1.0f), tx = ty * W / H;
-    const unsigned nt = std::max(1u, std::thread::hardware_concurrency() - 1);
+    const unsigned nt = std::max(2u, std::thread::hardware_concurrency()) - 1;  // (0: unknown)
     std::vector<float4> pass((size_t)W * H);
     while (!stop) {
         if (paused || samples >= maxSamples) {
@@ -933,7 +939,7 @@ void PtCpuRenderer::Loop() {
                             dir = Normalize(focus - org);
                         }
                         float3 c = PtTrace(*scene, tex.get(), settings, org, dir, rng);
-                        if (!(c.x == c.x) || !(c.y == c.y) || !(c.z == c.z)) c = {0, 0, 0};  // NaN guard
+                        if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.z)) c = {0, 0, 0};  // (one such sample would stay in the average)
                         pass[(size_t)y * W + x] = {c.x, c.y, c.z, 1};
                     }
             });

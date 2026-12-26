@@ -8,6 +8,7 @@
 #include "io/ColorMgmt.h"
 #include "io/WicLoad.h"
 #include "io/ImageWrite.h"
+#include "core/Files.h"
 #include "doc/HlslImport.h"
 #include "doc/Brushes.h"
 #include "ui/Theme.h"
@@ -31,6 +32,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 
 namespace fs = std::filesystem;
 
@@ -105,6 +107,9 @@ bool App::UserActing() {
 }
 
 bool App::Working() {
+    // Work in the background or going on from frame to frame: a minimized window keeps running, and frames follow each other.
+    if (batch.running || actionRun.active || contactSheet.running || turntable.running || animExport || photoJob || carveJob || exportAsJob ||
+        execRun || !uassetJobs.empty() || (uvJob && uvJob->work.valid()) || fillJob.active) return true;
     if (bridge.NeedsFrame() || !aiJobs.empty() || inpaint.busy || genBusy || projectLoad || baker.running || mapsBake.running ||
         !saves.empty() || !exports.empty() || !packJobs.empty() || !texExportJobs.empty() || !waitingExports.empty() || psdExport || dumpRb ||
         LinkBusy() || !exportUnrealDir.empty() || autoQuit) return true;
@@ -118,7 +123,7 @@ bool App::WritesPending() const {
     return false;
 }
 
-static std::string EncodeExport(const std::string& path, gpu::ReadbackPtr rb, Rect crop, bool trim, float4 matte, int quality);
+static std::string EncodeExport(const std::string& path, gpu::ReadbackPtr rb, Rect crop, bool trim, float4 matte, int quality, const std::string& profile);
 
 int App::Run() {
     updateClient.Startup();
@@ -628,7 +633,9 @@ void App::Shutdown() {
     ShutdownPlugins();
     ShutdownLink();
     comfy::CancelAll();  // ComfyUI jobs waiting for a result stop (their futures are waited for on exit)
+    stopJobs = true;     // the variations of a generation still to be asked for are not
     if (baker.running && baker.cancel) baker.cancel->store(true);  // a long bake / unwrap stops instead of holding the exit
+    if (mapsBake.running && mapsBake.cancel) mapsBake.cancel->store(true);
     if (uvJob) uvJob->cancel = true;
     carveJob.reset();  // stops and joins the seam carving thread
     animExport.reset();
@@ -744,8 +751,17 @@ void App::DrawWelcome() {
     ImVec2 s0 = ImGui::GetCursorPos();
     float fs = ImGui::GetFontSize();
     float logo = logoTex ? std::clamp(std::min(a.x, a.y) * 0.38f, 96.0f, 360.0f) : 0.0f;
-    std::vector<const std::string*> recent;  // existing files only
-    for (auto& r : recentFiles) if (recent.size() < 6 && std::filesystem::exists(Utf8Path(r))) recent.push_back(&r);
+    // Existing files only, looked up once every few seconds: a network path answers slowly.
+    std::vector<const std::string*> recent;
+    static std::vector<std::string> listed, present;
+    static double checked = -1e9;
+    if (listed != recentFiles || Now() - checked > 5) {
+        present.clear();
+        for (auto& r : recentFiles) if (present.size() < 6 && FileExists(r)) present.push_back(r);
+        listed = recentFiles;
+        checked = Now();
+    }
+    for (auto& r : present) recent.push_back(&r);
     int nRecent = (int)recent.size();
     float colW = std::min(a.x - 2 * fs, fs * 26);
     float total = logo + fs * 4.5f + (nRecent ? fs * 2 + nRecent * ImGui::GetFrameHeightWithSpacing() : 0);
@@ -1040,6 +1056,15 @@ void App::Frame() {
 
     DrawClosePrompt();
     DrawUpdates();
+    NoteEdits();
+    // (at rest only: a tool or a job may hold a surface that no layer shows yet)
+    if (!Working() && !stroking && !meshStroking && !xf.active && !persp.active && !fluidRun.active && !sim.view && !fillJob.view && !textEdit.layer &&
+        !selectMask.open && !efEd.session.active && !ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown())
+        for (auto& dv : docs)
+            if (dv->sweepSurfaces) {
+                dv->sweepSurfaces = false;
+                FreeUnusedSurfaces(*dv);
+            }
     UpdateSaves();
     UpdateTemplateJobs();
     UpdateTitle();
@@ -1049,7 +1074,7 @@ void App::Frame() {
         pendingDrops.erase(pendingDrops.begin());
         if (!RouteDrop(r)) pendingDrop = r.path;
     }
-    if (!pendingDrop.empty()) {
+    if (!pendingDrop.empty() && !projectLoad) {  // (one project at a time: the next one waits)
         std::string ext = PathUtf8(Utf8Path(pendingDrop).extension());
         for (auto& c : ext) c = (char)tolower((unsigned char)c);
         std::string src, err;
@@ -1094,8 +1119,8 @@ void App::Frame() {
         }
         const bool same = std::any_of(exports.begin(), exports.begin() + i, [&](const auto& other) { return other.path == e.path; });
         if (encoding < 3 && !same && (!e.rb || e.rb->ready)) {
-            e.writing = std::async(std::launch::async, [path = e.path, rb = e.rb, crop = e.crop, trim = e.trim, matte = e.matte, quality = e.quality] {
-                return rb ? EncodeExport(path, rb, crop, trim, matte, quality) : "Lecture des pixels GPU impossible : " + path;
+            e.writing = std::async(std::launch::async, [path = e.path, rb = e.rb, crop = e.crop, trim = e.trim, matte = e.matte, quality = e.quality, icc = e.icc] {
+                return rb ? EncodeExport(path, rb, crop, trim, matte, quality, icc) : "Lecture des pixels GPU impossible : " + path;
             });
             e.rb.reset();
             ++encoding;
@@ -1154,7 +1179,7 @@ void App::Frame() {
 }
 
 // Worker side of an export: crops, trims, flattens on the background color, then encodes from the extension.
-static std::string EncodeExport(const std::string& path, gpu::ReadbackPtr rb, Rect crop, bool trim, float4 matte, int quality) {
+static std::string EncodeExport(const std::string& path, gpu::ReadbackPtr rb, Rect crop, bool trim, float4 matte, int quality, const std::string& profile) {
     if (rb && rb->ready && !crop.Empty()) {
         // Part of the image (artboards): crop in place into a copy.
         auto c = std::make_shared<gpu::Readback>();
@@ -1214,21 +1239,36 @@ static std::string EncodeExport(const std::string& path, gpu::ReadbackPtr rb, Re
         matte.w = -1;
     }
     if (rb->data.size() < (size_t)rb->width * rb->height * 4) return "Échec de l’export : " + path;
+    const std::vector<u8> icc = profile.empty() ? std::vector<u8>() : color::ReadProfile(profile);
     const std::string error = WriteThenRename(path, [&](const std::string& native) {
         std::string ext = PathUtf8(Utf8Path(path).extension());
         for (auto& ch : ext) ch = (char)tolower(ch);
-        int ok = 0;
+        bool ok = false;
+        const int w = (int)rb->width, h = (int)rb->height;
+        const void* rgba = rb->data.data();
         if (ext == ".tif" || ext == ".tiff") {
             const u16* px = (const u16*)rb->data.data();
             bool alpha = false;
             if (rb->data.size() >= (size_t)rb->width * rb->height * 8)
                 for (size_t k = 3, n = (size_t)rb->width * rb->height * 4; k < n && !alpha; k += 4) alpha = px[k] != 65535;
-            ok = rb->data.size() >= (size_t)rb->width * rb->height * 8 && SaveTiff16(native, px, (int)rb->width, (int)rb->height, alpha);
-        } else if (ext == ".jpg" || ext == ".jpeg") ok = stbi_write_jpg(native.c_str(), rb->width, rb->height, 4, rb->data.data(), std::clamp(quality, 1, 100));
-        else if (ext == ".bmp") ok = stbi_write_bmp(native.c_str(), rb->width, rb->height, 4, rb->data.data());
-        else if (ext == ".tga") ok = stbi_write_tga(native.c_str(), rb->width, rb->height, 4, rb->data.data());
-        else ok = stbi_write_png(native.c_str(), rb->width, rb->height, 4, rb->data.data(), rb->width * 4);
-        return ok != 0;
+            ok = rb->data.size() >= (size_t)rb->width * rb->height * 8 && SaveTiff16(native, px, (int)rb->width, (int)rb->height, alpha, nullptr, icc);
+            return ok;
+        }
+        const auto encode = [&](void (*write)(void*, void*, int), void* to) {
+            if (ext == ".jpg" || ext == ".jpeg") return stbi_write_jpg_to_func(write, to, w, h, 4, rgba, std::clamp(quality, 1, 100)) != 0;
+            if (ext == ".bmp") return stbi_write_bmp_to_func(write, to, w, h, 4, rgba) != 0;
+            if (ext == ".tga") return stbi_write_tga_to_func(write, to, w, h, 4, rgba) != 0;
+            return stbi_write_png_to_func(write, to, w, h, 4, rgba, w * 4) != 0;
+        };
+        if (icc.empty() || ext == ".bmp" || ext == ".tga") return EncodeToFile(native, encode);
+        // The colors are those of another space than sRGB: the file says which one, or they would be shown wrong.
+        std::string bytes;
+        if (!encode([](void* to, void* data, int size) { static_cast<std::string*>(to)->append((const char*)data, size); }, &bytes)) return false;
+        bytes = color::WithIcc(std::move(bytes), icc);
+        std::ofstream file(Utf8Path(native), std::ios::binary | std::ios::trunc);
+        file.write(bytes.data(), (std::streamsize)bytes.size());
+        file.close();
+        return !file.fail();
     });
     return error.empty() ? error : "Échec de l’export : " + path + " (" + error + ")";
 }
@@ -1290,6 +1330,17 @@ void App::CloseDocument(int index, bool force) {
         closePrompt = index;
         return;
     }
+    if (const DocView* closing = docs[index].get(); closing->smartLink.parent) {
+        // It goes back into its smart object with the contents of its own smart objects that are open in other tabs:
+        // left open, they would have nothing to go back to, and the layers would be lost.
+        for (int i = (int)docs.size() - 1; i >= 0; --i)
+            if (docs[i]->smartLink.parent == closing) {
+                CloseDocument(i, true);
+                i = (int)docs.size();
+            }
+        index = 0;
+        while (docs[index].get() != closing) ++index;
+    }
     if (xf.active && xf.view == docs[index].get()) xf = TransformState{};
     if (wand.view == docs[index].get()) wand = WandRequest{};
     if (toolSessionsView == docs[index].get()) ResetToolSessions();  // previews owned by its renderer
@@ -1335,6 +1386,14 @@ void App::AddRecent(const std::string& path) {
 }
 
 void App::OpenImage(const std::string& path, bool asLayer) {
+    try { OpenImageFile(path, asLayer); }
+    catch (const std::exception& e) {
+        Log("Open %s: %s", path.c_str(), e.what());
+        Status("Impossible d'ouvrir " + path + " : fichier endommagé ou mémoire insuffisante");
+    }
+}
+
+void App::OpenImageFile(const std::string& path, bool asLayer) {
     if (path.empty() || !ctx) return;
     if (!asLayer && !demoMode) AddRecent(path);
     {
@@ -1400,11 +1459,20 @@ void App::OpenImage(const std::string& path, bool asLayer) {
                 }
                 stbi_image_free(wide);
             }
-        } else pixels = isFloat ? (void*)stbi_loadf_from_file(f, &w, &h, &comp, 4) : (void*)stbi_load_from_file(f, &w, &h, &comp, 4);
+        } else {
+            const int orientation = isFloat ? 1 : JpegOrientation(f);
+            pixels = isFloat ? (void*)stbi_loadf_from_file(f, &w, &h, &comp, 4) : (void*)stbi_load_from_file(f, &w, &h, &comp, 4);
+            SetUpright(pixels, w, h, 4, orientation);  // a photo taken in portrait opens in portrait
+        }
         fclose(f);
     }
     if (!pixels) {
         if (!OpenWithWic(path, asLayer)) Status("Format d'image non supporté : " + path);
+        return;
+    }
+    if (w > 16384 || h > 16384) {  // (the largest texture of the graphics card)
+        stbi_image_free(pixels);
+        Status("Image trop grande : " + std::to_string(w) + " x " + std::to_string(h) + " (16384 pixels de côté au plus)");
         return;
     }
     std::string name = PathUtf8(Utf8Path(path).filename());
@@ -1493,6 +1561,12 @@ void App::ExportImage(const std::string& path, DocView* target, std::function<vo
         return SameOutputPath(Utf8Path(job.path),Utf8Path(path));
     })) { completed("Un export est déjà en cours vers ce fichier"); return; }
     gpu::Texture* img = v->renderer.EvaluateComplete(*v->doc, *ctx);
+    // Effects still being compiled would be missing from the file (a document just opened by a batch or an action).
+    for (int pass = 0; pass < 4 && v->renderer.AnyPending(); ++pass) {
+        const double start = Now();
+        while (gpu::Shaders().Compiling() && Now() - start < 30) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        img = v->renderer.EvaluateComplete(*v->doc, *ctx);
+    }
     if (!img) { if (completed) completed("Le rendu est indisponible"); return; }
     std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
@@ -1501,6 +1575,7 @@ void App::ExportImage(const std::string& path, DocView* target, std::function<vo
     if (rb) {
         PendingExport result{path, rb, {}, exportQuality};
         result.completed = std::move(completed);
+        result.icc = v->doc->iccProfile;
         exports.push_back(std::move(result));
     } else if (completed) completed("Lecture des pixels GPU impossible");
 }
@@ -1594,9 +1669,41 @@ void App::DrawExamplesMenu() {
     if (!open.empty()) OpenImage(open, false);
 }
 
+// A step added to the history changes the document, whether or not the command that added it said so (move, paths,
+// guides, properties): without this the tab closes with no question and the automatic copies miss it.
+void App::NoteEdits() {
+    for (auto& dv : docs) {
+        const u64 at = dv->history.Revision();
+        if (dv->historySeen != ~0ull && dv->historySeen != at && dv->history.Count()) dv->doc->dirty = dv->sweepSurfaces = true;
+        dv->historySeen = at;
+    }
+}
+
+// The pixels of deleted layers, and of every past selection, stayed in the document until it was closed. The history keeps
+// what its steps need: undoing brings back the list of surfaces as it was.
+void App::FreeUnusedSurfaces(DocView& v) {
+    Document& d = *v.doc;
+    const std::vector<Id> list = ReferencedSurfaces(d);
+    std::set<Id> used(list.begin(), list.end());
+    used.insert(d.S().lastSelection);
+    for (const auto& c : d.pendingClears) used.insert(c.first);
+    std::erase_if(d.S().surfaces, [&](const auto& entry) { return !used.count(entry.first); });
+}
+
+// The history panel jumps to a step: what is still going on ends first. False during a stroke.
+bool App::HistoryReady(DocView& v) {
+    if (stroking || meshStroking || v.surfaceTools.stroke != Tool::Count) return false;
+    if (xf.active && xf.view) TransformCancel(*xf.view);
+    EndTextEdit();
+    pen.drawing = false;
+    if (sim.view == &v) FinishParticles(true);  // (kept: it becomes a step, that can be undone too)
+    if (fluidRun.active) FluidFinish(true);
+    return true;
+}
+
 void App::Undo() {
     DocView* v = Active();
-    if (!v || stroking) return;
+    if (!v || stroking || meshStroking || v->surfaceTools.stroke != Tool::Count) return;
     std::string typed;
     if (const Layer* l = TextEditLayer(*v)) {
         if (textEdit.created && l->text.content.empty()) { EndTextEdit(); return; }  // (nothing typed: nothing to undo)
@@ -1617,7 +1724,7 @@ void App::Undo() {
 
 void App::Redo() {
     DocView* v = Active();
-    if (!v || stroking || xf.active) return;
+    if (!v || stroking || meshStroking || v->surfaceTools.stroke != Tool::Count || xf.active) return;
     if (sim.view == v) { FinishParticles(false); return; }
     std::string typed;
     if (const Layer* l = TextEditLayer(*v)) {
@@ -1814,7 +1921,7 @@ void App::DrawMenuBar() {
         bool canFill = v && v->doc->PaintTarget();
         if (ImGui::MenuItem("Couper", "Ctrl+X", false, canFill)) CopyToClipboard(*v, true);
         if (ImGui::MenuItem("Copier", "Ctrl+C", false, canFill)) CopyToClipboard(*v, false);
-        if (ImGui::MenuItem("Coller", "Ctrl+V", false, clipboard != nullptr)) PasteClipboard(*v);
+        if (ImGui::MenuItem("Coller", "Ctrl+V", false, v && clipboard != nullptr)) PasteClipboard(*v);
         if (ImGui::MenuItem("Coller en perspective (calque actif)", nullptr, false, v && v->doc->ActiveLayer() && v->doc->ActiveLayer()->kind == LayerKind::Pixel && !persp.active))
             StartPerspectivePaste(*v);
         ImGui::Separator();
@@ -1935,7 +2042,7 @@ void App::DrawMenuBar() {
                 ImGui::EndMenu();
             }
             DrawProofMenu();
-            ImGui::MenuItem("Fusion en sRGB", nullptr, &v->doc->blendInGamma);
+            if (ImGui::MenuItem("Fusion en sRGB", nullptr, &v->doc->blendInGamma)) v->doc->dirty = true;
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mélange les calques en sRGB (comme Photoshop) au lieu de l'espace linéaire.");
             ImGui::Separator();
             ImGui::MenuItem("Règles", "Ctrl+R", &showRulers);
@@ -2000,8 +2107,9 @@ void App::DrawMenuBar() {
         for (int i = 0; i < (int)docs.size(); ++i) {
             bool open = true;
             ImGuiTabItemFlags flags = (focusDocRequest == i ? ImGuiTabItemFlags_SetSelected : 0) | (docs[i]->doc->dirty ? ImGuiTabItemFlags_UnsavedDocument : 0);
-            ImGui::PushID(i);
-            if (ImGui::BeginTabItem(docs[i]->doc->Name().c_str(), &open, flags)) {
+            // (the tab belongs to the document: neither its place nor its name, both of which change)
+            ImGui::PushID((int)docs[i]->uid);
+            if (ImGui::BeginTabItem((docs[i]->doc->Name() + "###tab").c_str(), &open, flags)) {
                 if (focusDocRequest < 0 || focusDocRequest == i) activeDoc = i;
                 ImGui::EndTabItem();
             }
@@ -2103,6 +2211,7 @@ void App::LayerMenuItems() {
         if (ImGui::MenuItem("Fusionner vers le bas", "Ctrl+E", false, l != nullptr)) MergeDown(*v);
         if (ImGui::MenuItem("Fusionner les calques visibles", "Ctrl+Maj+E")) MergeVisible(*v, false);
         if (ImGui::MenuItem("Aplatir l'image")) MergeVisible(*v, true);
+        l = d.ActiveLayer();
         ImGui::Separator();
         if (ImGui::BeginMenu("Aligner", l != nullptr && d.Mode() == DocMode::Layers)) {
             const size_t chosen = d.SelectedLayers().size();
@@ -2120,11 +2229,13 @@ void App::LayerMenuItems() {
             Edit e(d, v->history, "Grouper");
             d.GroupLayers(d.SelectedLayers());
             e.Commit();
+            l = d.ActiveLayer();
         }
         if (ImGui::MenuItem("Dissocier", "Ctrl+Maj+G", false, l && l->kind == LayerKind::Group)) {
             Edit e(d, v->history, "Dissocier");
             d.Ungroup(l->id);
             e.Commit();
+            l = d.ActiveLayer();
         }
         if (ImGui::MenuItem("Lier les calques", nullptr, false, d.SelectedLayers().size() > 1)) {
             Edit e(d, v->history, "Lier les calques");
@@ -2243,27 +2354,28 @@ void App::HandleShortcuts() {
     }
     if (ctrl && pressed(ImGuiKey_Z)) { shift ? Redo() : Undo(); }
     if (ctrl && !alt && pressed(ImGuiKey_Y)) Redo();
-    if (ctrl && !shift && pressed(ImGuiKey_N)) showNewDoc = true;
-    if (ctrl && !shift && pressed(ImGuiKey_O)) OpenImage(platform::OpenFileDialog(hwnd, kImageFilter), false);
-    if (ctrl && shift && pressed(ImGuiKey_O) && v) OpenImage(platform::OpenFileDialog(hwnd, kImageFilter), true);
+    // (Alt left out: Ctrl+Alt+C would also replace the clipboard, and AltGr is Ctrl+Alt on many keyboards)
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_N)) showNewDoc = true;
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_O)) OpenImage(platform::OpenFileDialog(hwnd, kImageFilter), false);
+    if (ctrl && shift && !alt && pressed(ImGuiKey_O) && v) OpenImage(platform::OpenFileDialog(hwnd, kImageFilter), true);
     if (ctrl && shift && ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_W, false) && v)
         ExportImage(platform::SaveFileDialog(hwnd, L"PNG\0*.png\0JPEG\0*.jpg\0", L"png"));
-    if (ctrl && shift && pressed(ImGuiKey_E) && v && v->doc->Mode() == DocMode::Layers) MergeVisible(*v, false);
-    if (ctrl && !shift && pressed(ImGuiKey_E) && v && v->doc->Mode() == DocMode::Layers) MergeDown(*v);
+    if (ctrl && shift && !alt && pressed(ImGuiKey_E) && v && v->doc->Mode() == DocMode::Layers) MergeVisible(*v, false);
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_E) && v && v->doc->Mode() == DocMode::Layers) MergeDown(*v);
     if (ctrl && !shift && !ImGui::GetIO().KeyAlt && pressed(ImGuiKey_W) && v) { CloseDocument(activeDoc); return; }
     if (ctrl && pressed(ImGuiKey_S) && v) { SaveCurrent(shift); return; }
     if (!v) return;
     Document& d = *v->doc;
-    if (ctrl && pressed(ImGuiKey_0)) v->fitPending = true;
-    if (ctrl && !shift && pressed(ImGuiKey_R)) showRulers = !showRulers;
+    if (ctrl && !alt && pressed(ImGuiKey_0)) v->fitPending = true;
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_R)) showRulers = !showRulers;
     if (ctrl && !shift && pressed(ImGuiKey_Semicolon)) showGuides = !showGuides;
     if (ctrl && shift && pressed(ImGuiKey_Semicolon)) snapEnabled = !snapEnabled;
     if (ctrl && pressed(ImGuiKey_Apostrophe)) showGrid = !showGrid;
-    if (ctrl && pressed(ImGuiKey_1)) v->zoom = 1.0f;
+    if (ctrl && !alt && pressed(ImGuiKey_1)) v->zoom = 1.0f;
 
     // Selection
     if (ctrl && shift && !alt && pressed(ImGuiKey_A)) OpenCameraRaw(*v);
-    if (ctrl && !shift && pressed(ImGuiKey_A))
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_A))
         v->renderer.SelectShape(d, *ctx, v->history, SelShape::All, {}, SelMode::Replace, false, 0, "Tout sélectionner"), RecordSelect("all");
     if (ctrl && alt && !shift && v) {
         if (pressed(ImGuiKey_1)) v->viewMode = 0;
@@ -2274,18 +2386,18 @@ void App::HandleShortcuts() {
         if (shift) proof.gamutWarning = !proof.gamutWarning;
         else proof.on = !proof.on;
     }
-    if (ctrl && !shift && pressed(ImGuiKey_D)) v->renderer.Deselect(d, v->history), RecordSelect("none");
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_D)) v->renderer.Deselect(d, v->history), RecordSelect("none");
     if (ctrl && shift && pressed(ImGuiKey_D)) v->renderer.Reselect(d, v->history);
-    if (ctrl && shift && pressed(ImGuiKey_I)) v->renderer.SelectionFilter(d, *ctx, v->history, 3, 0, "Intervertir"), RecordSelect("invert");
+    if (ctrl && shift && !alt && pressed(ImGuiKey_I)) v->renderer.SelectionFilter(d, *ctx, v->history, 3, 0, "Intervertir"), RecordSelect("invert");
     if (shift && pressed(ImGuiKey_F6) && d.S().selection) { selDialog = 1; selDialogValue = 8; }
-    if (ctrl && !shift && pressed(ImGuiKey_T)) TransformBegin(*v, false);
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_T)) TransformBegin(*v, false);
     if (ctrl && alt && pressed(ImGuiKey_I)) { imageDialog = 1; dlgW = (int)d.Width(); dlgH = (int)d.Height(); }
     if (ctrl && alt && pressed(ImGuiKey_C)) { imageDialog = 2; dlgW = (int)d.Width(); dlgH = (int)d.Height(); dlgAnchor = 4; }
 
     // Clipboard & layer via copy
-    if (ctrl && !shift && pressed(ImGuiKey_C)) CopyToClipboard(*v, false);
-    if (ctrl && !shift && pressed(ImGuiKey_X)) CopyToClipboard(*v, true);
-    if (ctrl && !shift && pressed(ImGuiKey_V)) PasteClipboard(*v);
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_C)) CopyToClipboard(*v, false);
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_X)) CopyToClipboard(*v, true);
+    if (ctrl && !shift && !alt && pressed(ImGuiKey_V)) PasteClipboard(*v);
     if (d.Mode() == DocMode::Layers) {
         if (ctrl && shift && pressed(ImGuiKey_N)) {
             RecordAction("new_layer");
@@ -2324,7 +2436,11 @@ void App::HandleShortcuts() {
     if (alt && !ctrl && (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_Backspace))) FillOrErase(*v, false);
     if (ctrl || alt) return;
 
-    if (pressed(ImGuiKey_Delete) && d.S().selection && d.PaintTarget()) FillOrErase(*v, true);
+    // In the node editors, Delete removes the chosen nodes: not the pixels of the selection too.
+    const ImGuiWindow* front = GImGui->NavWindow ? GImGui->NavWindow->RootWindow : nullptr;
+    const std::string_view panel = front ? front->Name : "";
+    const bool inNodes = panel.starts_with("Graphe") || panel.starts_with("Éditeur d'effets");
+    if (pressed(ImGuiKey_Delete) && !inNodes && d.S().selection && d.PaintTarget()) FillOrErase(*v, true);
     if (pressed(ImGuiKey_Escape) && selDragging) selDragging = false;
 
     if (tool == Tool::LayerTransform) {
@@ -2782,17 +2898,14 @@ void App::DrawHistory() {
         }
         static std::string histFilter;
         ui::ListFilter(histFilter, "Filtrer l'historique (Ctrl+F)...");
-        if (histFilter.empty() && ImGui::Selectable("Ouverture", h.Cursor() == 0)) {
-            if (fluidRun.active) FluidFinish(true);  // the wet paint becomes a step first
+        if (histFilter.empty() && ImGui::Selectable("Ouverture", h.Cursor() == 0) && HistoryReady(*v))
             while (h.CanUndo()) h.Undo(*v->doc, *ctx);
-        }
         for (size_t i = 0; i < h.Count(); ++i) {
             if (!histFilter.empty() && !ui::FilterMatch(histFilter, h.Label(i))) continue;
             bool applied = i < h.Cursor();
             ImGui::PushID((int)i);
             if (!applied) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            if (ImGui::Selectable(h.Label(i).c_str(), i + 1 == h.Cursor())) {
-                if (fluidRun.active) FluidFinish(true);
+            if (ImGui::Selectable(h.Label(i).c_str(), i + 1 == h.Cursor()) && HistoryReady(*v)) {
                 while (h.Cursor() > i + 1) h.Undo(*v->doc, *ctx);
                 while (h.Cursor() < i + 1) h.Redo(*v->doc, *ctx);
             }
@@ -2969,7 +3082,7 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
             vj["ao"] = m.aoStrength;
             vj["ground"] = m.groundShadow;
             vj["ssao"] = m.ssao;
-            if (m.envAtlas && !m.envPath.empty()) {
+            if ((m.envAtlas || !m.envPixels.empty()) && !m.envPath.empty()) {  // (read, not shown yet)
                 vj["env"] = m.envPath;
                 vj["envIntensity"] = m.envIntensity;
                 vj["envRotation"] = m.envRotation;
@@ -3010,6 +3123,7 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
     job->quiet = quietSave;
     if (!asCopy) {  // a copy (template...) leaves the document as it is
         job->doc = &d;
+        NoteEdits();  // (the steps of this frame are part of what is saved)
         job->revision = d.dirty.Revision();
     }
     job->completed = completed;

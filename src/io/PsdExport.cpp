@@ -313,12 +313,6 @@ bool StartPsdExport(Document& doc, Renderer& r, gpu::CommandContext& ctx, PsdExp
         job.layers.push_back(l);
         return true;
     }
-    // Content node of each layer = top input of its blend node.
-    auto contentOf = [&](Id layer) -> Id {
-        for (auto& n : S.graph.nodes)
-            if (n.kind == NodeKind::Blend && n.layer == layer && n.inputs.size() > 1) return n.inputs[1];
-        return 0;
-    };
     std::function<void(Id)> emit = [&](Id parent) {
         for (const Layer& l : S.layers) {
             if (l.parent != parent) continue;
@@ -348,7 +342,7 @@ bool StartPsdExport(Document& doc, Renderer& r, gpu::CommandContext& ctx, PsdExp
                 job.layers.push_back(e);
                 continue;
             }
-            if (Id c = contentOf(l.id))
+            if (Id c = doc.LayerContent(l.id))
                 if (gpu::Texture* t = r.EvaluateNode(doc, ctx, c)) e.pixels = exportImg(t, true);
             job.layers.push_back(e);
         }

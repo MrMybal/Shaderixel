@@ -82,6 +82,9 @@ std::wstring Widen(const std::string& s) {
 
 // --- Lecture bornée d'un tampon ---------------------------------------------------------------
 
+// `count` octets à partir de `pos` tiennent-ils dans `total` ? (les tailles lues dans un fichier peuvent déborder)
+constexpr bool InRange(uint64_t pos, uint64_t count, uint64_t total) { return pos <= total && count <= total - pos; }
+
 class Reader {
 public:
     Reader(const uint8_t* p, size_t n) : m_p(p), m_n(n) {}
@@ -92,7 +95,10 @@ public:
         if (o > m_n) throw ParseError("seek");
         m_pos = size_t(o);
     }
-    void Skip(uint64_t k) { Seek(m_pos + k); }
+    void Skip(uint64_t k) {
+        if (k > m_n - m_pos) throw ParseError("seek");
+        m_pos += size_t(k);
+    }
     const uint8_t* Take(size_t k) {
         Need(k);
         const uint8_t* r = m_p + m_pos;
@@ -604,7 +610,7 @@ bool DecodeCompressedBuffer(const uint8_t* data, size_t avail, std::vector<uint8
     uint32_t blocks = r.BE32();
     uint64_t rawSize = r.BE64(), compSize = r.BE64();
     r.Skip(32);  // BLAKE3
-    if (rawSize > (4ull << 30) || compSize > avail) {
+    if (rawSize > (4ull << 30) || compSize > avail || blockExp > 40 || uint64_t(blocks) * 4 > avail || (method == 0 && rawSize > avail)) {
         err = CYIMG_TR("plugin.uasset.why.size_mismatch", L"taille de données incohérente");
         return false;
     }
@@ -654,8 +660,9 @@ bool DecodeZlibChunks(const uint8_t* data, size_t avail, std::vector<uint8_t>& o
     if (chunk == kPackageTag) chunk = 131072;
     r.U64();
     uint64_t total = r.U64();
-    if (total > (4ull << 30) || chunk == 0) return false;
+    if (total > (4ull << 30) || chunk == 0 || chunk > (4ull << 30)) return false;
     size_t n = size_t((total + chunk - 1) / chunk);
+    if (n > avail / 16) return false;  // une paire de tailles par morceau
     std::vector<std::pair<uint64_t, uint64_t>> sizes(n);
     for (auto& s : sizes) {
         s.first = r.U64();
@@ -664,7 +671,7 @@ bool DecodeZlibChunks(const uint8_t* data, size_t avail, std::vector<uint8_t>& o
     out.resize(size_t(total));
     size_t op = 0;
     for (auto& s : sizes) {
-        if (op + s.second > out.size()) return false;
+        if (s.second > out.size() - op) return false;
         if (!ZlibDecompress(r.Take(size_t(s.first)), size_t(s.first), out.data() + op, size_t(s.second))) return false;
         op += size_t(s.second);
     }
@@ -727,7 +734,7 @@ bool LoadSourcePayload(Reader& r, const Package& p, std::vector<uint8_t>& payloa
                     return false;
                 }
                 uint64_t abs = uint64_t(p.payloadToc) + headerLen + uint64_t(off);
-                if (abs + comp > fileSize) {
+                if (!InRange(abs, comp, fileSize)) {
                     err = CYIMG_TR("plugin.uasset.why.source_truncated", L"données source tronquées");
                     return false;
                 }
@@ -742,7 +749,7 @@ bool LoadSourcePayload(Reader& r, const Package& p, std::vector<uint8_t>& payloa
         }
         if (flags & 0x4) {  // ancien bulk data référencé tel quel
             if (flags & 0x8) return DecodeZlibChunks(file + offset, fileSize - size_t(offset), payload);
-            if (uint64_t(offset) + uint64_t(size) > fileSize) return false;
+            if (!InRange(uint64_t(offset), uint64_t(size), fileSize)) return false;
             payload.assign(file + offset, file + offset + size);
             return true;
         }
@@ -770,7 +777,7 @@ bool LoadSourcePayload(Reader& r, const Package& p, std::vector<uint8_t>& payloa
         return false;
     }
     uint64_t pos = (flags & 0x1) ? uint64_t(offset) + ((flags & 0x10000) ? 0 : uint64_t(p.bulkDataStart)) : r.Pos();
-    if (pos >= fileSize || pos + uint64_t(sizeOnDisk) > fileSize) {
+    if (!InRange(pos, uint64_t(sizeOnDisk), fileSize) || (!(flags & 0x2) && !InRange(pos, uint64_t(count), fileSize))) {
         err = CYIMG_TR("plugin.uasset.why.source_truncated", L"données source tronquées");
         return false;
     }
@@ -1044,7 +1051,7 @@ int DecodeThumbnail(const CyImgHost* host, CyImgContext* ctx, const wchar_t* pat
         if (tw) *tw = uint32_t(std::abs(w));
         if (th) *th = uint32_t(std::abs(hh));
         return DecodeImageFile(host, ctx, buf.data(), buf.size(), true);
-    } catch (const ParseError&) {
+    } catch (const std::exception&) {
         return CYIMG_E_FAIL;
     }
 }
@@ -1293,7 +1300,7 @@ bool ReadMipBytes(const wchar_t*, const std::vector<uint8_t>& uexp, const MipLoc
         return false;
     }
     if (m.file.empty()) {
-        if (m.offset + m.size > uexp.size()) {
+        if (!InRange(m.offset, m.size, uexp.size())) {
             why = CYIMG_TR("plugin.uasset.why.mip_outside", L"données de mip hors du .uexp");
             return false;
         }
@@ -1392,7 +1399,7 @@ int DecodeCooked(const CyImgHost* host, CyImgContext* ctx, const wchar_t* path, 
     std::vector<DataResource> res;
     try {
         res = ReadDataResources(head, pkg);
-    } catch (const ParseError&) {
+    } catch (const std::exception&) {
         why = CYIMG_TR("plugin.uasset.why.data_table", L"table des données illisible");
         return CYIMG_E_FAIL;
     }
@@ -1488,6 +1495,10 @@ int DecodeSource(const CyImgHost* host, CyImgContext* ctx, const std::vector<uin
         why = TrF("plugin.uasset.why.source_format", L"format source non géré (%ls)", Widen(s.format).c_str());
         return CYIMG_E_FAIL;
     }
+    if (s.sizeX > 65535 || s.sizeY > 65535) {  // avant tout calcul de taille
+        why = CYIMG_TR("plugin.uasset.why.too_large", L"texture trop grande");
+        return CYIMG_E_FAIL;
+    }
     std::vector<uint8_t> payload;
     if (!LoadSourcePayload(r, pkg, payload, why)) return CYIMG_E_FAIL;
     if (host->is_cancelled(ctx)) return CYIMG_E_CANCELLED;
@@ -1568,7 +1579,7 @@ int Decode(const CyImgHost* host, CyImgContext* ctx, const wchar_t* path) {
         int r = CYIMG_E_FAIL;
         try {
             r = DecodeCooked(host, ctx, path, head, pkg, why);
-        } catch (const ParseError&) {
+        } catch (const std::exception&) {  // structure inattendue ou mémoire insuffisante
             why = CYIMG_TR("plugin.uasset.why.structure", L"structure non reconnue");
         }
         if (r == CYIMG_OK || r == CYIMG_E_CANCELLED) return r;
@@ -1591,7 +1602,7 @@ int Decode(const CyImgHost* host, CyImgContext* ctx, const wchar_t* path) {
     int r = CYIMG_E_FAIL;
     try {
         r = DecodeSource(host, ctx, file, pkg, tp, why);
-    } catch (const ParseError&) {
+    } catch (const std::exception&) {
         why = CYIMG_TR("plugin.uasset.why.texture_structure", L"structure de la texture non reconnue");
         r = CYIMG_E_FAIL;
     }

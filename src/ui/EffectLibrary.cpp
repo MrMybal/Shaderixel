@@ -37,7 +37,7 @@ void App::BeginEditSession(const char* prevWindow) {
     auto& S = efEd.session;
     S = {};
     S.active = v != nullptr;
-    if (v) S.before = v->doc->S();
+    if (v) { S.before = v->doc->S(); S.uid = v->uid; }
     S.brushBefore = brush;
     S.eraserBefore = eraser;
     S.prevWindow = prevWindow ? prevWindow : "";
@@ -47,8 +47,9 @@ void App::BeginEditSession(const char* prevWindow) {
 }
 
 void App::EndEditSession(bool cancel) {
-    DocView* v = Active();
     auto& S = efEd.session;
+    DocView* v = nullptr;  // the document the session began on, whichever is in front now
+    for (auto& dv : docs) if (dv->uid == S.uid) v = dv.get();
     if (cancel && S.active && v) {
         // Back to the document state from before the edit (undoable).
         DocState cur = v->doc->S();

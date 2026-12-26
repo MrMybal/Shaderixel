@@ -26,12 +26,7 @@ stbi_uc* App::LoadImagePixels(const std::string& path, int& w, int& h) {
         h = (int)uh;
         return px;
     }
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, Widen(path).c_str(), L"rb") != 0 || !f) return nullptr;
-    int comp = 0;
-    stbi_uc* px = stbi_load_from_file(f, &w, &h, &comp, 4);
-    fclose(f);
-    return px;
+    return LoadUpright(path, w, h);
 }
 
 void App::ConvertUAssetAsync(const std::string& path, std::function<void(const std::string& glb)> done) {
@@ -71,7 +66,9 @@ void App::UpdateUAssetJobs() {
             ++i;
             continue;
         }
-        auto [glb, err] = j.result.get();
+        std::string glb, err;
+        try { std::tie(glb, err) = j.result.get(); }
+        catch (const std::exception& e) { err = e.what(); }
         if (glb.empty()) {
             uassetFailed.insert(j.path);
             Status("Maillage Unreal " + j.name + " : " + err);

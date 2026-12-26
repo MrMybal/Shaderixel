@@ -169,7 +169,9 @@ void App::UpdateContentAwareFill() {
             Status(J.label + b);
             return;
         }
-        bool ok = J.work.get();
+        bool ok = false;
+        try { ok = J.work.get(); }
+        catch (const std::exception& e) { Log("Content-aware fill: %s", e.what()); }  // (out of memory)
         DocView& v = *J.view;
         Document& d = *v.doc;
         Surface* sel = d.GetSurface(J.selection);
@@ -183,8 +185,9 @@ void App::UpdateContentAwareFill() {
             }
         }
         gpu::Texture* maskTex = ownMask ? ownMask.get() : sel ? sel->tex.get() : nullptr;
-        if (ok && maskTex && d.GetSurface(J.surface)) {
-            auto crop = gpu::Dev().CreateTexture((u32)J.cw, (u32)J.ch, gpu::Format::RGBA32F, "FillCrop");
+        gpu::TexturePtr crop;
+        if (ok && maskTex && d.GetSurface(J.surface)) crop = gpu::Dev().CreateTexture((u32)J.cw, (u32)J.ch, gpu::Format::RGBA32F, "FillCrop");
+        if (crop) {
             ctx->Upload(crop.get(), J.rgba.data(), (u32)J.cw * 16);
             v.renderer.PasteMasked(d, *ctx, v.history, J.surface, crop.get(), {J.cx, J.cy}, maskTex, J.label);
             Status(J.label + " : terminé");

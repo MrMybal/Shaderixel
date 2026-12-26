@@ -8,14 +8,23 @@
 
 namespace sx {
 
+// Text and shape layers: those an operation on the canvas turns into pixels are told to the user.
+static int DescribedLayers(const Document& d) {
+    return (int)std::count_if(d.S().layers.begin(), d.S().layers.end(), [](const Layer& l) { return l.kind == LayerKind::Text || l.kind == LayerKind::Shape; });
+}
+
 void App::ApplyCanvasOp(DocView& v, u32 w, u32 h, const float m[6], int interp, const char* label) {
     if (xf.active && xf.view) TransformCommit(*xf.view);
+    EndTextEdit();
+    const int described = DescribedLayers(*v.doc);
     if (!v.renderer.ResampleCanvas(*v.doc, *ctx, v.history, w, h, m, interp, label)) {
         Status("Opération impossible (taille max 16384 px)");
         return;
     }
     v.fitPending = true;
-    Status(std::string(label) + " : " + std::to_string(w) + " x " + std::to_string(h));
+    const int turned = described - DescribedLayers(*v.doc);
+    Status(std::string(label) + " : " + std::to_string(w) + " x " + std::to_string(h) +
+           (turned ? " ; " + std::to_string(turned) + " calque(s) de texte ou de forme pixellisé(s)" : ""));
 }
 
 void App::RotateCanvas(DocView& v, int op) {
@@ -73,6 +82,7 @@ bool App::QuadToRectMatrix(const float2 q[4], u32& w, u32& h, float m[9]) {
 void App::ApplyPerspectiveCrop(DocView& v) {
     if (!cropQuadSet) return;
     if (xf.active && xf.view) TransformCommit(*xf.view);
+    EndTextEdit();
     const float2* q = cropQuad;  // TL, TR, BR, BL
     {
         // A convex frame only (corners dragged across each other would fold the plane).

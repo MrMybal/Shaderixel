@@ -223,6 +223,7 @@ void App::ExportAsTick() {
                     pe.rb = rb;
                     pe.quality = J.quality;
                     pe.trim = J.trim;
+                    pe.icc = d.iccProfile;
                     pe.matte = J.keepAlpha ? float4{0, 0, 0, -1} : float4{J.matte.x, J.matte.y, J.matte.z, 1};
                     exports.push_back(std::move(pe));
                     ++J.queued;

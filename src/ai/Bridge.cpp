@@ -60,7 +60,7 @@ Json ErrorJson(const std::string& code, const std::string& message) {
 }
 
 cymcp::Json ToSdk(const Json& j) {
-    return cymcp::Json::parse(j.Dump(0));
+    return cymcp::Json::parse(ToUtf8(j.Dump(0)));  // (a name cut or read badly must not make the whole answer fail)
 }
 
 Json FromSdk(const cymcp::Json& j) {
@@ -736,14 +736,13 @@ void AiBridge::Pump() {
         if (result.done || !result.poll) Finish(call, result);
         else pending.push_back({std::move(call), std::move(result)});
     }
+    std::erase_if(abandoned, [](const AiResult& r) { return r.ended(); });
     for (auto it = pending.begin(); it != pending.end();) {
         if (it->call.cancelled && it->call.cancelled()) {
             Finish(it->call, cancelled);
+            if (it->result.ended && !it->result.ended()) abandoned.push_back(std::move(it->result));
         } else {
             try {
-                // A poller may replace its output with AiResult::Ok/Fail. Keep the
-                // executing closure and its captures alive until the call returns.
-                auto poll = std::move(it->result.poll);
                 // The rest of a call aimed at a tab runs on that tab too.
                 const auto* op = Find(it->call.op);
                 const bool targeted = selectDocument && op && op->targeted && it->call.params.Has("document");
@@ -752,13 +751,9 @@ void AiBridge::Pump() {
                 if (!error.empty()) it->result = AiResult::Fail("NoDocument", error);
                 else {
                     struct Restore { AiBridge* b; ~Restore() { if (b) b->selectDocument(0); } } restore{targeted ? this : nullptr};
-                    finished = poll(it->result);
+                    finished = it->result.Poll();
                 }
-                if (!finished) {
-                    if (!it->result.poll) it->result.poll = std::move(poll);
-                    ++it;
-                    continue;
-                }
+                if (!finished) { ++it; continue; }
                 Finish(it->call, it->result);
             } catch (const std::exception& e) {
                 Finish(it->call, AiResult::Fail("InternalError", e.what()));

@@ -4,6 +4,7 @@
 // the C host table below; script plugins add menu commands running a program that drives
 // Shaderixel through the loopback bridge (SHADERIXEL_URL / SHADERIXEL_TOKEN).
 #include "ui/App.h"
+#include "io/ImageWrite.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
 
@@ -24,6 +25,16 @@
 namespace sx {
 
 namespace fs = std::filesystem;
+
+// The command of a plugin, run by the shell. With /s, cmd only takes off the outer quotes: a program and a script both
+// quoted ("C:\a b\python.exe" "x.py") keep theirs.
+static std::wstring ShellCommand(const std::string& run) {
+#ifdef _WIN32
+    return L"cmd /s /c \"" + Widen(run) + L"\"";
+#else
+    return L"cmd /c " + Widen(run);  // (read by ProcessLinux.cpp)
+#endif
+}
 
 namespace {
 App* gApp = nullptr;
@@ -415,7 +426,7 @@ bool App::LoadPlugin(PluginEntry& p) {
     if (!p.dll.empty()) {
         // A copy is loaded: the original can be rebuilt meanwhile (then "Recharger").
         const std::string src = p.dir + "/" + p.dll;
-        const std::string copy = PluginWorkspace(p.id) + "/" + std::to_string(GetTickCount64()) + "_" + p.dll;
+        const std::string copy = PluginWorkspace(p.id) + "/" + std::to_string(GetTickCount64()) + "_" + PathUtf8(Utf8Path(p.dll).filename());  // ("bin/x.dll")
         std::error_code ec;
         fs::copy_file(Utf8Path(src), Utf8Path(copy), fs::copy_options::overwrite_existing, ec);
         if (ec) { p.error = "DLL introuvable : " + p.dll; return false; }
@@ -518,10 +529,7 @@ void App::FinishPluginCall(const std::string& plugin, const AiResult& r, SxResul
         out = r.result.IsObject() ? r.result : Json::Object();
     }
     const std::string s = out.Dump(0);
-    const std::string prev = pluginCurrent;
-    pluginCurrent = plugin;
-    done(user, r.errorCode.empty() ? 1 : 0, s.c_str());
-    pluginCurrent = prev;
+    CallPlugin(plugin, [&] { done(user, r.errorCode.empty() ? 1 : 0, s.c_str()); });
 }
 
 Surface* App::PluginSurface(unsigned layer, Id* id) {
@@ -571,7 +579,13 @@ void App::UpdatePlugins() {
         }
         if (pluginSettingsDirty) {
             pluginSettingsDirty = false;
-            std::ofstream(Utf8Path(PathUtf8(Utf8Path(settingsPath).parent_path()) + "/plugins_settings.json"), std::ios::binary) << pluginSettings.Dump(1);
+            const std::string failed = WriteThenRename(PathUtf8(Utf8Path(settingsPath).parent_path()) + "/plugins_settings.json", [&](const std::string& file) {
+                std::ofstream f(Utf8Path(file), std::ios::binary);
+                f << pluginSettings.Dump(1);
+                f.close();
+                return !f.fail();
+            });
+            if (!failed.empty()) Log("[plugins] settings: %s", failed.c_str());
         }
     }
     // Pixel reads: converted to the asked format, then given to the plugin.
@@ -609,13 +623,14 @@ void App::UpdatePlugins() {
         CallPlugin(r.plugin, [&] { r.done(r.user, ok ? 1 : 0, ok ? (int)rb->width : 0, ok ? (int)rb->height : 0, data); });
     }
     for (size_t i = 0; i < pluginCalls.size();) {
-        auto& c = pluginCalls[i];
-        if (!c.result.poll || c.result.poll(c.result)) {
-            PluginCall done = std::move(c);
+        // (out of the list while it runs: the operation may call a plugin, which may add another one)
+        PluginCall c = std::move(pluginCalls[i]);
+        const bool finished = c.result.Poll();
+        if (finished) {
             pluginCalls.erase(pluginCalls.begin() + i);
-            FinishPluginCall(done.plugin, done.result, done.done, done.user);
+            FinishPluginCall(c.plugin, c.result, c.done, c.user);
         } else {
-            ++i;
+            pluginCalls[i++] = std::move(c);
         }
     }
     // Script commands: their end and last output line in the status bar.
@@ -668,7 +683,7 @@ void App::RunPluginScript(const PluginEntry& p, const PluginEntry::Script& s) {
     si.hStdOutput = si.hStdError = out;
     si.hStdInput = nullptr;
     PROCESS_INFORMATION pi = {};
-    std::wstring cmd = L"cmd /c " + Widen(s.run);
+    std::wstring cmd = ShellCommand(s.run);
     const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(), Utf8Path(p.dir).c_str(), &si, &pi);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (!ok) {
@@ -682,10 +697,22 @@ void App::RunPluginScript(const PluginEntry& p, const PluginEntry::Script& s) {
 }
 
 void App::CallPlugin(const std::string& plugin, const std::function<void()>& fn) {
-    const std::string prev = pluginCurrent;
+    struct Restore {
+        std::string& current;
+        std::string before;
+        ~Restore() { current = before; }
+    } restore{pluginCurrent, pluginCurrent};
     pluginCurrent = plugin;
-    fn();
-    pluginCurrent = prev;
+    try { fn(); }
+    catch (const std::exception& e) {
+        // Said once per message: a panel would repeat it at every frame.
+        static std::string last;
+        if (const std::string text = plugin + " : " + e.what(); text != last) {
+            last = text;
+            Log("[plugin %s] exception: %s", plugin.c_str(), e.what());
+            Status("Plugin " + text);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- UI
@@ -925,19 +952,39 @@ bool App::InstallPluginZip(const std::string& zip, std::string* error) {
     while (!folder.empty() && (folder.front() == '.' || folder.front() == ' ')) folder.erase(folder.begin());
     if (folder.empty()) folder = "plugin";
     const std::string id = m["id"].S(folder);
-    // Same plugin already installed: unloaded, replaced.
-    for (auto& p : plugins)
-        if (p.id == id) UnloadPlugin(p);
-    plugins.erase(std::remove_if(plugins.begin(), plugins.end(), [&](const PluginEntry& p) { return p.id == id; }), plugins.end());
     const fs::path dst = Utf8Path(user) / Utf8Path(folder);
     if (fs::weakly_canonical(dst, ec).parent_path() != fs::weakly_canonical(Utf8Path(user), ec)) {
         if (error) *error = "nom de plugin invalide";
         return false;
     }
-    fs::remove_all(dst, ec);
-    fs::create_directories(dst, ec);
-    fs::copy(found, dst, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-    if (ec) { if (error) *error = "copie impossible : " + ec.message(); return false; }
+    // Copied beside the plugins first: a full disk leaves the installed version as it is.
+    const fs::path kept = Utf8Path(user + "_replaced"), fresh = kept / Utf8Path(".install-" + std::to_string(GetTickCount64()));
+    fs::create_directories(kept, ec);
+    fs::copy(found, fresh, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        if (error) *error = "copie impossible : " + ec.message();
+        fs::remove_all(fresh, ec);
+        return false;
+    }
+    // Same plugin already installed: unloaded, replaced. The folder it leaves is kept aside, out of the plugins: it may be
+    // the folder its author works in, or another plugin of the same name.
+    for (auto& p : plugins)
+        if (p.id == id) UnloadPlugin(p);
+    plugins.erase(std::remove_if(plugins.begin(), plugins.end(), [&](const PluginEntry& p) { return p.id == id; }), plugins.end());
+    if (fs::exists(dst, ec)) {
+        fs::path aside = kept / dst.filename();
+        for (int k = 2; fs::exists(aside, ec); ++k) aside = kept / Utf8Path(folder + " (" + std::to_string(k) + ")");
+        fs::rename(dst, aside, ec);
+        if (ec) {
+            if (error) *error = "dossier du plugin utilisé par un autre programme : " + ec.message();
+            fs::remove_all(fresh, ec);
+            ScanPlugins();
+            return false;
+        }
+        Log("[plugins] previous folder of %s kept in %s", folder.c_str(), PathUtf8(aside).c_str());
+    }
+    fs::rename(fresh, dst, ec);
+    if (ec) { if (error) *error = "installation impossible : " + ec.message(); return false; }
     fs::remove_all(Utf8Path(tmp), ec);
     const size_t before = plugins.size();
     ScanPlugins();
@@ -1202,7 +1249,7 @@ void App::StartScriptPanel(ScriptPanel& sp) {
     si.hStdError = errW;
     si.hStdInput = inR;
     PROCESS_INFORMATION pi = {};
-    std::wstring cmd = L"cmd /c " + Widen(sp.run);
+    std::wstring cmd = ShellCommand(sp.run);
     const BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, env.data(), Utf8Path(sp.dir).c_str(), &si, &pi);
     CloseHandle(outW);
     CloseHandle(inR);

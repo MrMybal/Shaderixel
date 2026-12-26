@@ -68,6 +68,7 @@ gpu::Texture* Renderer::RefineMask(gpu::CommandContext& ctx, gpu::Texture* image
     for (auto* t : {&refineT[0], &refineT[1], &refineT[2]}) Ensure(*t, W, H, gpu::Format::RGBA32F, "RefineTmp");
     Ensure(refineMask, W, H, gpu::Format::RGBA16F, "RefineMask");
     Ensure(refineMask2, W, H, gpu::Format::RGBA16F, "RefineMask2");
+    if (!refineT[0] || !refineT[1] || !refineT[2] || !refineMask || !refineMask2) return nullptr;
     auto run = [&](u32 mode, gpu::Texture* a, gpu::Texture* b, gpu::Texture* out, int radius) {
         RefineCB cb = {};
         cb.w = W;
@@ -151,6 +152,7 @@ bool Renderer::WriteMaskSurface(Document& doc, gpu::CommandContext& ctx, History
     if (!s || !mask || !k) return false;
     const u32 W = s->tex->Width(), H = s->tex->Height();
     auto before = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoBefore");
+    if (!before) return false;
     ctx.CopyTexture(before.get(), s->tex.get());
     RefineCB cb = {};
     cb.w = W;

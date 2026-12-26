@@ -18,8 +18,10 @@ void App::SyncTextLayers(DocView& v) {
             u64 h = l.shape.Hash() ^ ((u64)d.Width() << 32) ^ d.Height() ^ 0x5A5A;
             auto it = v.textHashes.find(l.surface);
             if (it == v.textHashes.end() || it->second != h) {
+                const bool opened = it == v.textHashes.end() && !d.dirty;  // (see the texts below)
                 d.CancelPendingClear(l.surface);
                 v.renderer.RenderShape(d, *ctx, l.surface, l.shape);
+                if (opened) d.dirty = false;
                 v.textHashes[l.surface] = h;
                 const float4& r = l.shape.rect;
                 float pad = l.shape.strokeWidth + 2;
@@ -41,9 +43,12 @@ void App::SyncTextLayers(DocView& v) {
         Rect r;
         if (!RasterizeText(l.text, (int)d.Width(), (int)d.Height(), rgba, r, &table)) continue;
         d.pendingClears.push_back({l.surface, {0, 0, 0, 0}});
+        // The first time, a document just opened: drawing its texts again is not a change to save.
+        const bool opened = it == v.textHashes.end() && !d.dirty;
         v.renderer.Prepare(d, *ctx);
         if (!r.Empty() && !rgba.empty())
             v.renderer.Import(d, *ctx, l.surface, rgba.data(), (u32)r.Width(), (u32)r.Height(), true, {r.x0, r.y0});
+        if (opened) d.dirty = false;
         v.textHashes[l.surface] = h;
         v.textRects[l.surface] = r;
         any = true;

@@ -29,6 +29,25 @@ void TestSmallUvFaces() {
     }
 }
 
+void TestPoleUvFaces() {
+    // The poles of a sphere are faces with two vertices closer than the welding distance of the atlas: they crashed it.
+    using namespace sx;
+    for (const MeshData& mesh : {MakeSphere(64, 32), MakeSphere(128, 64), MakeSphere(7, 5)}) {
+        UnwrapResult result;
+        Check(UnwrapMesh(mesh, UnwrapOptions{}, result), "auto UV of a sphere failed");
+        Check(result.mesh.indices.size() == mesh.indices.size() && result.charts > 0, "auto UV of a sphere lost faces");
+        size_t flat = 0;
+        for (size_t i = 0; i < result.mesh.indices.size(); i += 3) {
+            auto uv = [&](size_t j) { return result.mesh.vertices[result.mesh.indices[i + j]].uv; };
+            auto a = uv(1) - uv(0), b = uv(2) - uv(0);
+            auto pos = [&](size_t j) { return mesh.vertices[mesh.indices[i + j]].pos; };
+            const bool visible = Length(Cross(pos(1) - pos(0), pos(2) - pos(0))) > 1e-6f;
+            flat += visible && std::abs(a.x * b.y - a.y * b.x) <= 1e-12f;
+        }
+        Check(flat == 0, "auto UV of a sphere left visible faces out");
+    }
+}
+
 void TestRevisions() {
     sx::DocumentChanges changes;
     changes = true;
@@ -317,6 +336,7 @@ int main(int argc, char** argv) {
         Check(std::filesystem::create_directory(dir), "test directory already exists");
         TestRevisions();
         TestSmallUvFaces();
+        TestPoleUvFaces();
         TestCharacterTiles();
         TestContainers(dir);
         TestPartialGltf(dir);

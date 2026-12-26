@@ -1,4 +1,5 @@
 #include "ui/App.h"
+#include "io/ImageWrite.h"
 
 namespace sx {
 
@@ -79,7 +80,12 @@ void App::DemoProjectPersistence() {
         if (indexOfParent() < 0) { finish(); return; }
         check(parent->doc->dirty, "a newer edit remained dirty");
         // Close editable children after their open-tab state was captured.
-        for (int i = (int)docs.size() - 1; i >= 0; --i) if (docs[i]->smartLink.parent) CloseDocument(i, true);
+        // The middle one alone: the innermost, still open, goes back with it.
+        for (int i = 0; i < (int)docs.size(); ++i) if (docs[i]->smartLink.parent == parent) { CloseDocument(i, true); break; }
+        check(std::none_of(docs.begin(), docs.end(), [](const auto& v) { return v->smartLink.parent != nullptr; }), "closing contents closes the contents nested in them");
+        auto* kept = parent->doc->GetSmart(outer);
+        auto* nested = kept && kept->child ? kept->child->GetSmart(inner) : nullptr;
+        check(nested && nested->child && !nested->childOpen && nested->child->S().layers.size() == 3, "nested layers went back into their object");
         const bool opened = LoadSxl(project);
         check(opened, "saved project reopened");
         if (!opened) { finish(); return; }
@@ -121,6 +127,25 @@ void App::DemoProjectPersistence() {
         bool hasEdit = false;
         if (LoadSxl(recovery)) for (const auto& l : Active()->doc->S().layers) hasEdit |= l.name == "Edited while writing";
         check(hasEdit, "latest edit reopened from Save As while the original remained locked");
+        // Contents replaced by an image, then undone: the layers inside are there again.
+        const std::string image = PathUtf8(folder / "contents.png");
+        const std::string failed = WritePngFile(image, std::vector<u8>(8 * 8 * 4, 255), 8, 8);
+        DocView* v = Active();
+        auto shown = [&] {
+            for (const auto& l : v->doc->S().layers) if (l.kind == LayerKind::Smart) return v->doc->GetSmart(l.smart);
+            return (SmartObject*)nullptr;
+        };
+        SmartObject* before = shown();
+        check(failed.empty() && before && before->child, "smart object to replace");
+        if (failed.empty() && before) {
+            ReplaceSmartContents(*v, *before, image);
+            SmartObject* replaced = shown();
+            check(replaced && replaced != before && replaced->width == 8 && !replaced->child, "contents replaced");
+            Undo();
+            check(shown() == before && before->child && before->width == 32, "undo gives the old contents back");
+        }
+        std::error_code gone;
+        std::filesystem::remove(Utf8Path(image), gone);
         restored.reset();
         original.reset();
         finish();

@@ -221,6 +221,7 @@ void App::StartInpaint(DocView& v) {
     Surface* m = d.GetSurface(d.S().inpaintMask);
     if (!m) { Status("Inpainting : peignez d'abord le masque (zone à régénérer)"); return; }
     J.view = &v;
+    J.viewUid = v.uid;
     J.launched = false;
     J.busy = true;
     J.image = v.renderer.ExportRGBA8(*ctx, v.renderer.EvaluateComplete(d, *ctx));
@@ -239,7 +240,7 @@ void App::UpdateInpaint() {
     auto& J = inpaint;
     if (!J.busy || J.launched || !J.image || !J.mask || !J.image->ready || !J.mask->ready) return;
     J.launched = true;
-    if (!ViewAlive(J.view)) { J.busy = false; return; }
+    if (!InpaintViewAlive()) { J.busy = false; return; }
     const auto& img = *J.image;
     const int W = (int)img.width, H = (int)img.height;
     if (W <= 0 || H <= 0 || J.mask->width != img.width || J.mask->height != img.height ||
@@ -280,7 +281,7 @@ void App::UpdateInpaint() {
         cj.width = input.w;
         cj.height = input.h;
         cj.inputPng.assign(input.comfy.begin(), input.comfy.end());
-        for (int n = 0; n < count && err.empty(); ++n) {
+        for (int n = 0; n < count && err.empty() && !stopJobs; ++n) {
             std::vector<u8> png;
             if (provider == 3) {
                 // Stand-in: the masked area filled with a colored gradient (a different hue per variation).
@@ -386,7 +387,7 @@ void App::FinishInpaint(const std::vector<std::vector<u8>>& results, const std::
     auto& J = inpaint;
     J.busy = false;
     if (results.empty()) { Status("Inpainting : " + (err.empty() ? std::string("aucun résultat") : err)); return; }
-    if (!ViewAlive(J.view)) return;
+    if (!InpaintViewAlive()) return;
     DocView& v = *J.view;
     Document& d = *v.doc;
     const int W = (int)d.Width(), H = (int)d.Height();
@@ -405,11 +406,11 @@ void App::FinishInpaint(const std::vector<std::vector<u8>>& results, const std::
         o[0] = o[1] = o[2] = J.maskFull[i];
         o[3] = 255;
     }
-    const std::string label = "Inpainting : " + J.prompt.substr(0, 40);
+    const std::string label = "Inpainting : " + Utf8Cut(J.prompt, 40);
     Edit e(d, v.history, label);
     Id surface = 0, maskSurface = 0;
     if (d.Mode() == DocMode::Layers) {
-        Layer& l = d.AddPixelLayer(J.prompt.empty() ? "Inpainting" : "Inpainting : " + J.prompt.substr(0, 40));
+        Layer& l = d.AddPixelLayer(J.prompt.empty() ? "Inpainting" : label);
         surface = l.surface;
         l.mask = d.CreateSurface({1, 1, 1, 1});
         l.maskEnabled = true;
@@ -456,7 +457,7 @@ void App::FinishInpaint(const std::vector<std::vector<u8>>& results, const std::
 
 void App::ShowInpaintVariant(int k) {
     auto& J = inpaint;
-    if (!ViewAlive(J.view) || k < 0 || k >= (int)J.results.size()) return;
+    if (!InpaintViewAlive() || k < 0 || k >= (int)J.results.size()) return;
     Document& d = *J.view->doc;
     if (!d.GetSurface(J.surface)) return;
     J.current = k;

@@ -1281,6 +1281,7 @@ void App::DrawNodeEditor() {
                     d.S().activeNode = copy.id;
                     ed.selection = {copy.id};
                     v->history.PushState("Dupliquer le nœud", before, d.S());
+                    n = g.Find(copy.id);  // (the list of nodes may have moved in memory)
                 }
                 if (n->kind == NodeKind::Event && !v->funcLink.parent && ImGui::MenuItem(("Exécuter : " + n->name).c_str(), nullptr, false, !execRun))
                     StartExec(*v, 0, n->id);

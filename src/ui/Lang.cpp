@@ -208,7 +208,7 @@ std::vector<Language> AvailableLanguages() {
         for (auto& e : fs::directory_iterator(Utf8Path(d), ec)) {
             if (e.path().extension() != ".json") continue;
             const std::string code = PathUtf8(e.path().stem());
-            if (!seen.insert(code).second) continue;
+            if (code.starts_with("tooltips") || !seen.insert(code).second) continue;  // (tooltips_en.json: texts of the tools, not a language)
             std::string name = code == "en" ? "English" : code;
             out.push_back({code, name});
         }

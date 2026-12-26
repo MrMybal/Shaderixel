@@ -66,7 +66,7 @@ bool LoadWicFloat(const std::string& path, std::vector<float>& rgba, int& w, int
     return true;
 }
 
-bool SaveTiff16(const std::string& path, const u16* rgba, int w, int h, bool alpha, std::string* error) {
+bool SaveTiff16(const std::string& path, const u16* rgba, int w, int h, bool alpha, std::string* error, const std::vector<u8>& icc) {
     const int spp = alpha ? 4 : 3;
     const int rowsPerStrip = std::max(1, std::min(h, (int)(262144 / std::max<size_t>(1, (size_t)w * spp * 2))));
     const int strips = (h + rowsPerStrip - 1) / rowsPerStrip;
@@ -127,6 +127,10 @@ bool SaveTiff16(const std::string& path, const u16* rgba, int w, int h, bool alp
     const u32 cntAt = pos;
     for (u32 c : counts) put32(c);
     pos += strips * 4;
+    const u32 iccAt = pos;
+    fwrite(icc.data(), 1, icc.size(), f);
+    pos += (u32)icc.size();
+    if (pos & 1) { fputc(0, f); ++pos; }
     const u32 ifdAt = pos;
     struct Tag { u16 id, type; u32 count, value; };
     std::vector<Tag> tags = {
@@ -134,6 +138,7 @@ bool SaveTiff16(const std::string& path, const u16* rgba, int w, int h, bool alp
         {273, 4, (u32)strips, strips == 1 ? offsets[0] : offAt}, {277, 3, 1, (u32)spp}, {278, 4, 1, (u32)rowsPerStrip},
         {279, 4, (u32)strips, strips == 1 ? counts[0] : cntAt}, {282, 5, 1, resAt}, {283, 5, 1, resAt}, {284, 3, 1, 1}, {296, 3, 1, 2}, {317, 3, 1, 2}};
     if (alpha) tags.push_back({338, 3, 1, 2});  // unassociated alpha
+    if (!icc.empty()) tags.push_back({34675, 7, (u32)icc.size(), iccAt});  // color profile
     put16((u16)tags.size());
     for (auto& t : tags) {
         put16(t.id);

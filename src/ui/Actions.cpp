@@ -3,6 +3,7 @@
 // document; the batch runs a chain of actions on every image of a folder (or the
 // open documents) and writes the results. The editor is in ActionsEditor.cpp.
 #include "ui/App.h"
+#include "core/Files.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
 #include "doc/Effects.h"
@@ -641,7 +642,11 @@ int App::ExecActionStep(DocView& v, const ActionStep& s) {
             std::string stem = batch.running && batch.view == &v ? BatchName(batch.index, &d)
                              : !R.exportStem.empty() ? R.exportStem : d.path.empty() ? d.Name() : PathUtf8(Utf8Path(d.path).stem());
             if (folder.empty()) folder = d.path.empty() ? DirOf(settingsPath) : DirOf(d.path);
-            std::string out = folder + "/" + stem + p["suffix"].S() + "." + fmt;
+            const std::string base = folder + "/" + stem + p["suffix"].S();
+            std::string out = base + "." + fmt;
+            // The photo that was opened is never replaced by its export.
+            if (SameFile(out, d.path))
+                for (int k = 2; FileExists(out); ++k) out = base + " (" + std::to_string(k) + ")." + fmt;
             WriteImageAs(v, out, fmt, p["quality"].I(92));
             R.lastExport = out;
             R.exporting = true;
@@ -656,8 +661,9 @@ int App::ExecActionStep(DocView& v, const ActionStep& s) {
     if (s.cmd == "op") {
         if (R.pendingOp) {
             // Asynchronous operation (render...): the step waits until it is finished.
-            if (!R.pendingOp->poll(*R.pendingOp)) return 1;
-            AiResult r = std::move(*R.pendingOp);
+            const auto op = R.pendingOp;
+            if (!op->Poll()) return 1;
+            AiResult r = std::move(*op);
             R.pendingOp.reset();
             if (!r.errorCode.empty()) { R.error = r.errorMessage; return 2; }
             return 0;
@@ -753,13 +759,7 @@ std::vector<std::string> App::BatchScan() const {
         if (!want.empty() && std::find(want.begin(), want.end(), e) == want.end() && !(e == ".jpeg" && std::find(want.begin(), want.end(), ".jpg") != want.end())) return;
         out.push_back(PathUtf8(p));
     };
-    std::error_code ec;
-    if (B.source.empty()) return out;
-    if (B.subfolders) {
-        for (auto& e : std::filesystem::recursive_directory_iterator(Utf8Path(B.source), ec)) if (e.is_regular_file()) consider(e.path());
-    } else {
-        for (auto& e : std::filesystem::directory_iterator(Utf8Path(B.source), ec)) if (e.is_regular_file()) consider(e.path());
-    }
+    ForEachFile(B.source, B.subfolders, consider);
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -784,9 +784,15 @@ std::string App::BatchName(size_t i, const Document* d) const {
     const std::pair<const char*, std::string> tok[] = {
         {"{nom}", stem}, {"{n3}", n3}, {"{n}", std::to_string(i + 1)}, {"{l}", d ? std::to_string(d->Width()) : "L"}, {"{h}", d ? std::to_string(d->Height()) : "H"},
         {"{dossier}", PathUtf8(fp.parent_path().filename())}, {"{ext}", ext}, {"{date}", date}};
-    std::string r = B.pattern.empty() ? "{nom}" : B.pattern;
-    for (auto& [k, v] : tok)
-        for (size_t at; (at = r.find(k)) != std::string::npos;) r.replace(at, strlen(k), v);
+    // One pass: a file called "{nom}" is a name, not a word to replace again.
+    const std::string pattern = B.pattern.empty() ? "{nom}" : B.pattern;
+    std::string r;
+    for (size_t at = 0; at < pattern.size();) {
+        bool found = false;
+        for (auto& [k, v] : tok)
+            if (!found && pattern.compare(at, strlen(k), k) == 0) { r += v; at += strlen(k); found = true; }
+        if (!found) r += pattern[at++];
+    }
     for (auto& ch : r) if (strchr("\\/:*?\"<>|", ch)) ch = '_';
     return r.empty() ? stem : r;
 }
@@ -877,7 +883,10 @@ void App::UpdateBatch() {
             B.opened = false;
         } else {
             size_t before = docs.size();
-            OpenImage(file, false);
+            // (a project opens in the background from the menus: here it is needed at once)
+            const std::string ext = Lower(PathUtf8(Utf8Path(file).extension()));
+            if (ext == ".sxl" || ext == ".sx3d") LoadSxl(file);
+            else OpenImage(file, false);
             if (docs.size() == before) { fail("ouverture impossible"); ++B.index; return; }
             B.view = Active();
             B.opened = true;
@@ -923,9 +932,14 @@ void App::UpdateBatch() {
         }
         const std::string folder = BatchFolder(B.index, &d), name = BatchName(B.index, &d);
         std::string out = folder + "/" + name + "." + ext;
-        std::error_code ec;
-        auto same = [&](const std::string& a) { return std::filesystem::equivalent(Utf8Path(a), Utf8Path(file), ec); };
-        if (std::filesystem::exists(Utf8Path(out), ec)) {
+        // One of the images of the batch, this one or another still to come.
+        auto same = [&](const std::string& a) {
+            if (SameFile(a, file)) return true;
+            const std::string leaf = Lower(PathUtf8(Utf8Path(a).filename()));
+            for (auto& f : B.files) if (Lower(PathUtf8(Utf8Path(f).filename())) == leaf && SameFile(a, f)) return true;
+            return false;
+        };
+        if (FileExists(out)) {
             if (B.conflict == 1) {
                 ++B.skipped;
                 B.log.push_back({file, out, "ignorée : le fichier existe déjà", 1});
@@ -934,7 +948,7 @@ void App::UpdateBatch() {
             }
             // Numbered copy; the source file itself is never replaced.
             if (B.conflict == 2 || same(out))
-                for (int k = 2; std::filesystem::exists(Utf8Path(out), ec); ++k) out = folder + "/" + name + " (" + std::to_string(k) + ")." + ext;
+                for (int k = 2; FileExists(out); ++k) out = folder + "/" + name + " (" + std::to_string(k) + ")." + ext;
         }
         WriteImageAs(*B.view, out, ext, B.quality);
         B.log.push_back({file, out, "ok", 0});

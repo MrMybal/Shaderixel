@@ -54,6 +54,7 @@ public:
     const std::string& ShaderDir() const { return shaderDir; }
     u64 FileGeneration() const { return fileGeneration; }
     std::vector<ProgramPtr> FailedPrograms();
+    bool Compiling();  // a program asked for is still to be compiled
 
 private:
     struct FileEntry {

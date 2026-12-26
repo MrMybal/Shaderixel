@@ -587,6 +587,8 @@ public:
 
     // Rebuild the generated graph (call after any layer change in layer mode).
     void SyncGraph();
+    // Node of the generated graph holding the content of a layer alone (its filters, without the layers clipped to it).
+    Id LayerContent(Id layer) const;
     // View "up to the layer": graph without the layers above `layer` (0 = full graph). Not a document edit.
     void BuildViewGraph(Id layer) {
         if (state.mode != DocMode::Layers) return;

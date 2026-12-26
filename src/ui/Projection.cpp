@@ -76,14 +76,8 @@ gpu::Texture* App::ProjectionImage(const std::string& source, bool fresh) {
                 if (tex) ctx->Upload(tex.get(), p.rgba.data(), (u32)p.w * 4);
             }
     } else {
-        int w = 0, h = 0, c = 0;
-        FILE* f = nullptr;
-        stbi_uc* px = nullptr;
-        if (_wfopen_s(&f, Widen(source).c_str(), L"rb") == 0 && f) {
-            px = stbi_load_from_file(f, &w, &h, &c, 4);
-            fclose(f);
-        }
-        if (px) {
+        int w = 0, h = 0;
+        if (u8* px = LoadUpright(source, w, h)) {
             tex = gpu::Dev().CreateTexture((u32)w, (u32)h, gpu::Format::RGBA8, "ProjectionImage");
             if (tex) ctx->Upload(tex.get(), px, (u32)w * 4);
             stbi_image_free(px);

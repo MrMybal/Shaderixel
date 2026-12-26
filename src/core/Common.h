@@ -107,6 +107,13 @@ inline std::string ToUtf8(const std::string& s) {
     }
     return out;
 }
+// The first bytes of a text, never half of a character.
+inline std::string Utf8Cut(std::string s, size_t bytes) {
+    if (s.size() <= bytes) return s;
+    while (bytes && ((u8)s[bytes] & 0xC0) == 0x80) --bytes;
+    s.resize(bytes);
+    return s;
+}
 inline std::filesystem::path Utf8Path(const std::string& s) {
 #ifdef _WIN32
     // The standard library throws on invalid UTF-8: a file name read from a foreign file must not end the application.

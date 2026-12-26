@@ -166,6 +166,84 @@ void Renderer::BeginGraph(const Document& doc, Id liveOverride) {
     useFlat = GraphHasFunctions(doc.S().graph);
     if (useFlat) FlattenGraph(doc.S().graph, flatGraph, liveOverride);
     else flatGraph.nodes.clear();
+    const Graph& g = EvalGraph(doc);
+    nodeIndex.clear();
+    nodeIndex.reserve(g.nodes.size());
+    for (u32 i = 0; i < (u32)g.nodes.size(); ++i) nodeIndex.try_emplace(g.nodes[i].id, i);
+}
+
+const Node* Renderer::FindNode(const Document& doc, Id id) const {
+    // (checked: the graph may have changed since BeginGraph)
+    const Graph& g = EvalGraph(doc);
+    auto it = nodeIndex.find(id);
+    if (it != nodeIndex.end() && it->second < g.nodes.size() && g.nodes[it->second].id == id) return &g.nodes[it->second];
+    return g.Find(id);
+}
+
+int Renderer::UsedInputs(Document& doc, const Node& n, bool tiles, int out[4]) const {
+    int count = 0;
+    auto first = [&](int k) { for (int i = 0; i < k && i < (int)n.inputs.size(); ++i) out[count++] = i; };
+    switch (n.kind) {
+        case NodeKind::Output:
+        case NodeKind::Split:
+        case NodeKind::Reroute:
+        case NodeKind::SubOutput:
+        case NodeKind::Function: first(1); break;
+        case NodeKind::Action: {
+            const Surface* s = n.surface ? doc.GetSurface(n.surface) : nullptr;
+            const auto* ad = s && (tiles || s->tex) ? nullptr : FindExecAction(n.op);
+            if (ad && ad->passthrough >= 0 && ad->passthrough < (int)n.inputs.size()) out[count++] = ad->passthrough;
+            break;
+        }
+        case NodeKind::Tool: {
+            const Surface* s = ToolBaked(n) ? doc.GetSurface(n.surface) : nullptr;
+            if (!s || (!tiles && !s->tex)) first(1);
+            break;
+        }
+        case NodeKind::Blend: first(3); break;
+        case NodeKind::Effect: {
+            const EffectDefPtr def = n.fx.Def();
+            if (tiles && (n.bypass || !def)) first(1);
+            else first(def ? std::min(4, (int)def->inputs.size()) : 4);
+            break;
+        }
+        default: break;
+    }
+    return count;
+}
+
+Renderer::EvalResult Renderer::EvalDeep(Document& doc, gpu::CommandContext& ctx, Id root) {
+    std::vector<Id> stack{root};
+    std::unordered_set<Id> open;
+    while (!stack.empty()) {
+        const Id id = stack.back();
+        if (!id || frameEval.count(id)) { stack.pop_back(); continue; }
+        if (open.insert(id).second) {
+            const size_t before = stack.size();
+            if (const Node* n = FindNode(doc, id)) {
+                int in[4];
+                for (int k = UsedInputs(doc, *n, false, in); k-- > 0;) {
+                    const Id src = n->inputs[in[k]];
+                    if (src && !frameEval.count(src) && !open.count(src)) stack.push_back(src);
+                }
+            }
+            if (stack.size() > before) continue;  // its inputs first
+        }
+        stack.pop_back();
+        Eval(doc, ctx, id, 0);
+    }
+    return Eval(doc, ctx, root, 0);
+}
+
+void Renderer::PruneNodeCaches(const Document& doc) {
+    std::erase_if(cache, [&](const auto& c) { return !FindNode(doc, c.first); });
+    if (channelCache.empty()) return;
+    // Channel images: only those of the links there are now.
+    std::unordered_set<u64> used;
+    for (const Node& n : EvalGraph(doc).nodes)
+        for (int i = 0; i < (int)n.inputs.size(); ++i)
+            if (const u8 ch = LinkChannel(InputChannel(n, i))) used.insert(((u64)n.inputs[i] << 3) | ch);
+    std::erase_if(channelCache, [&](const auto& c) { return !used.count(c.first); });
 }
 
 const Graph& Renderer::EvalGraph(const Document& doc) const { return useFlat ? flatGraph : doc.S().graph; }
@@ -174,7 +252,7 @@ gpu::Texture* Renderer::Evaluate(Document& doc, gpu::CommandContext& ctx) {
     BeginGraph(doc);
     doc.tiled = doc.forceTiled || (u64)doc.Width() * doc.Height() > 6000ull * 6000ull;
     if (doc.tiled) {
-        if (!wasTiled) cache.clear();  // full-size node caches are what tiling avoids
+        if (!wasTiled) { cache.clear(); channelCache.clear(); }  // full-size node caches are what tiling avoids
         wasTiled = true;
         gpu::Texture* t = EvaluateTiled(doc, ctx, hasVisible ? &visibleRect : nullptr, 16);
         hasVisible = false;
@@ -186,19 +264,14 @@ gpu::Texture* Renderer::Evaluate(Document& doc, gpu::CommandContext& ctx) {
     doc.dirtyRects.clear();
     frameEval.clear();
     pending = false;
-    EvalResult r = Eval(doc, ctx, EvalGraph(doc).output, 0);
+    EvalResult r = EvalDeep(doc, ctx, EvalGraph(doc).output);
     if (r.tex != lastOut || r.hash != lastOutHash || !r.hash) {
         if (r.tex) MarkImageChanged({0, 0, (int)r.tex->Width(), (int)r.tex->Height()});
         lastOut = r.tex;
         lastOutHash = r.hash;
     }
     // Garbage-collect caches of deleted nodes.
-    if (gpu::Dev().FrameNumber() % 120 == 0) {
-        for (auto it = cache.begin(); it != cache.end();) {
-            if (!EvalGraph(doc).Find(it->first)) it = cache.erase(it);
-            else ++it;
-        }
-    }
+    if (gpu::Dev().FrameNumber() % 120 == 0) PruneNodeCaches(doc);
     return r.tex;
 }
 
@@ -206,7 +279,7 @@ gpu::Texture* Renderer::EvaluateComplete(Document& doc, gpu::CommandContext& ctx
     BeginGraph(doc);
     doc.tiled = doc.forceTiled || (u64)doc.Width() * doc.Height() > 6000ull * 6000ull;
     if (!doc.tiled) return Evaluate(doc, ctx);
-    if (!wasTiled) cache.clear();
+    if (!wasTiled) { cache.clear(); channelCache.clear(); }
     wasTiled = true;
     return EvaluateTiled(doc, ctx, nullptr, 1 << 30);
 }
@@ -242,7 +315,7 @@ Renderer::EvalResult Renderer::EvalInput(Document& doc, gpu::CommandContext& ctx
     h.Pod(src.hash);
     h.Pod(ch);
     NodeCache& c = channelCache[((u64)n.inputs[i] << 3) | ch];
-    Ensure(c.tex, src.tex->Width(), src.tex->Height(), src.tex->GetFormat(), "Channel");
+    if (!Ensure(c.tex, src.tex->Width(), src.tex->Height(), src.tex->GetFormat(), "Channel")) { c.hash = 0; pending = true; return {}; }
     if (c.hash != h.h || !src.hash) {
         struct { u32 w, h; i32 ox, oy; u32 ch; } root = {src.tex->Width(), src.tex->Height(), 0, 0, ch};
         gpu::DispatchDesc d;
@@ -262,7 +335,7 @@ Renderer::EvalResult Renderer::Eval(Document& doc, gpu::CommandContext& ctx, Id 
     if (memo != frameEval.end()) return memo->second;
     frameEval[id] = {};  // cycle guard
 
-    const Node* n = EvalGraph(doc).Find(id);
+    const Node* n = FindNode(doc, id);
     if (!n) return {};
     const u32 W = doc.Width(), H = doc.Height();
     const gpu::Format fmt = SurfaceFormat(doc.GetPrecision());
@@ -349,7 +422,7 @@ Renderer::EvalResult Renderer::Eval(Document& doc, gpu::CommandContext& ctx, Id 
             h.Pod(H);
             h.Pod(fmt);
             NodeCache& c = cache[id];
-            Ensure(c.tex, W, H, fmt, "Blend");
+            if (!Ensure(c.tex, W, H, fmt, "Blend")) { c.hash = 0; pending = true; break; }  // out of video memory: tried again
             // A connected input with hash 0 is still pending: recompute next frame too.
             bool inputsReady = true;
             for (int i = 0; i < 3 && i < (int)n->inputs.size(); ++i) if (n->inputs[i] && !in[i].hash) inputsReady = false;
@@ -405,11 +478,11 @@ Renderer::EvalResult Renderer::Eval(Document& doc, gpu::CommandContext& ctx, Id 
                 result = c.tex ? EvalResult{c.tex.get(), c.hash} : in[0];
                 break;
             }
-            Ensure(c.tex, W, H, fmt, "Effect");
+            if (!Ensure(c.tex, W, H, fmt, "Effect")) { c.hash = 0; pending = true; break; }
             bool inputsReady = true;
             for (int i = 0; i < nin && i < 4; ++i) if (n->inputs.size() > (size_t)i && n->inputs[i] && !in[i].hash) inputsReady = false;
             if (c.hash != h.h || !inputsReady) {
-                if (def->passes > 1) Ensure(c.tmp, W, H, fmt, "EffectTmp");
+                if (def->passes > 1 && !Ensure(c.tmp, W, H, fmt, "EffectTmp")) { c.hash = 0; pending = true; break; }
                 u32 mask = 0;
                 for (int i = 0; i < 4; ++i) if (in[i].tex && i < nin) mask |= 1u << i;
                 for (int p = 0; p < def->passes; ++p) {
@@ -533,6 +606,8 @@ bool Renderer::ApplyEffectToSurface(Document& doc, gpu::CommandContext& ctx, His
     if (!result) return false;
     const u32 W = s->tex->Width(), H = s->tex->Height();
     auto before = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoBefore");
+    auto after = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoAfter");
+    if (!before || !after) return false;  // out of video memory: the layer is left as it is
     ctx.CopyTexture(before.get(), s->tex.get());
     Surface* sel = doc.Selection();
     struct { u32 w, h, flags; } root = {W, H, sel ? 1u : 0u};
@@ -544,7 +619,6 @@ bool Renderer::ApplyEffectToSurface(Document& doc, gpu::CommandContext& ctx, His
     d.uav[0] = s->tex.get();
     SetConstants(d, root);
     Dispatch2D(ctx, d, W, H);
-    auto after = gpu::Dev().CreateTexture(W, H, s->tex->GetFormat(), "UndoAfter");
     ctx.CopyTexture(after.get(), s->tex.get());
     hist.PushPaint(label, surface, {0, 0, (int)W, (int)H}, before, after);
     doc.TouchSurface(surface);
@@ -567,6 +641,7 @@ gpu::TexturePtr Renderer::ApplyEffectInputs(Document& doc, gpu::CommandContext& 
     const u32 W = first->Width(), H = first->Height();
     auto out = gpu::Dev().CreateTexture(W, H, first->GetFormat(), "EffectOut");
     auto tmp = def->passes > 1 ? gpu::Dev().CreateTexture(W, H, first->GetFormat(), "EffectTmp") : nullptr;
+    if (!out || (def->passes > 1 && !tmp)) return nullptr;
     auto packed = PackParams(*def, fx.params, &fx.curves, &fx.luts);
     u32 mask = 0;
     for (int i = 0; i < 4; ++i) if (in[i] && i < (int)def->inputs.size()) mask |= 1u << i;
@@ -899,12 +974,12 @@ void Renderer::ApplyGradientStops(Document& doc, gpu::CommandContext& ctx, Histo
     doc.TouchSurface(surface);
 }
 
-void Renderer::Import(Document& doc, gpu::CommandContext& ctx, Id surface, const void* pixels, u32 w, u32 h, bool isFloat, int2 offset) {
+bool Renderer::Import(Document& doc, gpu::CommandContext& ctx, Id surface, const void* pixels, u32 w, u32 h, bool isFloat, int2 offset) {
     Surface* s = doc.GetSurface(surface);
     auto* p = Shaders().CompileNow("import.slang", Shaders().File("import.slang"))->pipeline.get();
-    if (!s || !p) return;
+    if (!s || !s->tex || !p) return false;
     auto tmp = gpu::Dev().CreateTexture(w, h, isFloat ? gpu::Format::RGBA32F : gpu::Format::RGBA8, "ImportSrc");
-    if (!tmp) return;
+    if (!tmp) return false;
     ctx.Upload(tmp.get(), pixels, w * (isFloat ? 16 : 4));
     gpu::DispatchDesc d;
     d.pipeline = p;
@@ -917,12 +992,14 @@ void Renderer::Import(Document& doc, gpu::CommandContext& ctx, Id surface, const
     ctx.Dispatch(d);
     Rect r{offset.x, offset.y, offset.x + (int)w, offset.y + (int)h};
     doc.TouchSurface(surface, &r);
+    return true;
 }
 
 gpu::ReadbackPtr Renderer::ExportRGBA8(gpu::CommandContext& ctx, gpu::Texture* image, bool srgb) {
     auto prog = Shaders().CompileNow("export.slang", Shaders().File("export.slang"));
     if (!image || !prog->pipeline) return nullptr;
     auto tmp = gpu::Dev().CreateTexture(image->Width(), image->Height(), gpu::Format::RGBA8, "Export");
+    if (!tmp) return nullptr;
     gpu::DispatchDesc d;
     d.pipeline = prog->pipeline.get();
     d.srv[0] = image;
@@ -960,6 +1037,7 @@ gpu::ReadbackPtr Renderer::ExportRGBA16(gpu::CommandContext& ctx, gpu::Texture* 
     auto prog = Shaders().CompileNow("export.slang", Shaders().File("export.slang"));
     if (!image || !prog->pipeline) return nullptr;
     auto tmp = gpu::Dev().CreateTexture(image->Width(), image->Height(), gpu::Format::RGBA16, "Export16");
+    if (!tmp) return nullptr;
     gpu::DispatchDesc d;
     d.pipeline = prog->pipeline.get();
     d.srv[0] = image;

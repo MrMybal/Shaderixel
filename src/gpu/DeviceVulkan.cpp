@@ -1316,6 +1316,7 @@ void CommandContext::Draw(const DrawDesc& d) {
 }
 
 void CommandContext::CopyTexture(Texture* dst, Texture* src) {
+    if (!dst || !src) return;  // (an allocation failed: the caller goes on without this copy)
     CopyRegion(dst, 0, 0, src, {0, 0, (int)std::min(src->width, dst->width), (int)std::min(src->height, dst->height)});
 }
 
@@ -1377,6 +1378,7 @@ void CommandContext::CopyRegion(Texture* dst, int dx, int dy, Texture* src, cons
 }
 
 void CommandContext::Upload(Texture* dst, const void* pixels, u32 srcRowPitch) {
+    if (!dst || !pixels) return;
     const u32 rowBytes = dst->width * BytesPerPixel(dst->format);
     void* mem = nullptr;
     VkDeviceSize off = 0;
@@ -1426,8 +1428,9 @@ void CommandContext::Upload(Texture* dst, const void* pixels, u32 srcRowPitch) {
 }
 
 ReadbackPtr CommandContext::ReadbackTexture(Texture* src, const Rect* region) {
-    Rect r = region ? region->Clipped(src->width, src->height) : Rect{0, 0, (int)src->width, (int)src->height};
     auto rb = std::make_shared<Readback>();
+    if (!src) { rb->ready = true; return rb; }  // no pixels
+    Rect r = region ? region->Clipped(src->width, src->height) : Rect{0, 0, (int)src->width, (int)src->height};
     if (r.Empty()) { rb->ready = true; return rb; }
     rb->width = r.Width();
     rb->height = r.Height();

@@ -20,6 +20,24 @@ struct AiResult {
     Json result;
     std::string errorCode, errorMessage;
     std::function<bool(AiResult&)> poll;  // for async work: return true when finished
+    // For work on another thread: true once it ended. A cancelled call is kept until then, because destroying it would
+    // wait for that thread and freeze the window.
+    std::function<bool()> ended;
+    // One step of the work: true once finished. A poller may replace this whole result, itself included, and may throw:
+    // the running closure and its captures stay alive until it returns, and an exception becomes the error.
+    bool Poll() {
+        if (!poll) return true;
+        auto step = std::move(poll);
+        poll = nullptr;
+        try {
+            if (step(*this)) return true;
+        } catch (const std::exception& e) {
+            *this = Fail("InternalError", e.what());
+            return true;
+        }
+        if (!poll) poll = std::move(step);
+        return false;
+    }
     static AiResult Ok(Json j) { AiResult r; r.result = std::move(j); return r; }
     static AiResult Fail(const std::string& code, const std::string& msg) { AiResult r; r.errorCode = code; r.errorMessage = msg; return r; }
 };
@@ -158,6 +176,7 @@ private:
     std::deque<Call> queue;
     std::string activity = "starting"; // last main-thread activity, guarded by mutex
     std::vector<Pending> pending;
+    std::vector<AiResult> abandoned;  // cancelled, their thread still at work
     std::unordered_map<std::string, std::shared_future<std::string>> calls;  // callId -> response
     bool closing = false; // guarded by mutex
     struct Sdk;

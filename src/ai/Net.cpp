@@ -82,7 +82,12 @@ void LoopbackServer::Stop() {
 void LoopbackServer::AcceptLoop() {
     while (running) {
         SOCKET c = accept((SOCKET)listenSock, nullptr, nullptr);
-        if (c == INVALID_SOCKET) break;
+        if (c == INVALID_SOCKET) {
+            // A client gone before it was served, or no buffer left for a moment: the next one is still answered.
+            if (!running) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            continue;
+        }
         std::thread([this, c] { Serve((uintptr_t)c); }).detach();
     }
 }
@@ -196,13 +201,16 @@ Response Http(const std::string& method, const std::string& url, const std::vect
         WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
         r.status = (int)status;
         for (;;) {
+            // (a connection lost on the way is an error: half an image or half an answer is not a result)
             DWORD avail = 0;
-            if (!WinHttpQueryDataAvailable(req, &avail) || avail == 0) break;
+            if (!WinHttpQueryDataAvailable(req, &avail)) { r.error = "réponse interrompue (" + std::to_string(GetLastError()) + ")"; break; }
+            if (!avail) break;
             size_t old = r.body.size();
             r.body.resize(old + avail);
             DWORD read = 0;
-            WinHttpReadData(req, r.body.data() + old, avail, &read);
-            r.body.resize(old + read);
+            const BOOL got = WinHttpReadData(req, r.body.data() + old, avail, &read);
+            r.body.resize(old + (got ? read : 0));
+            if (!got) { r.error = "réponse interrompue (" + std::to_string(GetLastError()) + ")"; break; }
         }
     }
     WinHttpCloseHandle(req);

@@ -15,6 +15,7 @@
 
 #include <array>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace sx {
 
@@ -198,7 +199,8 @@ public:
     void FillTexture(gpu::CommandContext& ctx, gpu::Texture* dst, float4 value);
     void FillTexture(gpu::CommandContext& ctx, gpu::Texture* dst, float4 value, Rect rect);
 
-    void Import(Document& doc, gpu::CommandContext& ctx, Id surface, const void* pixels, u32 w, u32 h, bool isFloat, int2 offset);
+    // False when there is no graphics memory for it: nothing is drawn.
+    bool Import(Document& doc, gpu::CommandContext& ctx, Id surface, const void* pixels, u32 w, u32 h, bool isFloat, int2 offset);
     // Selection masks (SelectRefine.cpp).
     struct RefineParams {
         float radius = 8, smooth = 0, feather = 0, contrast = 0, shift = 0, eps = 0.003f;
@@ -226,7 +228,7 @@ public:
     // Full-resolution output of one node (through the node cache, also in tiled mode).
     gpu::Texture* EvaluateNode(Document& doc, gpu::CommandContext& ctx, Id node, Id liveOverride = 0) {
         BeginGraph(doc, liveOverride);
-        return Eval(doc, ctx, node, 0).tex;
+        return EvalDeep(doc, ctx, node).tex;
     }
     // Graph actually evaluated: the document's, or a flattened copy when it holds functions.
     void BeginGraph(const Document& doc, Id liveOverride = 0);
@@ -241,7 +243,7 @@ public:
     void NewEvalPass() { frameEval.clear(); frameValues.clear(); }
     const Graph& EvalGraph(const Document& doc) const;
     // Release full-size node caches created by EvaluateNode in tiled mode.
-    void DropNodeCaches(const Document& doc) { if (doc.tiled) cache.clear(); }
+    void DropNodeCaches(const Document& doc) { if (doc.tiled) { cache.clear(); channelCache.clear(); } }
     // Async 4 x 256 histogram (luminance, R, G, B; u32, alpha-weighted x255).
     gpu::ReadbackPtr Histogram(gpu::CommandContext& ctx, gpu::Texture* image);
     u64 ImageVersion() const { return imageVersion; }
@@ -544,6 +546,16 @@ private:
     static constexpr int kTileSize = 512;
     gpu::Texture* EvaluateTiled(Document& doc, gpu::CommandContext& ctx, const Rect* visible, int budget);
     TileRes EvalTile(Document& doc, gpu::CommandContext& ctx, Id id, const Rect& need, int depth);
+    // Same results as Eval / EvalTile / StructHash for graphs of any depth: every layer adds a level, and hundreds of
+    // them would overflow the stack. The inputs are evaluated first, without recursion.
+    EvalResult EvalDeep(Document& doc, gpu::CommandContext& ctx, Id root);
+    TileRes EvalTileDeep(Document& doc, gpu::CommandContext& ctx, Id root, const Rect& need);
+    u64 StructHashDeep(Document& doc, Id root, std::unordered_map<Id, u64>& memo, int& maxHalo, bool& compiling);
+    // Inputs of a node that Eval and EvalTile read, in order.
+    int UsedInputs(Document& doc, const Node& n, bool tiles, int out[4]) const;
+    const Node* FindNode(const Document& doc, Id id) const;  // in the evaluated graph, through nodeIndex
+    void PruneNodeCaches(const Document& doc);               // textures of deleted nodes and links
+    std::unordered_map<Id, u32> nodeIndex;
     TileRes EvalTileInput(Document& doc, gpu::CommandContext& ctx, const Node& n, int i, const Rect& need, int depth);
     u64 StructHash(Document& doc, Id id, std::unordered_map<Id, u64>& memo, int& maxHalo, bool& compiling);
     gpu::Texture* PoolGet(u32 w, u32 h, gpu::Format f);
@@ -554,6 +566,7 @@ private:
     u64 tiledStruct = 0;
     std::unordered_map<Id, u64> tiledVersions;
     std::unordered_map<u64, TileRes> tileMemo;
+    bool tileFailed = false;  // a texture or kernel was missing while the tile was evaluated
     std::vector<PoolEntry> pool;
     Rect visibleRect;
     bool hasVisible = false;

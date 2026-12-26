@@ -51,7 +51,7 @@ bool SavePng16(const std::string &path, const std::vector<u16> &rgba, int w, int
     png_destroy_write_struct(&p, &info);
     return fclose(f) == 0;
 }
-bool SaveTiff16(const std::string &path, const u16 *rgba, int w, int h, bool alpha, std::string *error) {
+bool SaveTiff16(const std::string &path, const u16 *rgba, int w, int h, bool alpha, std::string *error, const std::vector<u8> &icc) {
     auto t = TIFFOpen(path.c_str(), "w");
     if (!t) {
         if (error)
@@ -72,6 +72,8 @@ bool SaveTiff16(const std::string &path, const u16 *rgba, int w, int h, bool alp
     uint16_t extra = EXTRASAMPLE_UNASSALPHA;
     if (alpha)
         TIFFSetField(t, TIFFTAG_EXTRASAMPLES, 1, &extra);
+    if (!icc.empty())
+        TIFFSetField(t, TIFFTAG_ICCPROFILE, uint32_t(icc.size()), icc.data());
     std::vector<u16> row(size_t(w) * channels);
     bool ok = true;
     for (int y = 0; y < h && ok; ++y) {

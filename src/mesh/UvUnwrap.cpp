@@ -3,6 +3,7 @@
 #include <xatlas.h>
 #include <array>
 #include <limits>
+#include <memory>
 #include <unordered_map>
 
 namespace sx {
@@ -118,6 +119,21 @@ bool UnwrapMesh(const MeshData& in, const UnwrapOptions& o, UnwrapResult& out, s
     decl.indexData = in.indices.data();
     decl.indexCount = (u32)in.indices.size();
     decl.indexFormat = xatlas::IndexFormat::UInt32;
+    // Vertices closer than epsilon are one vertex for xatlas (up to two epsilons apart through a common neighbour).
+    // A face with such an edge loses a corner and crashes its parameterization: it is left out of the charts, like
+    // the faces without area (poles of a sphere, tips of cones). It stays in the mesh.
+    const size_t faces = in.indices.size() / 3;
+    const std::unique_ptr<bool[]> collapsed(new bool[faces]());
+    const float weld = 2 * decl.epsilon / (scaled.empty() ? 1.f : 64.f);
+    for (size_t t = 0; t < faces; ++t) {
+        const u32* face = &in.indices[t * 3];
+        if (face[0] >= in.vertices.size() || face[1] >= in.vertices.size() || face[2] >= in.vertices.size()) continue;
+        for (int k = 0; k < 3; ++k) {
+            const float3 e = in.vertices[face[(k + 1) % 3]].pos - in.vertices[face[k]].pos;
+            if (std::abs(e.x) <= weld && std::abs(e.y) <= weld && std::abs(e.z) <= weld) collapsed[t] = true;
+        }
+    }
+    decl.faceIgnoreData = collapsed.get();
     xatlas::AddMeshError err = xatlas::AddMesh(atlas, decl);
     if (err != xatlas::AddMeshError::Success) {
         out.error = std::string("maillage refusé : ") + xatlas::StringForEnum(err);

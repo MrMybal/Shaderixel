@@ -125,6 +125,8 @@ Json Call(const Connection& connection, const Json& message) {
     const auto name = message.value("name", std::string());
     if (name.starts_with("shaderixel.character.") || name.starts_with("character."))
         request.timeout = std::chrono::minutes(50);
+    else if (!name.empty())
+        request.timeout = std::chrono::minutes(16);  // (the editor itself gives a long operation 15 minutes)
     const auto response = cymcp::HttpClient().perform(request);
     if (response.status == 401) throw Error("AuthenticationRequired", "The Shaderixel instance token is no longer valid");
     const auto value = cymcp::parse_json(response.body, request.max_response_bytes);

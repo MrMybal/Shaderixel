@@ -815,9 +815,13 @@ void App::DrawLayers3DPanel() {
                 ImGui::EndCombo();
             }
         }
+        // (each of these editors can change the list of layers)
         DrawProjectionEditor(*v, materialSel);
         DrawMaterialFilters(*v, materialSel);
-        if (any->mask) DrawSmartMaskEditor(*v, materialSel);
+        any = AnyMaterialLayer(d, materialSel);
+        if (any && any->mask) DrawSmartMaskEditor(*v, materialSel);
+        any = AnyMaterialLayer(d, materialSel);
+        if (!any) { ImGui::End(); return; }
         if (any->mask && !any->generator.empty() && any->maskEdit) {
             // Smart mask: brush strokes are corrections over it (kept when it is generated again).
             if (ImGui::SmallButton("Peindre des retouches")) SelectMaterial(d, materialSel);

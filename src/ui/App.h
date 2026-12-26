@@ -161,6 +161,8 @@ struct DocView {
     u32 uid = [] { static u32 last = 0; return ++last; }();  // identifies the document for the assistants
     std::unique_ptr<Document> doc;
     History history;
+    u64 historySeen = ~0ull;  // revision of the history at the last NoteEdits
+    bool sweepSurfaces = false;  // edited since the last FreeUnusedSurfaces
     Renderer renderer;
     float zoom = 1.0f;
     float2 pan;               // screen offset (canvas-local) of document origin
@@ -340,6 +342,7 @@ struct EffectEditorState {
     bool unlock = false;
     struct Session {
         bool active = false;
+        u32 uid = 0;  // document being edited
         DocState before;
         BrushSettings brushBefore, eraserBefore;
         std::string prevWindow;
@@ -563,6 +566,8 @@ private:
     DocView* Active();
     void NewDocument(u32 w, u32 h, Precision p, DocMode mode, int background, const std::string& name);
     void OpenImage(const std::string& path, bool asLayer);
+    void OpenImageFile(const std::string& path, bool asLayer);  // (may throw: a damaged file, no memory left)
+    void FreeUnusedSurfaces(DocView& v);  // surfaces of deleted layers and old selections
     // target: the document written (the active one when null; actions pass theirs: the user may switch tabs).
     void ExportImage(const std::string& path, DocView* target = nullptr, std::function<void(std::string)> completed = {});
     void ExportPsd(const std::string& path, int depth = 8, DocView* target = nullptr, std::function<void(std::string)> completed = {});
@@ -881,6 +886,8 @@ private:
     float4 LinearColor(const float4& srgb) const;
     void Undo();
     void Redo();
+    void NoteEdits();                 // steps added since the last call mark their document as modified
+    bool HistoryReady(DocView& v);    // ends what is going on before the history moves
     void Status(const std::string& msg);
 
     // Selections & transform (Tools.cpp)
@@ -1249,6 +1256,7 @@ private:
 
     // stroke state
     bool stroking = false;
+    Tool strokeTool = Tool::Brush;  // the tool the stroke started with: it does not change before the end
     bool strokeErase = false;
     float2 smoothPos, lastDabPos, lastStrokeEnd;
     float lastPressure = 1.0f;
@@ -1358,6 +1366,7 @@ private:
         float previewOffset = 0.5f;
         int hoverTrim = -1, hoverEdge = -1;  // edge: 0 left, 1 top, 2 right, 3 bottom
         bool dragging = false;
+        u32 uid = 0;  // document whose edge is dragged
         DocState before;
     } trimUi;
     void DrawTrimPanel();
@@ -1393,6 +1402,7 @@ private:
     struct {
         bool busy = false, launched = false;
         DocView* view = nullptr;
+        u32 viewUid = 0;  // (another document may take the address of a closed one)
         gpu::ReadbackPtr image, mask;
         std::string prompt, negative, workflow;
         int provider = 0;  // 0 ComfyUI, 1 OpenAI, 2 Gemini, 3 local test
@@ -1405,6 +1415,7 @@ private:
         Id layer = 0, surface = 0;
         int current = 0;
     } inpaint;
+    bool InpaintViewAlive() const { return ViewAlive(inpaint.view) && inpaint.view->uid == inpaint.viewUid; }
     void EnsureInpaintMask(DocView& v);
     void StartInpaint(DocView& v);
     void UpdateInpaint();
@@ -2389,6 +2400,7 @@ private:
         float4 matte = {0, 0, 0, -1};
         std::function<void(std::string)> completed;
         std::future<std::string> writing;  // cropped, encoded and written by a worker
+        std::string icc;                   // color profile of the image, embedded in the file (empty: sRGB, nothing to say)
     };
     std::vector<PendingExport> exports;
     bool WritesPending() const;  // files still being written: the application stays open until they are done
@@ -2688,6 +2700,7 @@ private:
     void DrawModelHubNotice();
     void ReportModelHub(const modelhub::Result& result);
     std::vector<std::future<std::function<void()>>> aiJobs;
+    std::atomic<bool> stopJobs{false};  // the application closes
     std::string genPrompt;
     int genSize = 0;
     bool genUseImage = false, genNewDoc = false, genBusy = false;

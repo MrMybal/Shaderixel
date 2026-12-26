@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 
 namespace sx {
 
@@ -33,6 +34,14 @@ std::string WriteThenRename(const std::string& path, const std::function<bool(co
     return e.what();
 }
 
+bool EncodeToFile(const std::string& path, const std::function<bool(void (*)(void*, void*, int), void*)>& encode) {
+    std::ofstream file(Utf8Path(path), std::ios::binary | std::ios::trunc);
+    if (!file) return false;
+    const bool ok = encode([](void* to, void* data, int size) { static_cast<std::ofstream*>(to)->write((const char*)data, size); }, &file);
+    file.close();
+    return ok && !file.fail();
+}
+
 std::string WritePngFile(const std::string& path, const std::vector<u8>& rgba, u32 w, u32 h, bool opaque) {
     if (!w || !h || rgba.size() < (size_t)w * h * 4) return "image incomplète";
     std::vector<u8> solid;
@@ -41,7 +50,9 @@ std::string WritePngFile(const std::string& path, const std::vector<u8>& rgba, u
         for (size_t i = 3; i < solid.size(); i += 4) solid[i] = 255;
     }
     const u8* pixels = opaque ? solid.data() : rgba.data();
-    return WriteThenRename(path, [&](const std::string& file) { return stbi_write_png(file.c_str(), (int)w, (int)h, 4, pixels, (int)w * 4) != 0; });
+    return WriteThenRename(path, [&](const std::string& file) {
+        return EncodeToFile(file, [&](auto write, void* to) { return stbi_write_png_to_func(write, to, (int)w, (int)h, 4, pixels, (int)w * 4) != 0; });
+    });
 }
 
 std::vector<u8> ResizeRgba8(const u8* rgba, int w, int h, int outW, int outH, bool srgb) {

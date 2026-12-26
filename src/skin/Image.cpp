@@ -17,8 +17,8 @@
 namespace sx::skin {
 
 void Image::Sample(float x, float y, float* out) const {
-    x = std::clamp(x - .5f, 0.f, float(w - 1));
-    y = std::clamp(y - .5f, 0.f, float(h - 1));
+    x = std::max(0.f, std::min(float(w - 1), x - .5f));  // (in this order, a coordinate that is not a number falls inside)
+    y = std::max(0.f, std::min(float(h - 1), y - .5f));
     const int i = std::min(int(x), std::max(0, w - 2)), j = std::min(int(y), std::max(0, h - 2));
     const float a = x - i, b = y - j;
     const float* p = v.data() + (size_t(j) * w + i) * c;

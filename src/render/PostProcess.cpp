@@ -108,7 +108,7 @@ gpu::Texture* PostChain::Run(gpu::CommandContext& ctx, gpu::Texture* src, bool a
         Dispatch2D(ctx, d, W, H);
     }
     // Bloom: half size down to ~16 px, then back up, each level adding the smaller one.
-    const bool bloom = !raw && s.bloom > 0.0f;
+    const bool bloom = !raw && s.bloom > 0.0f && std::min(W, H) >= 16;  // (a panel squeezed to a few pixels has no level)
     if (bloom) {
         int levels = 0;
         for (u32 w = W / 2, h = H / 2; w >= 8 && h >= 8 && levels < 7; w /= 2, h /= 2) ++levels;
