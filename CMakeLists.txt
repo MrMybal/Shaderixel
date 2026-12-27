@@ -513,7 +513,7 @@ option(SX_BUILD_LINUX_TESTS "Build Linux codec and Unicode path tests" OFF)
 if(SX_BUILD_LINUX_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     enable_testing()
     add_executable(ShaderixelLinuxTests tests/Linux.cpp
-        src/core/Common.cpp src/core/Json.cpp src/core/AppPaths.cpp src/core/StbImpl.cpp
+        src/core/Common.cpp src/core/Json.cpp src/core/AppPaths.cpp src/core/Deflate.cpp src/core/StbImpl.cpp
         src/io/WicLoadLinux.cpp src/io/ColorMgmtLinux.cpp src/io/ColorMgmtCommon.cpp
         src/io/GifWriterLinux.cpp src/io/VideoWriterLinux.cpp src/io/TextRaster.cpp src/io/uasset/gpu_decodeLinux.cpp)
     target_include_directories(ShaderixelLinuxTests PRIVATE src ${EXT}/stb ${EXT}/bcdec)
