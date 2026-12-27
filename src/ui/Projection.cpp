@@ -5,7 +5,7 @@
 // and painting still decide where it shows. Settings live on the layers (JSON) and
 // the layers are regenerated when they change (undo included).
 #include "ui/App.h"
-#include "gpu/ShaderSystem.h"
+#include "ui/Procedural.h"
 #include <set>
 #include "ui/AiSchema.h"
 #include <filesystem>
@@ -143,195 +143,10 @@ Id App::AddProjectedMaterial(DocView& v, const std::string& source, const std::s
     return material;
 }
 
-namespace {
-using Recipe=std::vector<std::pair<std::string,EffectInstance>>;
-std::string Configure(const Json& node,EffectInstance& fx,bool compile) {
-    fx.effectId=node["effect"].S();
-    fx.customCode=node["code"].S();
-    if (fx.effectId.empty()==fx.customCode.empty() || fx.customCode.size()>32768)
-        return "Précisez un effet ou un code Slang/HLSL de 32 Kio maximum";
-    fx.SyncParams({});
-    auto def=fx.Def();
-    if (!def || def->inputs.size()>4) return "Effet absent ou incompatible "+fx.effectId;
-    if (node.Has("params")&&!node["params"].IsObject()) return "params attend un objet";
-    for (auto& [k,x]:node["params"].Items()) {
-        auto it=std::ranges::find(def->params,k,&ParamDef::id);
-        if (it==def->params.end()) return "Paramètre inconnu "+k;
-        auto& dst=fx.params[it-def->params.begin()];
-        auto type=it->type;
-        auto number=[](const Json& j,float lo,float hi){
-            return j.GetType()==Json::Type::Number && j.Num()>=lo && j.Num()<=hi;
-        };
-        if (type==ParamType::Color || type==ParamType::Float2 || type==ParamType::Float3 || type==ParamType::Float4) {
-            int n=type==ParamType::Float2?2:type==ParamType::Float3?3:4;
-            if (!x.IsArray() || (x.Size()!=n && !(type==ParamType::Color && x.Size()==3))) return "Dimension invalide "+k;
-            for (auto& c:x.Elements()) if (!number(c,it->min,it->max)) return "Composante hors plage "+k;
-            dst={x.At(0).F(),x.At(1).F(),x.At(2).F(),x.At(3).F(1)};
-        } else if (type==ParamType::Bool) {
-            if (x.GetType()!=Json::Type::Bool) return "Booléen attendu "+k;
-            dst.x=x.B()?1.f:0.f;
-        } else {
-            if (type==ParamType::Curve || type==ParamType::Lut ||
-                !number(x,it->min,type==ParamType::Enum?float(it->enumItems.size())-1:it->max) ||
-                (type!=ParamType::Float && x.Num()!=std::floor(x.Num()))) return "Valeur hors plage "+k;
-            dst.x=x.F();
-        }
-    }
-    if (compile) {
-        auto prog=gpu::Shaders().CompileNow(def->name,BuildEffectSource(*def));
-        if (prog->state.load()!=gpu::Program::State::Ready) return "Compilation "+def->name+" "+prog->errors;
-    }
-    return {};
-}
-
-std::string ResolveRecipe(const Json& graph,Recipe& steps,EffectInstance& output) {
-    const auto& nodes=graph["nodes"];
-    if (!nodes.IsArray() || !nodes.Size() || nodes.Size()>16) return "Le graphe attend de 1 à 16 nœuds";
-    std::set<std::string> seen;
-    for (const auto& n:nodes.Elements()) {
-        auto id=n["id"].S();
-        if (id.empty() || id.size()>80 || seen.count(id)) return "Identifiant vide ou dupliqué "+id;
-        auto& fx=steps.emplace_back(id,EffectInstance{}).second;
-        if (auto e=Configure(n,fx,true);!e.empty()) return id+" / "+e;
-        if ((n.Has("inputs")&&!n["inputs"].IsArray()) || fx.Def()->inputs.size()!=n["inputs"].Size())
-            return "Nombre d’entrées incorrect "+id;
-        for (auto& ref:n["inputs"].Elements()) if (!seen.count(ref.S())) return "Entrée absente ou cycle "+id;
-        seen.insert(id);
-    }
-    if (!seen.count(graph["height"].S())) return "Sortie de hauteur introuvable";
-    Json map=Json::Object();
-    map["effect"]="sx_height_pbr";
-    if (graph.Has("pbr")) map["params"]=graph["pbr"];
-    if (graph["pbr"].Has("channel")) return "Le canal est déterminé par la carte cible";
-    return Configure(map,output,true);
-}
-
-bool DrawRecipeControls(Json& node) {
-    EffectInstance fx;
-    if (!Configure(node,fx,false).empty()) return false;
-    auto def=fx.Def();
-    bool changed=false;
-    ImGui::PushID(node["id"].S().c_str());
-    if (ImGui::TreeNode(def->name.c_str())) {
-        for (size_t i=0;i<def->params.size();++i) {
-            auto& d=def->params[i];
-            if (d.id=="channel" && fx.effectId=="sx_height_pbr") continue;
-            const char* label=d.label.c_str();
-            auto val=fx.params[i];
-            Json value;
-            int k=int(val.x);
-            bool b=val.x>0;
-            if (d.type==ParamType::Float && ImGui::SliderFloat(label,&val.x,d.min,d.max)) value=val.x;
-            if (d.type==ParamType::Int && ImGui::SliderInt(label,&k,int(d.min),int(d.max))) value=k;
-            if (d.type==ParamType::Bool && ImGui::Checkbox(label,&b)) value=b;
-            if (d.type==ParamType::Color && ImGui::ColorEdit3(label,&val.x)) {
-                value=Json::Array();
-                for (auto c:{val.x,val.y,val.z,val.w}) value.Push(c);
-            }
-            if (d.type==ParamType::Enum && ImGui::BeginCombo(label,k>=0 && k<(int)d.enumItems.size()?d.enumItems[k].c_str():"")) {
-                for (int j=0;j<(int)d.enumItems.size();++j)
-                    if (ImGui::Selectable(d.enumItems[j].c_str(),k==j)) value=j;
-                ImGui::EndCombo();
-            }
-            if (!value.IsNull()) { node["params"][d.id]=value; changed=true; }
-        }
-        ImGui::TreePop();
-    }
-    ImGui::PopID();
-    return changed;
-}
-}
-
-bool App::GenerateProcedural(DocView& v,const Json& graph,Id material) {
-    Recipe steps;
-    EffectInstance output;
-    if (auto err=ResolveRecipe(graph,steps,output);!err.empty()) { Status(err); return false; }
-    auto& d=*v.doc;
-    auto* ref=MaterialChannelLayer(d,material,PbrChannel::BaseColor);
-    auto* size=ref?d.GetSurface(ref->surface):nullptr;
-    if (!size || !size->tex) return false;
-    std::map<std::string,gpu::TexturePtr> results;
-    std::map<std::string,size_t> uses;
-    ++uses[graph["height"].S()];
-    for (auto& n:graph["nodes"].Elements())
-        for (auto& input:n["inputs"].Elements()) ++uses[input.S()];
-    size_t index=0;
-    for (auto& [name,fx]:steps) {
-        auto& n=graph["nodes"].At(index++);
-        std::array<gpu::Texture*,4> inputs{size->tex.get()};
-        size_t i=0;
-        for (auto& src:n["inputs"].Elements()) inputs[i++]=results.at(src.S()).get();
-        auto tex=v.renderer.ApplyEffectInputs(d,*ctx,fx,inputs);
-        if (!tex) return false;
-        if (uses[name]) results.emplace(name,std::move(tex));
-        for (auto& src:n["inputs"].Elements()) if (--uses[src.S()]==0) results.erase(src.S());
-    }
-    auto height=results.at(graph["height"].S());
-    results.clear();
-    using C=PbrChannel;
-    for (auto c:{C::BaseColor,C::Normal,C::Metallic,C::Roughness,C::Occlusion,C::Height}) {
-        auto* l=MaterialChannelLayer(d,material,c);
-        if (!l) continue;
-        auto* sf=d.GetSurface(l->surface);
-        if (!sf || !sf->tex || output.params.empty()) return false;
-        output.params[0].x=float((int)c);
-        auto tex=v.renderer.ApplyEffectInputs(d,*ctx,output,{height.get()});
-        if (!tex) return false;
-        d.CancelPendingClear(l->surface);
-        ctx->CopyTexture(sf->tex.get(),tex.get());
-        d.TouchSurface(l->surface);
-    }
-    return true;
-}
-
-void App::RegisterStudioMaterials() {
-    using namespace ai;
-    bridge.Register({"shaderixel.paint3d_procedural",
-        "Crée, relit ou modifie une pile procédurale UV. nodes contient des objets {id,effect ou code,params,inputs} ordonnés. height désigne la sortie. pbr règle low, high, roughness, metallic, intensity, heightRange, cavity et wrap. Sans nodes ni material, génère un exemple.",
-        Schema({{"name",T("string")},{"nodes",T("array")},{"height",T("string")},{"pbr",T("object")},
-            {"material",Range("integer",1,1073741823)}}),true,{},[this](const Json& p,const std::string&) {
-            auto* v=Active();
-            if (!v || !v->mesh || v->doc->kind!=1 || v->doc->Mode()!=DocMode::Layers) return AiResult::Fail("NoMesh","Projet Paint 3D requis");
-            auto& d=*v->doc;
-            Id id=p["material"].U();
-            Json config,reply=Json::Object();
-            if (id) {
-                auto* layer=AnyMaterialLayer(d,id);
-                if (!layer || !Json::Parse(layer->projection,config) || !config["procedural"].IsObject())
-                    return AiResult::Fail("InvalidParameters","Matériau procédural introuvable");
-                if (!p.Has("nodes") && !p.Has("pbr") && !p.Has("height")) {
-                    reply["material"]=id; reply["graph"]=config["procedural"]; return AiResult::Ok(reply);
-                }
-            } else {
-                Json::Parse(R"({"procedural":{"nodes":[{"id":"panels","effect":"sx_industrial"},{"id":"grain","effect":"sx_ridged"},{"id":"wear","effect":"sx_slope_blur","inputs":["panels","grain"],"params":{"radius":2}}],"height":"wear","pbr":{}}})",config);
-            }
-            auto& graph=config["procedural"];
-            if (p.Has("nodes")) {
-                graph["nodes"]=p["nodes"];
-                if (!p.Has("height") && p["nodes"].Size()) graph["height"]=p["nodes"].At(p["nodes"].Size()-1)["id"];
-            }
-            if (p.Has("height")) graph["height"]=p["height"];
-            for (auto& [k,x]:p["pbr"].Items()) graph["pbr"][k]=x;
-            Recipe steps;
-            EffectInstance output;
-            if (d.Width()>4096 || uint64_t(d.Width())*d.Height()*graph["nodes"].Size()>134217728ull)
-                return AiResult::Fail("InvalidParameters","Réduisez la résolution ou le nombre de nœuds");
-            if (auto e=ResolveRecipe(graph,steps,output);!e.empty()) return AiResult::Fail("InvalidParameters",e);
-            if (!v->renderer.MeshPrepare(d,*ctx,*v->mesh)) return AiResult::Fail("NotReady","Maillage en préparation");
-            using C=PbrChannel;
-            v->history.BeginGroup();
-            if (!id) id=AddProjectedMaterial(*v,"",p["name"].S("Surface procédurale"));
-            ApplyProjection(*v,id,config,{C::BaseColor,C::Normal,C::Metallic,C::Roughness,C::Occlusion,C::Height});
-            v->history.EndGroup();
-            v->renderer.Prepare(d,*ctx);
-            UpdateProjections(*v);
-            reply["material"]=id; reply["graph"]=graph;
-            return AiResult::Ok(reply);
-        }});
-}
+Id App::ProjectionKey(const Document& d, Id surface) { return (Id)(surface ^ (Id)(std::hash<const void*>{}(&d) * 2654435761ull)); }
 
 void App::UpdateProjections(DocView& v) {
-    std::map<Id,bool> generated;
+    std::map<Id,bool> generated;  // procedural materials of this pass: false while they are being computed
     if (!v.mesh || v.doc->kind != 1 || !v.mesh->posMap) return;
     MeshScene& s = *v.mesh;
     Document& d = *v.doc;
@@ -346,7 +161,7 @@ void App::UpdateProjections(DocView& v) {
         // signature names the document and the surface's texture, so a new surface under an old id is projected again.
         Surface* sf = d.GetSurface(l.surface);
         if (!sf || !sf->tex) continue;
-        const Id key = (Id)(l.surface ^ (Id)(std::hash<const void*>{}(&d) * 2654435761ull));
+        const Id key = ProjectionKey(d, l.surface);
         char who[64];
         snprintf(who, sizeof(who), "%p|%p|", (const void*)&d, (const void*)sf->tex.get());
         const Layer* root = &l;
@@ -359,15 +174,18 @@ void App::UpdateProjections(DocView& v) {
         while (root && channel < (int)PbrChannel::Count && root->name != PbrChannelName((PbrChannel)channel)) ++channel;
         if (!root || channel == (int)PbrChannel::Count) continue;
         const PbrChannel ch = (PbrChannel)channel;
-        const std::string sig = who + std::to_string(channel) + l.projection + "|" + std::to_string(s.revision) + "|" + std::to_string(s.posMap->Width());
+        std::string sig = who + std::to_string(channel) + l.projection + "|" + std::to_string(s.revision) + "|" + std::to_string(s.posMap->Width());
         auto it = projectionDone.find(key);
         if (it != projectionDone.end() && it->second == sig) continue;
         Json p;
         if (!Json::Parse(l.projection, p)) continue;
         if (p.Has("procedural")) {
-            if (!generated.count(l.material)) generated[l.material]=GenerateProcedural(v,p["procedural"],l.material);
+            // The real size of the relief belongs to the document: changing it computes the materials again.
+            if (p["procedural"].Has("depthMm")) sig += "|" + d.S().inputs.sources["relief"].Dump(0);
+            if (it != projectionDone.end() && it->second == sig) continue;
+            if (!generated.count(l.material)) generated[l.material]=GenerateProcedural(v,p["procedural"],l.material,sig);
             // Recorded even when it failed: the same recipe would fail again on every frame.
-            projectionDone[key]=sig;
+            if (generated[l.material]) { projectionDone[key]=sig; proceduralVersions[key]=sf->version; }
             continue;
         }
         const std::string separate = p["sources"][PbrChannelSuffix(ch)].S();
@@ -422,6 +240,8 @@ void App::UpdateProjections(DocView& v) {
         }
         if (v.renderer.MeshProject(d, *ctx, s, l.surface, img, q)) projectionDone[key] = sig;
     }
+    // Recipes given up on the way (material removed, undone).
+    std::erase_if(proceduralJobs, [&](const auto& job) { return job.first.first == v.uid && !generated.count(job.first.second); });
 }
 
 void App::RegisterProjections() {
@@ -488,20 +308,7 @@ void App::DrawProjectionEditor(DocView& v, Id material) {
     const Json& cp = p;
     bool changed = false;
     if (cp.Has("procedural")) {
-        ImGui::SeparatorText("Surface procédurale");
-        Json nodes=Json::Array();
-        for (auto node:cp["procedural"]["nodes"].Elements()) {
-            changed|=DrawRecipeControls(node);
-            nodes.Push(node);
-        }
-        Json dst=Json::Object();
-        dst["id"]="##pbrOutput"; dst["effect"]="sx_height_pbr"; dst["params"]=cp["procedural"]["pbr"];
-        changed|=DrawRecipeControls(dst);
-        if (changed) {
-            p["procedural"]["nodes"]=nodes;
-            p["procedural"]["pbr"]=dst["params"];
-            ApplyProjection(v,material,p,{});
-        }
+        DrawProceduralEditor(v,material,p);
         return;
     }
     ImGui::SeparatorText("Projection (triplanaire)");
@@ -682,6 +489,7 @@ void App::ApplyProjection(DocView& v, Id material, const Json& cp, const std::ve
         }
         for (auto& l : d.S().layers)
             if (l.material == material && !l.projection.empty()) l.projection = text;
+        if (cp["procedural"].Has("depthMm")) FitRelief(d);
         e.Commit();
         v.history.EndGroup();
     }

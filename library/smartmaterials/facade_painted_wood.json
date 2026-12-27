@@ -1,0 +1,392 @@
+{
+ "id": "facade_painted_wood",
+ "name": "Bois peint écaillé",
+ "family": "facade",
+ "description": "Bardage vertical, peinture écaillée selon le veinage. coverage du nœud « paint » donne la surface encore peinte.",
+ "size": {
+  "widthCm": 200,
+  "heightCm": 200
+ },
+ "layers": [
+  {
+   "name": "Bois peint écaillé",
+   "procedural": {
+    "depthMm": 6,
+    "nodes": [
+     {
+      "id": "planks",
+      "effect": "sx_planks",
+      "params": {
+       "vertical": true,
+       "widthCm": 14,
+       "lengthCm": 200,
+       "gapMm": 4,
+       "bevelMm": 2.5,
+       "grainMm": 0.7,
+       "ringCm": 1.4,
+       "stretch": 16,
+       "figure": 0.55,
+       "knots": 0.35,
+       "variation": 0.25,
+       "seed": 11
+      }
+     },
+     {
+      "id": "detail",
+      "effect": "sx_planks",
+      "params": {
+       "vertical": true,
+       "widthCm": 14,
+       "lengthCm": 200,
+       "gapMm": 4,
+       "bevelMm": 2.5,
+       "grainMm": 0.7,
+       "ringCm": 1.4,
+       "stretch": 16,
+       "figure": 0.55,
+       "knots": 0.35,
+       "variation": 0.25,
+       "seed": 11,
+       "packing": 1
+      }
+     },
+     {
+      "id": "clouds",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 9,
+       "stretch": 0.3,
+       "octaves": 7,
+       "gain": 0.62,
+       "seed": 19
+      }
+     },
+     {
+      "id": "broad",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 80,
+       "octaves": 4,
+       "seed": 3
+      }
+     },
+     {
+      "id": "fine",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 0.7,
+       "octaves": 4,
+       "seed": 8
+      }
+     },
+     {
+      "id": "field",
+      "effect": "sx_math",
+      "inputs": [
+       "clouds",
+       "detail"
+      ],
+      "params": {
+       "operation": 8,
+       "componentB": 1,
+       "amount": 0.3
+      }
+     },
+     {
+      "id": "wear",
+      "effect": "sx_math",
+      "inputs": [
+       "field",
+       "broad"
+      ],
+      "params": {
+       "operation": 8,
+       "amount": 0.4
+      }
+     },
+     {
+      "id": "rank",
+      "effect": "sx_equalize",
+      "inputs": [
+       "wear"
+      ],
+      "params": {
+       "component": 0
+      }
+     },
+     {
+      "id": "paint",
+      "effect": "sx_threshold",
+      "inputs": [
+       "rank"
+      ],
+      "params": {
+       "coverage": 0.72,
+       "softness": 0.01,
+       "edge": 0.03
+      }
+     },
+     {
+      "id": "film",
+      "effect": "sx_math",
+      "inputs": [
+       "paint",
+       "planks"
+      ],
+      "params": {
+       "operation": 2,
+       "componentB": 1
+      }
+     },
+     {
+      "id": "low",
+      "effect": "sx_levels",
+      "inputs": [
+       "planks"
+      ],
+      "params": {
+       "outLow": 0,
+       "outHigh": 0.92
+      }
+     },
+     {
+      "id": "relief",
+      "effect": "sx_math",
+      "inputs": [
+       "low",
+       "film"
+      ],
+      "params": {
+       "operation": 0,
+       "amount": 0.08
+      }
+     },
+     {
+      "id": "timber",
+      "effect": "sx_colorize",
+      "inputs": [
+       "detail",
+       "planks"
+      ],
+      "params": {
+       "component": 1,
+       "colorA": [
+        0.1441,
+        0.1022,
+        0.0648,
+        1
+       ],
+       "colorB": [
+        0.2582,
+        0.1946,
+        0.1301,
+        1
+       ],
+       "colorC": [
+        0.3916,
+        0.3231,
+        0.2384,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0.04,
+       "saturationVariation": 0.3,
+       "valueVariation": 0.35
+      }
+     },
+     {
+      "id": "coat",
+      "effect": "sx_colorize",
+      "inputs": [
+       "broad",
+       "planks"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.1144,
+        0.2122,
+        0.2159,
+        1
+       ],
+       "colorB": [
+        0.1746,
+        0.3095,
+        0.3005,
+        1
+       ],
+       "colorC": [
+        0.2623,
+        0.4072,
+        0.3813,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0.12
+      }
+     },
+     {
+      "id": "painted",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "timber",
+       "coat",
+       "film"
+      ]
+     },
+     {
+      "id": "rim",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.5841,
+        0.5647,
+        0.4793,
+        1
+       ],
+       "colorB": [
+        0.6724,
+        0.6514,
+        0.5647,
+        1
+       ],
+       "colorC": [
+        0.7454,
+        0.7231,
+        0.6445,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "edge",
+      "effect": "sx_math",
+      "inputs": [
+       "paint",
+       "planks"
+      ],
+      "params": {
+       "operation": 2,
+       "componentA": 1,
+       "componentB": 1
+      }
+     },
+     {
+      "id": "peeled",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "painted",
+       "rim",
+       "edge"
+      ],
+      "params": {
+       "opacity": 0.6
+      }
+     },
+     {
+      "id": "dark",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.0103,
+        0.008,
+        0.0065,
+        1
+       ],
+       "colorB": [
+        0.016,
+        0.0123,
+        0.0091,
+        1
+       ],
+       "colorC": [
+        0.0242,
+        0.0176,
+        0.013,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "color",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "dark",
+       "peeled",
+       "planks"
+      ],
+      "params": {
+       "component": 1
+      }
+     },
+     {
+      "id": "rough_wood",
+      "effect": "sx_levels",
+      "inputs": [
+       "detail"
+      ],
+      "params": {
+       "component": 1,
+       "outLow": 0.78,
+       "outHigh": 0.94
+      }
+     },
+     {
+      "id": "rough_paint",
+      "effect": "sx_levels",
+      "inputs": [
+       "broad"
+      ],
+      "params": {
+       "outLow": 0.42,
+       "outHigh": 0.58
+      }
+     },
+     {
+      "id": "rough",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "rough_wood",
+       "rough_paint",
+       "film"
+      ]
+     }
+    ],
+    "outputs": {
+     "baseColor": "color",
+     "roughness": {
+      "node": "rough",
+      "component": "r"
+     },
+     "metallic": 0,
+     "height": {
+      "node": "relief",
+      "component": "r"
+     }
+    }
+   }
+  }
+ ]
+}

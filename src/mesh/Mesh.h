@@ -85,14 +85,18 @@ struct MeshData {
     float3 srcCenter;
     float srcScale = 1.0f;
     bool hasUvs = true;  // false: loaded without texture coordinates (unwrap before painting)
+    std::vector<std::string> uvSets;       // names of the texture coordinate sets of the file, by number (not saved)
+    int uvSet = 0;                         // the one loaded
     std::vector<std::string> importNotes;  // what the file holds and the import leaves out (shown, not saved)
 };
 
 bool LoadObj(const std::string& path, MeshData& out, std::string* error);
-bool LoadGltf(const std::string& path, MeshData& out, std::string* error);  // .gltf / .glb
-bool LoadFbx(const std::string& path, MeshData& out, std::string* error);
-// By extension (.obj, .gltf, .glb, .fbx).
-bool LoadMesh(const std::string& path, MeshData& out, std::string* error);
+bool LoadGltf(const std::string& path, MeshData& out, std::string* error, int uvSet = 0);  // .gltf / .glb
+bool LoadFbx(const std::string& path, MeshData& out, std::string* error, int uvSet = 0);
+// By extension (.obj, .gltf, .glb, .fbx). uvSet: texture coordinate set (0 = first); parts without it keep the first,
+// a file without it is an error.
+bool LoadMesh(const std::string& path, MeshData& out, std::string* error, int uvSet = 0);
+std::string MissingUvSet(const MeshData& m, int uvSet);  // message listing the sets of the file
 MeshData MakeSphere(int segments = 64, int rings = 32);
 MeshData MakeCube();
 MeshData MakePlane();

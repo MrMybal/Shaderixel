@@ -1,0 +1,268 @@
+{
+ "id": "facade_rubble",
+ "name": "Moellons",
+ "family": "facade",
+ "description": "Mur de moellons irréguliers à joints larges, pierres de teintes proches.",
+ "size": {
+  "widthCm": 300,
+  "heightCm": 300
+ },
+ "layers": [
+  {
+   "name": "Moellons",
+   "procedural": {
+    "depthMm": 35,
+    "nodes": [
+     {
+      "id": "stones",
+      "effect": "sx_cells",
+      "params": {
+       "sizeCm": 30,
+       "stretch": 1.5,
+       "jointMm": 22,
+       "irregular": 0.85,
+       "bevelMm": 22,
+       "edgeMm": 5,
+       "edgeSizeCm": 4,
+       "jointDepth": 0.7,
+       "variation": 0.4,
+       "grainMm": 2.5,
+       "grainSizeCm": 2.2,
+       "seed": 6
+      }
+     },
+     {
+      "id": "detail",
+      "effect": "sx_cells",
+      "params": {
+       "sizeCm": 30,
+       "stretch": 1.5,
+       "jointMm": 22,
+       "irregular": 0.85,
+       "bevelMm": 22,
+       "edgeMm": 5,
+       "edgeSizeCm": 4,
+       "jointDepth": 0.7,
+       "variation": 0.4,
+       "grainMm": 2.5,
+       "grainSizeCm": 2.2,
+       "seed": 6,
+       "packing": 1
+      }
+     },
+     {
+      "id": "clouds",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 80,
+       "octaves": 6,
+       "seed": 3
+      }
+     },
+     {
+      "id": "fine",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 1.6,
+       "octaves": 5,
+       "seed": 5
+      }
+     },
+     {
+      "id": "stone",
+      "effect": "sx_colorize",
+      "inputs": [
+       "detail",
+       "stones"
+      ],
+      "params": {
+       "component": 1,
+       "colorA": [
+        0.159,
+        0.1356,
+        0.0999,
+        1
+       ],
+       "colorB": [
+        0.2831,
+        0.2423,
+        0.1812,
+        1
+       ],
+       "colorC": [
+        0.4342,
+        0.3813,
+        0.2874,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0.03,
+       "saturationVariation": 0.16,
+       "valueVariation": 0.36
+      }
+     },
+     {
+      "id": "mortar",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.2831,
+        0.2462,
+        0.1946,
+        1
+       ],
+       "colorB": [
+        0.3813,
+        0.3372,
+        0.2664,
+        1
+       ],
+       "colorC": [
+        0.4851,
+        0.4342,
+        0.3467,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "wall",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "mortar",
+       "stone",
+       "stones"
+      ],
+      "params": {
+       "component": 1
+      }
+     },
+     {
+      "id": "hollows",
+      "effect": "sx_relief_masks",
+      "inputs": [
+       "stones"
+      ],
+      "params": {
+       "radiusMm": 25
+      }
+     },
+     {
+      "id": "grime",
+      "effect": "sx_math",
+      "inputs": [
+       "hollows",
+       "clouds"
+      ],
+      "params": {
+       "operation": 2,
+       "componentA": 1
+      }
+     },
+     {
+      "id": "soil",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.0409,
+        0.0331,
+        0.0232,
+        1
+       ],
+       "colorB": [
+        0.0648,
+        0.0529,
+        0.0369,
+        1
+       ],
+       "colorC": [
+        0.0953,
+        0.0802,
+        0.0561,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "color",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "wall",
+       "soil",
+       "grime"
+      ],
+      "params": {
+       "opacity": 0.65
+      }
+     },
+     {
+      "id": "rough_stone",
+      "effect": "sx_levels",
+      "inputs": [
+       "detail"
+      ],
+      "params": {
+       "component": 1,
+       "outLow": 0.76,
+       "outHigh": 0.93
+      }
+     },
+     {
+      "id": "rough_joint",
+      "effect": "sx_levels",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "outLow": 0.9,
+       "outHigh": 0.98
+      }
+     },
+     {
+      "id": "rough",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "rough_joint",
+       "rough_stone",
+       "stones"
+      ],
+      "params": {
+       "component": 1
+      }
+     }
+    ],
+    "outputs": {
+     "baseColor": "color",
+     "roughness": {
+      "node": "rough",
+      "component": "r"
+     },
+     "metallic": 0,
+     "height": {
+      "node": "stones",
+      "component": "r"
+     }
+    }
+   }
+  }
+ ]
+}

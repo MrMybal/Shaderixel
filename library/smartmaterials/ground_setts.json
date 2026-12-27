@@ -1,0 +1,265 @@
+{
+ "id": "ground_setts",
+ "name": "Pavés de granit",
+ "family": "facade",
+ "description": "Pavés taillés, arêtes arrondies par le passage, joints de sable.",
+ "size": {
+  "widthCm": 200,
+  "heightCm": 200
+ },
+ "layers": [
+  {
+   "name": "Pavés de granit",
+   "procedural": {
+    "depthMm": 22,
+    "nodes": [
+     {
+      "id": "setts",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 14,
+       "heightCm": 10,
+       "jointMm": 12,
+       "lengthVariation": 0.45,
+       "courseVariation": 0.2,
+       "edgeMm": 4,
+       "edgeSizeCm": 2.5,
+       "cornerMm": 14,
+       "bevelMm": 14,
+       "jointDepth": 0.85,
+       "variation": 0.35,
+       "tilt": 0.35,
+       "grainMm": 1.6,
+       "grainSizeCm": 1.1,
+       "seed": 28
+      }
+     },
+     {
+      "id": "detail",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 14,
+       "heightCm": 10,
+       "jointMm": 12,
+       "lengthVariation": 0.45,
+       "courseVariation": 0.2,
+       "edgeMm": 4,
+       "edgeSizeCm": 2.5,
+       "cornerMm": 14,
+       "bevelMm": 14,
+       "jointDepth": 0.85,
+       "variation": 0.35,
+       "tilt": 0.35,
+       "grainMm": 1.6,
+       "grainSizeCm": 1.1,
+       "seed": 28,
+       "packing": 1
+      }
+     },
+     {
+      "id": "clouds",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 60,
+       "octaves": 6,
+       "seed": 3
+      }
+     },
+     {
+      "id": "fine",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 0.6,
+       "octaves": 4,
+       "seed": 5
+      }
+     },
+     {
+      "id": "sand",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 1.5,
+       "octaves": 5,
+       "seed": 15
+      }
+     },
+     {
+      "id": "speckle",
+      "effect": "sx_math",
+      "inputs": [
+       "detail",
+       "fine"
+      ],
+      "params": {
+       "operation": 8,
+       "componentA": 1,
+       "amount": 0.6
+      }
+     },
+     {
+      "id": "granite",
+      "effect": "sx_colorize",
+      "inputs": [
+       "speckle",
+       "setts"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.0723,
+        0.0704,
+        0.0704,
+        1
+       ],
+       "colorB": [
+        0.1651,
+        0.159,
+        0.1529,
+        1
+       ],
+       "colorC": [
+        0.305,
+        0.2918,
+        0.2747,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0.05,
+       "saturationVariation": 0.3,
+       "valueVariation": 0.45
+      }
+     },
+     {
+      "id": "soil",
+      "effect": "sx_colorize",
+      "inputs": [
+       "sand"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.0685,
+        0.0529,
+        0.0356,
+        1
+       ],
+       "colorB": [
+        0.1144,
+        0.0887,
+        0.0578,
+        1
+       ],
+       "colorC": [
+        0.1779,
+        0.1413,
+        0.0908,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "ground",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "soil",
+       "granite",
+       "setts"
+      ],
+      "params": {
+       "component": 1
+      }
+     },
+     {
+      "id": "hollows",
+      "effect": "sx_relief_masks",
+      "inputs": [
+       "setts"
+      ],
+      "params": {
+       "radiusMm": 14
+      }
+     },
+     {
+      "id": "grime",
+      "effect": "sx_math",
+      "inputs": [
+       "hollows",
+       "clouds"
+      ],
+      "params": {
+       "operation": 2,
+       "componentA": 1
+      }
+     },
+     {
+      "id": "color",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "ground",
+       "soil",
+       "grime"
+      ],
+      "params": {
+       "opacity": 0.6
+      }
+     },
+     {
+      "id": "rough_top",
+      "effect": "sx_levels",
+      "inputs": [
+       "detail"
+      ],
+      "params": {
+       "component": 1,
+       "outLow": 0.5,
+       "outHigh": 0.74
+      }
+     },
+     {
+      "id": "rough_soil",
+      "effect": "sx_levels",
+      "inputs": [
+       "sand"
+      ],
+      "params": {
+       "outLow": 0.9,
+       "outHigh": 0.98
+      }
+     },
+     {
+      "id": "rough",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "rough_soil",
+       "rough_top",
+       "setts"
+      ],
+      "params": {
+       "component": 1
+      }
+     }
+    ],
+    "outputs": {
+     "baseColor": "color",
+     "roughness": {
+      "node": "rough",
+      "component": "r"
+     },
+     "metallic": 0,
+     "height": {
+      "node": "setts",
+      "component": "r"
+     }
+    }
+   }
+  }
+ ]
+}

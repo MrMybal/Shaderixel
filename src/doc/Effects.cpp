@@ -216,6 +216,7 @@ EffectDefPtr ParseEffect(const std::string& id, const std::string& text) {
         if (key == "name") def->name = rest(1);
         else if (key == "category") def->category = rest(1);
         else if (key == "generator") generator = true;
+        else if (key == "outputs") def->outputs = rest(1);
         else if (key == "premultiplied") def->premultiplied = true;
         else if (key == "blend") def->blend = true;
         else if (key == "graph") {

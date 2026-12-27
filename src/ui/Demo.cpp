@@ -3304,7 +3304,7 @@ void App::DemoTick() {
             applied = frameCounter;
             return;
         }
-        if (!rb && s.maps && frameCounter > applied + 30) {
+        if (!rb && frameCounter > applied + 30 && RefreshMaterials(*a, true)) {
             if (ImGuiWindow* w = ImGui::FindWindowByName("Vue 3D")) rect = ImVec4(w->InnerRect.Min.x, w->InnerRect.Min.y, w->InnerRect.Max.x, w->InnerRect.Max.y);
             rb = gpu::Dev().CaptureNextFrame();
             return;
@@ -3321,6 +3321,7 @@ void App::DemoTick() {
             for (auto& l : a->doc->S().layers)
                 if (l.material && std::find(before.begin(), before.end(), l.material) == before.end()) ids.push_back(l.id);
             for (Id id : ids) a->doc->RemoveLayer(id);
+            for (const char* own : {"finish", "relief"}) a->doc->S().inputs.sources.Erase(own);  // nor its skin or its real size
             a->doc->SyncGraph();
             rb.reset();
             applied = 0;

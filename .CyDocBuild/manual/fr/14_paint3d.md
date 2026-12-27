@@ -4,7 +4,7 @@ title: Paint 3D, matériaux et cuisson
 description: 1.
 section: Créer / Peinture 3D
 order: 120
-sourceRevision: de3a1eb90456f082
+sourceRevision: 1fd876c4582fe9a8
 ---
 
 ```image
@@ -33,6 +33,20 @@ Ouvrez le projet du matériau et choisissez **Essai sur pièces** dans la vue 3D
 Pour un modèle avec des UV répétées, utilisez `paint3d.check_source` avant l’import. Si vous reprojetez les textures sur un nouvel atlas, exportez aussi le maillage avec ses nouvelles UV.
 
 Pour les personnages, lancez `ShaderixelCli --headless list` pour identifier les opérations de peau, d’iris, de photo UV et d’export. La génération procédurale fonctionne hors ligne. Le traitement des photos UV nécessite ComfyUI en local et un modèle compatible.
+
+## Matières procédurales à l’échelle réelle {#procedural-materials}
+
+Dans **Calques 3D**, ouvrez **+ Matériau** puis choisissez **Surface procédurale PBR**, ou appliquez une matière de façade de la bibliothèque de matériaux intelligents. Réglez d’abord la taille de la matière en centimètres et la profondeur du relief en millimètres : les normales et l’occlusion suivent la pente exacte à toute résolution. Choisissez ensuite un nœud pour modifier ses joints, ses arêtes, son grain ou ses variations.
+
+Chaque canal a sa propre source : une valeur, une couleur ou une composante de nœud, avec les valeurs prises à 0 et à 1. Donnez à la rugosité son propre nœud quand elle ne doit pas suivre la hauteur. Pour contrôler un masque, exportez-le seul en gris 16 bits avec `paint3d.export_map`.
+
+Pour écrire un jeu de cartes complet sans projet, appelez `surface.generate`. Le fichier `.surface.json` écrit à côté des cartes les reconstruit à l’identique. Sous Windows, `ShaderixelCli --headless invoke` et le module Python de `SDK/python` lancent toutes les opérations sans ouvrir l’éditeur.
+
+## Jeux d’UV et couleurs de sommets {#uv-sets-and-vertex-colors}
+
+Quand un modèle contient plusieurs jeux d’UV, choisissez celui à peindre avec **Canal UV** dans la fenêtre Nouveau. `paint3d.check_source` les liste et nomme les cartes attendues absentes du modèle.
+
+`paint3d.vertex_colors` écrit l’usure, la saleté ou un canal peint dans les sommets et garde le rôle de chaque composante. Exportez en glTF pour livrer ces couleurs : l’OBJ du paquet Unreal ne peut pas les contenir. Le masque est aussi fin que le modèle est dense.
 
 ## Canaux et matériaux {#channels-and-materials}
 

@@ -55,7 +55,7 @@ void App::NewPaint3DProject() {
     }
     if (P.mesh == 3) {
         std::string err;
-        if (!LoadMesh(P.meshPath, mesh, &err)) { Status("Maillage : " + err); return; }
+        if (!LoadMesh(P.meshPath, mesh, &err, P.autoUv ? 0 : P.uvSet)) { Status("Maillage : " + err); return; }
     } else {
         mesh = P.mesh == 1 ? MakeCube() : P.mesh == 2 ? MakePlane() : MakeSphere();
     }
@@ -1480,6 +1480,9 @@ void App::DrawPaint3DNewDialog() {
         ImGui::Checkbox("Générer des UV automatiques (xatlas)", &P.autoUv);
         ui::HelpTooltip("Pour les modèles sans UV ou aux UV superposées. Réglages fins ensuite : Vue 3D > UV automatiques.");
         ImGui::BeginDisabled(P.autoUv);
+        ImGui::SetNextItemWidth(300 * dpi);
+        ImGui::Combo("Canal UV", &P.uvSet, "Premier (UV0)\0Deuxième (UV1)\0Troisième (UV2)\0Quatrième (UV3)\0");
+        ui::HelpTooltip("Coordonnées de texture du fichier à utiliser. Les pièces sans ce canal gardent le premier.");
         ImGui::SetNextItemWidth(300 * dpi);
         ImGui::Combo("Matériaux multiples", &P.tileMode, "Auto : une tuile par matériau si leurs UV se chevauchent\0Une tuile par matériau\0Garder les UV du modèle\0UV répétées (sans atlas UDIM)\0Personnage 1001–1004 (résolution par tuile)\0");
         ui::HelpTooltip("Un modèle à plusieurs matériaux (chacun avec ses UV de 0 à 1) : chaque matériau reçoit sa propre\n"

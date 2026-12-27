@@ -64,7 +64,8 @@ void PtGpuRenderer::BeginAtlas(u32 size) {
     Reset();
 }
 
-void PtGpuRenderer::PackTile(gpu::CommandContext& ctx, gpu::Texture* const* channels, u32 x, u32 y, u32 tile, float defRough, float defMetal) {
+void PtGpuRenderer::PackTile(gpu::CommandContext& ctx, gpu::Texture* const* channels, u32 x, u32 y, u32 tile, float defRough, float defMetal,
+                             float2 heightStrength) {
     auto* k = Kernel("pt_pack.slang");
     if (!k || tile == 0 || !packed[0]) return;
     gpu::DispatchDesc d;
@@ -76,7 +77,7 @@ void PtGpuRenderer::PackTile(gpu::CommandContext& ctx, gpu::Texture* const* chan
         if (channels[c]) flags |= 1u << c;
     }
     for (int i = 0; i < 4; ++i) d.uav[i] = packed[i].get();
-    struct { u32 x, y, tile, flags; float strength, defRough, defMetal, pad; } root = {x, y, tile, flags, 32.0f, defRough, defMetal, 0};
+    struct { u32 x, y, tile, flags; float strengthX, defRough, defMetal, strengthY; } root = {x, y, tile, flags, heightStrength.x, defRough, defMetal, heightStrength.y};
     SetConstants(d, root);
     Dispatch2D(ctx, d, tile, tile);
     Reset();

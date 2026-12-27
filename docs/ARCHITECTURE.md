@@ -73,7 +73,9 @@ Ce même format sert à trois choses :
 - plus tard, l'éditeur d'effets visuel (façon éditeur de matériaux d'Unreal), qui
   générera ce code.
 
-Pour tester toute la bibliothèque : `Shaderixel.exe --test-effects`.
+Pour tester toute la bibliothèque : `Shaderixel.exe --test-effects`. Ajoutez un début
+d’identifiant (`sx_`) pour quelques effets, ou une part (`1/3`) pour partager le travail
+entre plusieurs processus.
 
 ## IA et MCP
 
@@ -89,7 +91,7 @@ Python lancés par Shaderixel conservent leur protocole et leur jeton distincts.
 ## Automatisation
 
 ```
-Shaderixel.exe --test-effects               compile tous les effets, résultat dans shaderixel.log
+Shaderixel.exe --test-effects [sx_|1/3]     compile les effets, résultat dans shaderixel.log
 Shaderixel.exe --demo [nodes|select|transform|retouch|groups|save|image|curves|effectgraph|text|shapes|mesh] --capture out.png [--frames N]
 Shaderixel.exe --mcp                        démarre le serveur local avec les droits configurés
 Shaderixel.exe --ai-test                    démarre le serveur local avec le profil configuré (tests)

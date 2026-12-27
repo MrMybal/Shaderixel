@@ -70,7 +70,7 @@ struct ViewCB {
     float envIntensity, envRotation, viewMode;
     float exposure;
     u32 tonemap;
-    float bumpScale, pad;
+    float2 bumpScale;
     float lightVP[16];
     float4 lightCol, shadow;
     u32 opts[4];
@@ -289,12 +289,12 @@ bool Renderer::MeshPrepare(Document& doc, gpu::CommandContext& ctx, MeshScene& s
 }
 
 gpu::TexturePtr Renderer::BakeNormal(gpu::CommandContext& ctx, gpu::Texture* normal, gpu::Texture* height, u32 w, u32 h,
-                                     float linearMapDepth, bool repeatUVs) {
+                                     float linearMapDepth, bool repeatUVs, float2 strength) {
     auto* k = Kernel("bake_normal.slang");
     if (!k) return nullptr;
     auto out = gpu::Dev().CreateTexture(w, h, gpu::Format::RGBA16F, "BakedNormal");
-    struct { u32 w, h, flags; float strength; } root = {w, h, (normal ? 1u : 0u) | (height ? 2u : 0u), 32.0f};
-    if (linearMapDepth > 0) { root.flags |= 4u; root.strength = linearMapDepth; }
+    struct { u32 w, h, flags; float strengthX, strengthY, pad[3]; } root = {w, h, (normal ? 1u : 0u) | (height ? 2u : 0u), strength.x, strength.y, {}};
+    if (linearMapDepth > 0) { root.flags |= 4u; root.strengthX = root.strengthY = linearMapDepth; }
     if (repeatUVs) root.flags |= 8u;
     gpu::DispatchDesc d;
     d.pipeline = k;

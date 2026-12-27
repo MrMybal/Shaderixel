@@ -192,6 +192,9 @@ public:
     gpu::TexturePtr ApplyEffect(Document& doc, gpu::CommandContext& ctx, const EffectInstance& fx, gpu::Texture* in, u32 refW = 0, u32 refH = 0);
     // Several inputs (blends: A, B, mask); output sized like the first input.
     gpu::TexturePtr ApplyEffectInputs(Document& doc, gpu::CommandContext& ctx, const EffectInstance& fx, std::array<gpu::Texture*, 4> in, u32 refW = 0, u32 refH = 0);
+    // The same with an output of its own size and format: a generator needs no image, a free input stays null.
+    gpu::TexturePtr ApplyEffectTo(Document& doc, gpu::CommandContext& ctx, const EffectInstance& fx, std::array<gpu::Texture*, 4> in,
+                                  u32 w, u32 h, gpu::Format format, u32 refW, u32 refH);
     // Small copy of `src` fitted into w x h (aspect kept, centered), for previews.
     gpu::TexturePtr PreviewCopy(gpu::CommandContext& ctx, gpu::Texture* src, u32 w, u32 h);
     // Destructive filter on a pixel surface (selection-limited), recorded in the history.
@@ -294,7 +297,7 @@ public:
     bool MeshPrepare(Document& doc, gpu::CommandContext& ctx, MeshScene& s);
     // Normal channel with the Height channel baked in (either may be null), for export.
     gpu::TexturePtr BakeNormal(gpu::CommandContext& ctx, gpu::Texture* normal, gpu::Texture* height, u32 w, u32 h,
-                               float linearMapDepth = 0.f, bool repeatUVs = false);
+                               float linearMapDepth = 0.f, bool repeatUVs = false, float2 strength = {32.f, 32.f});
     gpu::Texture* MeshRender(gpu::CommandContext& ctx, MeshScene& s, const MeshMaterial& material, u32 w, u32 h,
                              bool parallax = true, bool fixedTime = false);
     struct ParticleDeposit { float4 trail, impact; float2 strength; };

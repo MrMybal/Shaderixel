@@ -4,6 +4,7 @@
 // with the right settings, a material instance and the static mesh with it.
 // The settings travel with the project (.sx3d meta "unreal").
 #include "ui/App.h"
+#include "ui/Procedural.h"
 #include "ui/IceInspection.h"
 #include "ui/DecalPackage.h"
 #include "ui/Filter.h"
@@ -241,6 +242,22 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
         params["POMMinSteps"] = pom.minSteps;
         params["POMMaxSteps"] = pom.maxSteps;
     }
+    // The standard parents read Height for the parallax only: without it the map is still delivered, for a parent of the
+    // project (displacement, blending by height).
+    gpu::Texture* spareHeight = !pom.enabled && (d.pbrChannels & (1u << int(PbrChannel::Height))) ? ChannelTexture(v, PbrChannel::Height) : nullptr;
+    if (spareHeight) {
+        m["height"]["file"] = "T_" + name + "_Height.png";
+        m["height"]["encoding"] = "gray 16 bits, linear, 1 = top";
+        if (const auto relief = ReliefOf(d); relief.Valid()) {
+            m["height"]["depthMm"] = relief.depthMm;
+            m["height"]["pomScale"] = relief.depthMm / (relief.widthCm * 10);
+        }
+        report["ignored"].Push("Height supplied separately: POM is off in this project. Turn it on, or connect the map in a parent of your own.");
+    }
+    if (const Json& roles = inputs.sources["vertexColors"]; roles.IsObject()) {
+        m["vertexColors"] = roles;
+        report["ignored"].Push("Vertex colors are not carried by the OBJ model: import the glTF of paint3d.export_gltf to use them.");
+    }
     m["textures"] = texs;
     auto& dynamic=report[u["parent"].S().empty()?"dynamic":"unverified"];
     for (const auto& map:texs.Elements()) dynamic.Push(map["parameter"]);
@@ -276,6 +293,13 @@ std::string App::ExportForUnreal(DocView& v, const std::string& folder, bool mat
             if (!rb) { Status("Canal Hauteur indisponible"); return ""; }
             exports.push_back({path, rb, {}});
         }
+    }
+    if (spareHeight) {
+        PendingExport job;
+        job.path = folder + "/T_" + name + "_Height.png";
+        job.rb = ctx->ReadbackTexture(spareHeight);
+        job.gray = true;
+        exports.push_back(std::move(job));
     }
     if (opacity) {
         auto rb = v.renderer.ExportRGBA8(*ctx, opacity);

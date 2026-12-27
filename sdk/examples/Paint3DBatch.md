@@ -2,6 +2,8 @@
 
 Le script `paint3d_batch.py` utilise Python 3 et sa bibliothèque standard. Il lit les reçus CyInstaller, vérifie la capacité `paint3dBatch` du CLI et lance le Shaderixel installé dans un processus masqué avec un profil temporaire. Chaque appel cible son PID. L’éditeur interactif et ses documents restent indépendants. Les traitements GPU nécessitent une session graphique.
 
+> Pour un nouveau script, partez plutôt du module `SDK/python/shaderixel.py`. Il lance le même Shaderixel masqué, donne accès à toutes les opérations (`sx.surface.generate(...)`, `sx.paint3d.new(...)`) et ne demande aucune dépendance. `ShaderixelCli --headless run '@etapes.json'` rend le même service sans Python. `paint3d_batch.py` reste utile pour traiter une liste de travaux avec reprise après échec.
+
 ## Personnages et packs de peau
 
 Les quatre opérations `shaderixel.character.*` acceptent les mêmes paramètres dans le registre MCP de l’éditeur et dans `ShaderixelCli --headless`. La seconde forme exécute les calculs sur le CPU, sans éditeur, fenêtre ni serveur MCP. Le registre de l’éditeur utilise les droits de modification et d’accès aux fichiers. Choisissez un dossier de sortie absolu et inexistant pour chaque opération. Le pack apparaît une fois toutes les écritures terminées.

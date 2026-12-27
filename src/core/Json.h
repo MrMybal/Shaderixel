@@ -40,6 +40,7 @@ public:
     void Push(Json v) { type = Type::Array; arr.push_back(std::move(v)); }
     size_t Size() const { return type == Type::Array ? arr.size() : obj.size(); }
     const Json& At(size_t i) const;
+    Json& Item(size_t i) { return arr.at(i); }  // to change an element in place (it must exist)
     const std::vector<Json>& Elements() const { return arr; }
 
     // Typed reads with defaults

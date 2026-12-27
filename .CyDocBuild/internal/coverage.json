@@ -6,11 +6,11 @@
     "en",
     "fr"
   ],
-  "pagesPerLanguage": 969,
+  "pagesPerLanguage": 984,
   "catalogs": {
     "Brushes": 65,
     "Commands": 20,
-    "Effects": 462,
+    "Effects": 477,
     "Functions": 162,
     "Handbook": 44,
     "Nodes": 168,

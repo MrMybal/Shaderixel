@@ -186,7 +186,8 @@ public:
     // Texture atlas (base, ORM, emission, normal) of `size` pixels; then each set packed into its tile
     // from PBR channels (PbrChannel order, null = absent).
     void BeginAtlas(u32 size);
-    void PackTile(gpu::CommandContext& ctx, gpu::Texture* const* channels, u32 x, u32 y, u32 tile, float defRough = 0.5f, float defMetal = 0.0f);
+    void PackTile(gpu::CommandContext& ctx, gpu::Texture* const* channels, u32 x, u32 y, u32 tile, float defRough = 0.5f, float defMetal = 0.0f,
+                  float2 heightStrength = {32.f, 32.f});
     // Traces `rows` rows of the current pass; false when the kernel is unavailable.
     bool Render(gpu::CommandContext& ctx, const std::vector<PtMaterial>& materials, const std::vector<PtLight>& lights, const PtSettings& s,
                 const PtCamera& cam, u32 w, u32 h, u32 rows);

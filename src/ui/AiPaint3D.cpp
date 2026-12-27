@@ -1,4 +1,5 @@
 #include "ui/App.h"
+#include "ui/Procedural.h"
 #include "mesh/MaterialTransfer.h"
 #include "mesh/IceData.h"
 #include "ui/IceInspection.h"
@@ -20,6 +21,13 @@ using ai::T;
 constexpr const char* channels[] = {"base_color", "roughness", "metallic", "normal", "emissive", "occlusion",
                                     "height", "opacity", "user0", "user1", "user2", "user3"};
 static_assert(std::size(channels) == static_cast<size_t>(PbrChannel::Count));
+
+Json UvInfo(const MeshData& mesh) {
+    Json r = MaterialUVs(mesh).Describe();
+    for (const auto& set : mesh.uvSets) r["sets"].Push(set);
+    if (!mesh.uvSets.empty()) r["set"] = mesh.uvSet;
+    return r;
+}
 
 Json Camera(const MeshScene& mesh) {
     Json r = Json::Object();
@@ -86,9 +94,9 @@ std::optional<u32> ChannelMask(const Json& array) {
     if (!array.IsArray()) return {};
     u32 result = 0;
     for (const auto& item : array.Elements()) {
-        const auto found = std::ranges::find(channels, item.S());
-        if (found == std::end(channels)) return {};
-        result |= 1u << (found - std::begin(channels));
+        const auto channel = procedural::ChannelFromKey(item.S());
+        if (!channel) return {};
+        result |= 1u << (int)*channel;
     }
     return result;
 }
@@ -186,7 +194,8 @@ void App::RegisterAiPaint3D() {
                 item["emissive"] = bool(slot.emissiveData);
                 r["embedded"].Push(item);
             }
-            r["uv"] = MaterialUVs(mesh).Describe();
+            r["uv"] = UvInfo(mesh);
+            r["relief"] = ReliefOf(*v->doc).ToJson();
             r["vertices"] = static_cast<u32>(mesh.vertices.size());
             r["triangles"] = static_cast<u32>(mesh.indices.size() / 3);
             r["width"] = v->doc->Width(); r["height"] = v->doc->Height();
@@ -229,11 +238,12 @@ void App::RegisterAiPaint3D() {
                    {"smartMaps", T("object")}, {"embedded", T("array")}},
                   {"camera", "udims", "materials", "textureSets"})});
 
-    bridge.Register({"shaderixel.paint3d_new", "Crée le même projet Paint 3D que le dialogue Nouveau. Accepte une primitive ou un fichier OBJ, FBX, GLTF/GLB, avec UV automatiques ou tuiles natives. aspect donne largeur:hauteur, resolution est alors le plus grand côté et les UV du modèle sont gardées.",
+    bridge.Register({"shaderixel.paint3d_new", "Crée le même projet Paint 3D que le dialogue Nouveau. Accepte une primitive ou un fichier OBJ, FBX, GLTF/GLB, avec UV automatiques ou tuiles natives. aspect donne largeur:hauteur, resolution est alors le plus grand côté et les UV du modèle sont gardées. uvSet choisit le canal UV du fichier (0 = premier, paint3d.check_source les liste).",
         Schema({{"mesh", Enum({"sphere", "cube", "plane", "file"})}, {"path", T("string")}, {"name", T("string")},
                 {"resolution", Range("integer", 1024, 8192)},
                 {"aspect", Enum({"1:1", "2:1", "1:2", "4:1", "1:4"})}, {"autoUv", T("boolean")}, {"perTile", T("boolean")},
                 {"preserveUvs", T("boolean", "Fichier avec UV répétées. Conserve les UV sans générer d’atlas UDIM ni de tuiles par matériau.")},
+                {"uvSet", Range("integer", 0, 7)},
                 {"canonicalCharacter", T("boolean", "Quatre matériaux Head, Body, Eyes, Mouth ou UDIM 1001 à 1004. Résolution par tuile.")},
                 {"tileResolutions", T("string")}, {"channels", T("array")}, {"basePreset", Range("integer", 0, 4096)}}),
         true, {"path"}, [this](const Json& p, const std::string&) {
@@ -253,6 +263,9 @@ void App::RegisterAiPaint3D() {
             options.meshPath = p["path"].S();
             options.resolution = resolution == 8192 ? 3 : resolution == 4096 ? 2 : resolution == 2048 ? 1 : 0;
             options.autoUv = p["autoUv"].B();
+            options.uvSet = p["uvSet"].I();
+            if (options.uvSet && (mesh != "file" || options.autoUv))
+                return AiResult::Fail("InvalidParameters", "uvSet demande un fichier FBX ou glTF, sans autoUv");
             options.resolutionPerTile = p["perTile"].B();
             options.tileResolutions = p["tileResolutions"].S();
             if (p["canonicalCharacter"].B()) {
@@ -275,7 +288,7 @@ void App::RegisterAiPaint3D() {
                 return AiResult::Fail("InvalidParameters", "Préréglage de matière inconnu");
             if (p.Has("channels")) {
                 const auto mask = ChannelMask(p["channels"]);
-                if (!mask) return AiResult::Fail("InvalidParameters", "Nom de canal inconnu");
+                if (!mask) return AiResult::Fail("InvalidParameters", "Nom de canal inconnu. Canaux : baseColor, roughness, metallic, normal, emissive, ao, height, opacity, user0 à user3");
                 for (size_t i = 0; i < std::size(channels); ++i) options.channels[i] = (*mask & (1u << i)) != 0;
             }
             const auto previous = p3dNew;
@@ -531,7 +544,7 @@ void App::RegisterAiPaint3D() {
             settings["pom"]["source"] = v->doc->S().pom.heightMap ? "image" : "channel";
             settings["pom"]["active"] = parallax && s.pomParams.x > 0 &&
                 (s.pomHeight || material.tex[(int)PbrChannel::Height]);
-            settings["uv"] = MaterialUVs(s.data).Describe();
+            settings["uv"] = UvInfo(s.data);
             return CapturePng(pixels, workspace, std::move(settings));
             });
         }, Schema({{"width", T("integer")}, {"height", T("integer")}, {"reference", T("object")}, {"settings", T("object")}},

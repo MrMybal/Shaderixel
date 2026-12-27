@@ -30,4 +30,10 @@ Both are hot-reloaded by a running Shaderixel.
    the pin order; a link from output k of a multi-output node uses `inputChannels` = k * 8.
 3. Check: the effect appears in Effets (a compile error shows in the node), the function in the node menu >
    Bibliothèque with the expected pins; double-click it to see its graph.
-4. Effects referenced by functions must exist (`effect.effect` = the `.slang` file name).
+4. Procedural materials (smart material `.json` with `layers[].procedural`): never write one blind. Build the graph
+   with `surface.generate` (`surface.nodes` gives the parameters, `surface.recipes` with `id` gives a complete
+   example), look at the maps and at `stats`, then store `size`, `depthMm`, `nodes`, `height` and `outputs` in the
+   file. Sizes are in cm and mm, each channel has its own source, and no texture path or photo goes in the file.
+   Without the editor: `sdk/python/shaderixel.py` or `ShaderixelCli --headless invoke`. Copy
+   `library/smartmaterials/facade_brick.json`. A pattern node declares `//@outputs`, `tileCm` and `depthMm`.
+5. Effects referenced by functions must exist (`effect.effect` = the `.slang` file name).

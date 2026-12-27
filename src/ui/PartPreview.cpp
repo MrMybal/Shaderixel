@@ -449,7 +449,7 @@ bool App::DrawPart(PartModel& part, DocView& v, gpu::Texture* target, const Rect
             for (int c = 0; c <= (int)PbrChannel::Opacity; ++c) {
                 u32 factor = 1;
                 m.tex[c] = reduced(project.tex[c], modeOf(c), slot.repeatsPerUnit, version, &factor);
-                if (c == (int)PbrChannel::Height) m.bumpScale = 1.f / factor;
+                if (c == (int)PbrChannel::Height) m.bumpScale = m.bumpScale * (1.f / factor);
             }
             if (s.pomHeight) m.pomHeight = reduced(s.pomHeight.get(), 3, slot.repeatsPerUnit, version);
         } else {
@@ -523,21 +523,25 @@ bool App::ChannelsReady(DocView& v) {
     v.renderer.Prepare(*v.doc, *ctx);
     v.renderer.EvaluateComplete(*v.doc, *ctx);
     GatherMaterial(v);
-    return !v.renderer.AnyPending();
+    return !v.renderer.AnyPending() && !ProceduralPending(v);
 }
 
 AiResult App::WhenChannelsReady(DocView& v, std::function<AiResult(DocView&)> run) {
-    if (ChannelsReady(v)) return run(v);
+    return WhenReady(v, [this](DocView& view) { return ChannelsReady(view); }, std::move(run));
+}
+
+AiResult App::WhenReady(DocView& v, std::function<bool(DocView&)> ready, std::function<AiResult(DocView&)> run, int seconds) {
+    if (ready(v)) return run(v);
     AiResult waiting;
     waiting.done = false;
     auto started = std::make_shared<std::function<bool(AiResult&)>>();
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    waiting.poll = [this, uid = v.uid, run = std::move(run), started, limit](AiResult& out) {
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    waiting.poll = [this, uid = v.uid, ready = std::move(ready), run = std::move(run), started, limit](AiResult& out) {
         if (*started) return (*started)(out);
         DocView* view = nullptr;
         for (auto& d : docs) if (d->uid == uid) view = d.get();
         if (!view) { out = AiResult::Fail("NoDocument", "Le document a été fermé pendant le rendu"); return true; }
-        if (!ChannelsReady(*view)) {
+        if (!ready(*view)) {
             if (std::chrono::steady_clock::now() < limit) return false;
             out = AiResult::Fail("NotReady", "Un effet ne finit pas de se compiler, réessayez");
             return true;

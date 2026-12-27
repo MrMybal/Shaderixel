@@ -245,6 +245,7 @@ void App::RegisterAiOps() {
                              o["name"] = e->name;
                              o["category"] = e->category;
                              o["generator"] = e->inputs.empty();
+                             if (!e->outputs.empty()) o["outputs"] = e->outputs;
                              Json ps = Json::Array();
                              for (auto& p : e->params) {
                                  Json q = Json::Object();
@@ -659,8 +660,9 @@ void App::RegisterAiOps() {
                          return AiResult::Ok(j);
                      }});
 
-    bridge.Register({"shaderixel.document_save", "Enregistre le document (.sxl, .sx3d) ou exporte une image (.png, .jpg) au chemin donné.",
-                     Schema({{"path", T("string")}, {"overwrite", T("boolean", "Confirme le remplacement d’un fichier existant")}}, {"path"}), true, {}, [this, need](const Json& p, const std::string&) {
+    bridge.Register({"shaderixel.document_save", "Enregistre le document (.sxl, .sx3d) ou exporte une image (.png, .jpg) au chemin donné. "
+                     "compact laisse de côté les pixels des matières procédurales non repeintes : le fichier garde leur recette, recalculée à l’ouverture.",
+                     Schema({{"path", T("string")}, {"overwrite", T("boolean", "Confirme le remplacement d’un fichier existant")}, {"compact", T("boolean")}}, {"path"}), true, {}, [this, need](const Json& p, const std::string&) {
                          AiResult e;
                          DocView* v = need(e);
                          if (!v) return e;
@@ -671,7 +673,7 @@ void App::RegisterAiOps() {
                          const auto noteResult = [completion](std::string error) { *completion = std::move(error); };
                          if (ext == ".sx3d" && v->doc->kind != 1)
                              return AiResult::Fail("InvalidParameters", "Le format SX3D nécessite un projet Paint 3D");
-                         if (ext == ".sxl" || ext == ".sx3d") SaveDocument(*v, path, false, noteResult);
+                         if (ext == ".sxl" || ext == ".sx3d") SaveDocument(*v, path, false, noteResult, p["compact"].B());
                          else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".tif" || ext == ".tiff" || ext == ".tga" || ext == ".bmp")
                              ExportImage(path, v, noteResult);
                          else return AiResult::Fail("InvalidParameters", "extension non supportée");

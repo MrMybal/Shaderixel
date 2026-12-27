@@ -67,6 +67,7 @@ struct EffectDef {
     bool premultiplied = false;
     bool blend = false;
     std::string graph;     // //@graph <json>: source visual graph (library files saved from the graph editor)    // //@blend: a blend mode (inputs A below, B layer, mask), listed in Fusions, not in Effets
+    std::string outputs;   // //@outputs: what each component holds, when it is not a color
     std::string body;      // code after metadata (the Effect function)
     // Neighborhood read by the effect (tiled rendering): offset + sum(param * scale), or full image.
     bool haloDeclared = false, haloFull = false;

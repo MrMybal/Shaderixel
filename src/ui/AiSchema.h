@@ -35,4 +35,17 @@ inline Json Enum(std::initializer_list<const char*> values) {
     return field;
 }
 
+// Real size of a surface: a number (square, cm) or {widthCm, heightCm}.
+inline Json SurfaceSize() {
+    Json field = Json::Object();
+    field["type"].Push("number");
+    field["type"].Push("object");
+    field["description"] = "Taille réelle couverte par la texture entière, en cm : un nombre (carré) ou {widthCm, heightCm}";
+    field["minimum"] = .01;
+    field["maximum"] = 1e6;
+    field["properties"]["widthCm"] = Range("number", .01, 1e6);
+    field["properties"]["heightCm"] = Range("number", .01, 1e6);
+    return field;
+}
+
 }  // namespace sx::ai

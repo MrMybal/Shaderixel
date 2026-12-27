@@ -12,7 +12,7 @@ namespace {
 std::string Str(ufbx_string s) { return std::string(s.data ? s.data : "", s.length); }
 }  // namespace
 
-bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
+bool LoadFbx(const std::string& path, MeshData& out, std::string* error, int uvSet) {
     ufbx_load_opts opts = {};
     opts.target_axes = ufbx_axes_left_handed_y_up;
     opts.target_unit_meters = 1.0f;
@@ -51,6 +51,8 @@ bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
         out.materials.push_back(info);
     }
     std::vector<u8> missingUvs;
+    bool colored = false, uncolored = false, found = false;
+    std::string without;  // parts without the texture coordinate set asked for
     std::vector<uint32_t> tri;
     // The root carries the axis conversion (and its winding is already handled by ufbx): only
     // a node whose own transform mirrors relative to it needs its triangles reversed.
@@ -64,6 +66,12 @@ bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
         const bool mirrored = ufbx_matrix_determinant(&node->geometry_to_world) * rootDet < 0;
         const ufbx_matrix normalMatrix = ufbx_matrix_for_normals(&node->geometry_to_world);  // inverse-transpose
         tri.resize(mesh->max_face_triangles * 3);
+        for (size_t k = out.uvSets.size(); k < mesh->uv_sets.count; ++k) out.uvSets.push_back(Str(mesh->uv_sets.data[k].name));
+        const bool chosen = uvSet > 0 && mesh->uv_sets.count > (size_t)uvSet;
+        const ufbx_vertex_vec2& uvs = chosen ? mesh->uv_sets.data[uvSet].vertex_uv : mesh->vertex_uv;
+        found |= chosen;
+        if (uvSet > 0 && !chosen) without += (without.empty() ? "" : ", ") + out.partNames.back();
+        (mesh->vertex_color.exists ? colored : uncolored) = true;
         for (size_t fi = 0; fi < mesh->faces.count; ++fi) {
             const ufbx_face face = mesh->faces.data[fi];
             uint32_t n = ufbx_triangulate_face(tri.data(), tri.size(), mesh, face);
@@ -85,16 +93,20 @@ bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
                         ufbx_vec3 nn = ufbx_transform_direction(&normalMatrix, ufbx_get_vertex_vec3(&mesh->vertex_normal, idx));
                         v.normal = Normalize({(float)nn.x, (float)nn.y, (float)nn.z});
                     }
-                    if (mesh->vertex_uv.exists) {
-                        ufbx_vec2 uv = ufbx_get_vertex_vec2(&mesh->vertex_uv, idx);
+                    if (uvs.exists) {
+                        ufbx_vec2 uv = ufbx_get_vertex_vec2(&uvs, idx);
                         v.uv = {(float)uv.x, 1.0f - (float)uv.y};  // FBX v points up
                     }
                     out.vertices.push_back(v);
+                    if (mesh->vertex_color.exists) {
+                        const ufbx_vec4 c = ufbx_get_vertex_vec4(&mesh->vertex_color, idx);
+                        out.color0.push_back({(float)c.x, (float)c.y, (float)c.z, (float)c.w});
+                    }
                 }
                 if (mirrored) out.indices.insert(out.indices.end(), {base, base + 2, base + 1});
                 else out.indices.insert(out.indices.end(), {base, base + 1, base + 2});
                 out.triPart.push_back(part);
-                missingUvs.push_back(!mesh->vertex_uv.exists);
+                missingUvs.push_back(!uvs.exists);
                 out.triMaterial.push_back((u16)std::max(mat, 0));
             }
         }
@@ -104,6 +116,14 @@ bool LoadFbx(const std::string& path, MeshData& out, std::string* error) {
         if (error) *error = "aucun triangle";
         return false;
     }
+    if (uvSet > 0 && !found) {
+        if (error) *error = MissingUvSet(out, uvSet);
+        return false;
+    }
+    out.uvSet = uvSet;
+    if (!without.empty()) out.importNotes.push_back("premier canal UV gardé pour " + without);
+    out.colorComponents = colored ? uncolored ? -1 : 4 : 0;
+    if (out.color0.size() != out.vertices.size()) out.color0.clear();  // partial: never read as opaque white
     if (out.materials.empty()) out.triMaterial.clear();
     out.hasUvs = RepairPartialUvs(out, missingUvs);
     WeldVertices(out);

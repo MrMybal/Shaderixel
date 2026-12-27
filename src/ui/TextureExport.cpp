@@ -4,11 +4,13 @@
 // (DirectX / OpenGL), padding past the UV islands, file name pattern. The channels
 // are read back from the GPU, then assembled and written on a worker thread.
 #include "ui/App.h"
+#include "ui/Procedural.h"
 #include "ui/AiSchema.h"
 #include "ui/DecalPackage.h"
 #include "ui/Filter.h"
 #include "ui/Theme.h"
 #include "render/MeshPaint.h"
+#include "io/PngWriter.h"
 #include "io/WicLoad.h"
 
 #include <imgui_stdlib.h>
@@ -125,7 +127,31 @@ std::vector<float> ResizeMap(std::vector<float> img, int w, int h, int ow, int o
     return out;
 }
 
-bool EncodeMap(const std::string& path, const std::vector<float>& pixels, int w, int h, int depth, std::string& err) {
+// A map holding one value (roughness, height, a mask): a single linear channel.
+bool SingleValue(const Map& m) {
+    if (m.src[0] != m.src[1] || m.src[0] != m.src[2] || m.src[3] != "1") return false;
+    const Source* s = FindSource(m.src[0]);
+    return s && s->channel != C::Count && s->channel != C::BaseColor && s->channel != C::Emissive && s->channel != C::Normal;
+}
+
+bool EncodeMap(const std::string& path, const std::vector<float>& pixels, int w, int h, int depth, bool gray, std::string& err) {
+    if (gray && depth != 2) {
+        const int bytes = depth == 1 ? 2 : 1;
+        std::vector<u8> rows(((size_t)w * bytes + 1) * h);
+        for (int y = 0; y < h; ++y) {
+            u8* out = &rows[(size_t)y * ((size_t)w * bytes + 1) + 1];
+            for (int x = 0; x < w; ++x) {
+                const float v = std::clamp(pixels[((size_t)y * w + x) * 4], 0.0f, 1.0f);
+                if (bytes == 1) { *out++ = (u8)std::lround(v * 255.0f); continue; }
+                const u32 deep = (u32)std::lround(v * 65535.0f);
+                *out++ = u8(deep >> 8);
+                *out++ = u8(deep);
+            }
+        }
+        try { WritePng(Utf8Path(path), rows, w, h, 1, bytes * 8, false); }
+        catch (const std::exception& e) { err = e.what(); return false; }
+        return true;
+    }
     if (depth == 1) {
         std::vector<u16> px(pixels.size());
         for (size_t i = 0; i < px.size(); ++i) px[i] = (u16)std::lround(std::clamp(pixels[i], 0.0f, 1.0f) * 65535.0f);
@@ -142,7 +168,7 @@ bool EncodeMap(const std::string& path, const std::vector<float>& pixels, int w,
     return ok && !file.fail();
 }
 
-bool WriteMap(const std::string& path, const std::vector<float>& pixels, int w, int h, int depth, std::string& err) {
+bool WriteMap(const std::string& path, const std::vector<float>& pixels, int w, int h, int depth, bool gray, std::string& err) {
     const auto dest = Utf8Path(path);
     std::error_code ec;
     std::filesystem::create_directories(dest.parent_path(), ec);
@@ -159,7 +185,7 @@ bool WriteMap(const std::string& path, const std::vector<float>& pixels, int w, 
             return false;
         }
     }
-    bool ok = EncodeMap(PathUtf8(tmp), pixels, w, h, depth, err);
+    bool ok = EncodeMap(PathUtf8(tmp), pixels, w, h, depth, gray, err);
     if (ok) {
         std::filesystem::rename(tmp, dest, ec);
         if (ec) { err = ec.message(); ok = false; }
@@ -201,6 +227,42 @@ Json App::TextureExportPresetsJson() const {
     return list;
 }
 
+int App::TextureExportPresetIndex(const std::string& name) const {
+    static constexpr const char* keys[] = {"unreal", "unity", "unity-urp", "gltf", "godot", "separate"};
+    for (size_t i = 0; i < std::size(keys); ++i) if (name == keys[i]) return (int)i;
+    for (size_t i = 0; i < Presets().size(); ++i) if (name == Presets()[i].name) return (int)i;
+    for (size_t i = 0; i < customExportPresets.size(); ++i) if (name == customExportPresets[i].name) return (int)(Presets().size() + i);
+    return -1;
+}
+
+std::optional<PbrChannel> App::TextureExportChannel(const std::string& source) {
+    const Source* s = FindSource(source);
+    return s && s->channel != C::Count ? std::optional(s->channel) : std::nullopt;
+}
+
+texexport::Preset App::TextureExportPreset(int index) const {
+    const int count = (int)Presets().size();
+    index = std::clamp(index, 0, count + (int)customExportPresets.size() - 1);
+    return index < count ? Presets()[index] : customExportPresets[index - count];
+}
+
+std::string App::PickExportMaps(texexport::Preset& preset, const std::vector<std::string>& maps) const {
+    if (maps.empty()) return {};
+    std::vector<Map> picked;
+    const auto& separate = Presets()[5].maps;
+    for (const auto& name : maps) {
+        auto same = [&](const Map& m) { return m.suffix == name; };
+        auto it = std::ranges::find_if(preset.maps, same);
+        if (it == preset.maps.end()) {
+            const auto other = std::ranges::find_if(separate, same);
+            if (other == separate.end()) return "Carte inconnue " + name + ", voir paint3d.export_presets";
+            picked.push_back(*other);
+        } else picked.push_back(*it);
+    }
+    preset.maps = std::move(picked);
+    return {};
+}
+
 void App::StartTextureExport(DocView& v, std::function<void(TexExportResult)> completed, bool overwrite) {
     const auto& o = texExport;
     auto fail = [&](const std::string& message, const char* code = "ExportFailed") {
@@ -209,9 +271,8 @@ void App::StartTextureExport(DocView& v, std::function<void(TexExportResult)> co
     };
     if (!v.mesh || o.folder.empty()) return fail("Export des textures : choisissez un dossier", "InvalidParameters");
     TexExportJob job;
-    const auto& builtins = Presets();
-    const int index = std::clamp(o.preset, 0, (int)(builtins.size() + customExportPresets.size()) - 1);
-    job.preset = index < (int)builtins.size() ? builtins[index] : customExportPresets[index - builtins.size()];
+    job.preset = TextureExportPreset(o.preset);
+    if (const auto why = PickExportMaps(job.preset, o.maps); !why.empty()) return fail(why, "InvalidParameters");
     Document& d = *v.doc;
     job.opt = o;
     job.width = d.Width();
@@ -236,12 +297,18 @@ void App::StartTextureExport(DocView& v, std::function<void(TexExportResult)> co
     }
     const std::string base = o.name.empty() ? (d.path.empty() ? std::string("Texture") : PathUtf8(Utf8Path(d.path).stem())) : o.name;
     // Built-in separate maps are optional when their channel is disabled, including emissive in packed templates.
+    const int index = std::clamp(o.preset, 0, (int)(Presets().size() + customExportPresets.size()) - 1);
+    if (!o.maps.empty()) for (const Map& map : job.preset.maps) {
+        const C c = FindSource(map.src[0])->channel;
+        if (c != C::Count && !(allChannels & Bit(c)) && !(c == C::Normal && (allChannels & Bit(C::Height))))
+            return fail("Carte " + map.suffix + " : le projet n'a pas le canal " + PbrChannelName(c), "InvalidParameters");
+    }
     std::vector<std::vector<bool>> enabledMaps;
     for (u32 channels : job.partChannels) {
         auto& enabled = enabledMaps.emplace_back();
         for (const Map& map : job.preset.maps) {
             const C c = FindSource(map.src[0])->channel;
-            const bool optional = index == 5 || (index < (int)builtins.size() && c == C::Emissive);
+            const bool optional = index == 5 || !o.maps.empty() || (index < (int)Presets().size() && c == C::Emissive);
             enabled.push_back(!optional || (channels & Bit(c)) || (c == C::Normal && PbrNormalVariant(channels)));
         }
     }
@@ -267,7 +334,7 @@ void App::StartTextureExport(DocView& v, std::function<void(TexExportResult)> co
             for (int variant : variants) {
                 gpu::Texture* t = (variant & 1) ? normal : nullptr;
                 if ((variant & 2) && height) {
-                    auto baked = v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height());
+                    auto baked = v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height(),0,ReliefOf(d).Valid(),ReliefStrength(d,d.Width(),d.Height()));
                     if (!baked) return fail("Impossible de calculer les normales du jeu de textures.");
                     t = baked.get();
                     job.bakedNormals.push_back(std::move(baked));
@@ -376,10 +443,35 @@ void App::PollTextureExports() {
                 if (!overwrite && std::filesystem::exists(Utf8Path(path)))
                     return fail("Un fichier existe : " + path, "ConfirmationRequired");
                 std::string err;
-                if (!WriteMap(path, resized, ow, oh, o.depth, err))
+                const bool height = map.src[0] == "H" && SingleValue(map);
+                if (!WriteMap(path, resized, ow, oh, height && o.deepHeight ? 1 : o.depth, (o.gray || (height && o.deepHeight)) && SingleValue(map), err))
                     return fail("Échec de l'export : " + path + " (" + std::to_string(written) + " image(s) écrite(s)). " + err);
                 result.files.push_back(path);
                 ++written;
+            }
+            if (o.stats) {
+                // As the files hold them: what to compare with a target, or with the value of a recipe.
+                for (int c = 0; c < (int)C::Count; ++c) {
+                    if (!ch[c] || (C)c == C::Normal) continue;
+                    const int parts3 = (C)c == C::BaseColor || (C)c == C::Emissive ? 3 : 1;
+                    Json mean = Json::Array(), row = Json::Object();
+                    float lo = 1, hi = 0;
+                    for (int k = 0; k < parts3; ++k) {
+                        const ExportComponent value{ch[c].get(), k, 0, false};
+                        double sum = 0;
+                        for (size_t px = 0; px < (size_t)w * h; ++px) {
+                            const float s = value.Sample(px);
+                            sum += s;
+                            lo = std::min(lo, s);
+                            hi = std::max(hi, s);
+                        }
+                        mean.Push(sum / ((double)w * h));
+                    }
+                    row["min"] = lo;
+                    row["max"] = hi;
+                    row["mean"] = parts3 == 3 ? mean : mean.At(0);
+                    result.stats[procedural::ChannelKey((C)c)] = row;
+                }
             }
             result.message = "Export des textures (" + p.name + ") : " + std::to_string(written) + " image(s) dans " + o.folder;
             return result;
@@ -391,8 +483,9 @@ void App::PollTextureExports() {
 void App::RegisterAiTextureExport() {
     using namespace ai;
     bridge.Register({"shaderixel.paint3d_export_gltf",
-        "Exporte le modèle et son atlas PBR glTF 2.0 dans un nouveau dossier. Indiquez la taille en centimètres d’une unité du fichier source.",
-        Schema({{"folder",T("string")},{"unitToCm",Range("number",.00001,100000)},{"padding",Range("integer",0,64)},
+        "Exporte le modèle et son atlas PBR glTF 2.0 dans un nouveau dossier. Indiquez la taille en centimètres d’une unité du fichier source. "
+        "vertexColors écrit les couleurs de sommets dans COLOR_0 (par défaut quand paint3d.vertex_colors les a définies). Les lecteurs glTF les multiplient à la couleur de base : gardez-les pour un moteur qui lit les masques.",
+        Schema({{"folder",T("string")},{"unitToCm",Range("number",.00001,100000)},{"padding",Range("integer",0,64)},{"vertexColors",T("boolean")},
                 {"size",Enum({"native","half","quarter","512","1024","2048","4096"})}},{"folder","unitToCm"}),
         true,{"folder"},[this](const Json& p,const std::string&) {
             auto* v=Active();
@@ -403,13 +496,16 @@ void App::RegisterAiTextureExport() {
             const auto& inputs=v->doc->S().inputs;
             Json finish=inputs.sources["finish"];
             bool cutout=(v->doc->pbrChannels & (1u<<int(PbrChannel::Opacity)))!=0;
+            const Json roles=inputs.sources["vertexColors"];
+            const bool present=mesh->colorComponents>=3 && mesh->color0.size()==mesh->vertices.size();
+            const bool colors=present && p["vertexColors"].B(roles.IsObject());
             Json args=Json::Object();
             args["preset"]=3; args["atlas"]=true; args["folder"]=PathUtf8(pack->scratch);
             args["name"]="Model"; args["size"]=p["size"].S("native"); args["padding"]=p["padding"].I(8);
             auto job=bridge.Invoke("paint3d.export",args,{},true);
             if (job.done || !job.poll) return job;
             auto wait=std::move(job.poll);
-            job.poll=[pack,mesh,finish,cutout,wait,cm=p["unitToCm"].F()](AiResult& out) {
+            job.poll=[pack,mesh,finish,cutout,wait,roles,present,colors,cm=p["unitToCm"].F()](AiResult& out) {
                 AiResult textures;
                 if (!wait(textures)) return false;
                 if (!textures.errorCode.empty()) { out=std::move(textures); return true; }
@@ -422,11 +518,13 @@ void App::RegisterAiTextureExport() {
                     if (name=="Model_Emissive.png") maps["emissive"]=name;
                 }
                 if (!maps.Has("base_color") || !maps.Has("normal") || !maps.Has("orm") ||
-                    !decalio::WriteModel(pack->scratch,*mesh,maps,cm,finish,cutout) || !pack->Publish()) {
+                    !decalio::WriteModel(pack->scratch,*mesh,maps,cm,finish,cutout,colors?&roles:nullptr) || !pack->Publish()) {
                     out=AiResult::Fail("WriteFailed","Publication du modèle glTF impossible"); return true;
                 }
                 out.result["model"]=PathUtf8(pack->dest/"Model.gltf");
                 out.result["maps"]=maps;
+                if (colors && roles.IsObject()) out.result["vertexColors"]=roles;
+                else if (present) out.result["vertexColors"]=colors?"COLOR_0":"not written (vertexColors=true writes them)";
                 out.result["limitations"]="Atlas PBR. Décalques, diffusion et POM hors du modèle glTF.";
                 return true;
             };
@@ -451,8 +549,12 @@ void App::RegisterAiTextureExport() {
             return AiResult::Ok(std::move(r));
         }});
 
-    bridge.Register({"shaderixel.paint3d_export", "Exporte les textures PBR par UDIM/jeu ou en atlas avec les modèles natifs. Attends la fin et renvoie les fichiers. overwrite confirme le remplacement de fichiers existants.",
+    bridge.Register({"shaderixel.paint3d_export", "Exporte les textures PBR par UDIM/jeu ou en atlas avec les modèles natifs. Attends la fin et renvoie les fichiers. "
+        "presetName choisit le modèle par son nom (unreal, unity, unity-urp, gltf, godot, separate ou un modèle du projet), sinon celui choisi à la création du projet. "
+        "maps limite aux cartes citées, par exemple [\"Height\"] ou [\"BaseColor\",\"Normal\",\"ORM\",\"Height\"]. gray écrit les cartes à une valeur sur un seul canal linéaire. "
+        "height16 garde la hauteur en gris 16 bits. stats donne le minimum, le maximum et la moyenne de chaque canal. overwrite confirme le remplacement de fichiers existants.",
         Schema({{"folder", T("string")}, {"name", T("string")}, {"pattern", T("string")}, {"preset", Range("integer", 0, 65535)},
+                {"presetName", T("string")}, {"maps", T("array")}, {"gray", T("boolean")}, {"height16", T("boolean")}, {"stats", T("boolean")},
                 {"size", Enum({"native", "half", "quarter", "512", "1024", "2048", "4096"})}, {"atlas", T("boolean")},
                 {"format", Enum({"png8", "png16", "tga"})}, {"normal", Enum({"preset", "directx", "opengl"})},
                 {"padding", Range("integer", 0, 64)}, {"overwrite", T("boolean")}}, {"folder"}),
@@ -466,7 +568,13 @@ void App::RegisterAiTextureExport() {
             if (!Utf8Path(selected.folder).is_absolute()) return AiResult::Fail("InvalidParameters", "Dossier absolu requis");
             selected.name = p["name"].S();
             selected.pattern = p["pattern"].S("{nom}_{carte}");
-            selected.preset = p["preset"].I(v->doc->exportTemplate);
+            // The project's template (0 separate, 1 Unreal, 2 Unity) is not an index of the presets.
+            const int own = v->doc->exportTemplate == 1 ? 0 : v->doc->exportTemplate == 2 ? 1 : 5;
+            selected.preset = p.Has("presetName") ? TextureExportPresetIndex(p["presetName"].S()) : p["preset"].I(own);
+            for (const auto& map : p["maps"].Elements()) selected.maps.push_back(map.S());
+            selected.gray = p["gray"].B();
+            selected.deepHeight = p["height16"].B();
+            selected.stats = p["stats"].B();
             if (selected.preset < 0 || static_cast<size_t>(selected.preset) >= Presets().size() + customExportPresets.size())
                 return AiResult::Fail("InvalidParameters", "Modèle d’export inconnu");
             const std::string sizes[] = {"native", "half", "quarter", "512", "1024", "2048", "4096"};
@@ -494,12 +602,13 @@ void App::RegisterAiTextureExport() {
                     out.result["files"] = Json::Array();
                     for (const auto& path : result.files) out.result["files"].Push(path);
                     out.result["message"] = result.message;
+                    if (result.stats.IsObject()) out.result["stats"] = result.stats;
                 }
                 return true;
             };
             return result;
             });
-        }, Schema({{"files", T("array")}, {"message", T("string")}}, {"files", "message"})});
+        }, Schema({{"files", T("array")}, {"message", T("string")}, {"stats", T("object")}}, {"files", "message"})});
 }
 
 void App::DrawTextureExportDialog() {

@@ -1,0 +1,365 @@
+{
+ "id": "facade_peeling_render",
+ "name": "Enduit décollé sur brique",
+ "family": "facade",
+ "description": "Enduit à la chaux tombé par plaques. coverage du nœud « coat » donne la surface encore couverte.",
+ "size": {
+  "widthCm": 300,
+  "heightCm": 300
+ },
+ "layers": [
+  {
+   "name": "Enduit décollé sur brique",
+   "procedural": {
+    "depthMm": 22,
+    "nodes": [
+     {
+      "id": "bricks",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 22,
+       "heightCm": 6.5,
+       "jointMm": 10,
+       "edgeMm": 1.6,
+       "edgeSizeCm": 1.8,
+       "cornerMm": 4,
+       "bevelMm": 3,
+       "jointDepth": 0.8,
+       "variation": 0.28,
+       "tilt": 0.2,
+       "grainMm": 0.9,
+       "grainSizeCm": 0.7,
+       "seed": 33
+      }
+     },
+     {
+      "id": "detail",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 22,
+       "heightCm": 6.5,
+       "jointMm": 10,
+       "edgeMm": 1.6,
+       "edgeSizeCm": 1.8,
+       "cornerMm": 4,
+       "bevelMm": 3,
+       "jointDepth": 0.8,
+       "variation": 0.28,
+       "tilt": 0.2,
+       "grainMm": 0.9,
+       "grainSizeCm": 0.7,
+       "seed": 33,
+       "packing": 1
+      }
+     },
+     {
+      "id": "clouds",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 95,
+       "octaves": 7,
+       "gain": 0.58,
+       "seed": 14
+      }
+     },
+     {
+      "id": "fine",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 1.4,
+       "octaves": 4,
+       "seed": 2
+      }
+     },
+     {
+      "id": "waves",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 22,
+       "octaves": 5,
+       "seed": 6
+      }
+     },
+     {
+      "id": "rank",
+      "effect": "sx_equalize",
+      "inputs": [
+       "clouds"
+      ],
+      "params": {
+       "component": 0
+      }
+     },
+     {
+      "id": "coat",
+      "effect": "sx_threshold",
+      "inputs": [
+       "rank"
+      ],
+      "params": {
+       "coverage": 0.68,
+       "softness": 0.006,
+       "edge": 0.035
+      }
+     },
+     {
+      "id": "low",
+      "effect": "sx_levels",
+      "inputs": [
+       "bricks"
+      ],
+      "params": {
+       "outLow": 0,
+       "outHigh": 0.5
+      }
+     },
+     {
+      "id": "skim",
+      "effect": "sx_math",
+      "inputs": [
+       "waves",
+       "fine"
+      ],
+      "params": {
+       "operation": 8,
+       "amount": 0.25
+      }
+     },
+     {
+      "id": "high",
+      "effect": "sx_levels",
+      "inputs": [
+       "skim"
+      ],
+      "params": {
+       "outLow": 0.86,
+       "outHigh": 1
+      }
+     },
+     {
+      "id": "relief",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "low",
+       "high",
+       "coat"
+      ]
+     },
+     {
+      "id": "clay",
+      "effect": "sx_colorize",
+      "inputs": [
+       "detail",
+       "bricks"
+      ],
+      "params": {
+       "component": 1,
+       "colorA": [
+        0.15,
+        0.0497,
+        0.0319,
+        1
+       ],
+       "colorB": [
+        0.2623,
+        0.0908,
+        0.0595,
+        1
+       ],
+       "colorC": [
+        0.3763,
+        0.162,
+        0.117,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0.03,
+       "saturationVariation": 0.1,
+       "valueVariation": 0.32
+      }
+     },
+     {
+      "id": "mortar",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.2664,
+        0.2346,
+        0.1946,
+        1
+       ],
+       "colorB": [
+        0.3712,
+        0.3278,
+        0.2747,
+        1
+       ],
+       "colorC": [
+        0.4678,
+        0.4179,
+        0.3467,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "wall",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "mortar",
+       "clay",
+       "bricks"
+      ],
+      "params": {
+       "component": 1
+      }
+     },
+     {
+      "id": "lime",
+      "effect": "sx_colorize",
+      "inputs": [
+       "waves"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.5395,
+        0.4621,
+        0.3095,
+        1
+       ],
+       "colorB": [
+        0.6514,
+        0.5711,
+        0.4072,
+        1
+       ],
+       "colorC": [
+        0.7305,
+        0.6584,
+        0.5089,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "broken",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.3916,
+        0.3467,
+        0.2789,
+        1
+       ],
+       "colorB": [
+        0.4851,
+        0.4342,
+        0.3515,
+        1
+       ],
+       "colorC": [
+        0.5972,
+        0.5457,
+        0.4564,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "coated",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "wall",
+       "lime",
+       "coat"
+      ]
+     },
+     {
+      "id": "color",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "coated",
+       "broken",
+       "coat"
+      ],
+      "params": {
+       "component": 1,
+       "opacity": 0.75
+      }
+     },
+     {
+      "id": "rough_wall",
+      "effect": "sx_levels",
+      "inputs": [
+       "detail"
+      ],
+      "params": {
+       "component": 1,
+       "outLow": 0.8,
+       "outHigh": 0.95
+      }
+     },
+     {
+      "id": "rough_lime",
+      "effect": "sx_levels",
+      "inputs": [
+       "waves"
+      ],
+      "params": {
+       "outLow": 0.78,
+       "outHigh": 0.9
+      }
+     },
+     {
+      "id": "rough",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "rough_wall",
+       "rough_lime",
+       "coat"
+      ]
+     }
+    ],
+    "outputs": {
+     "baseColor": "color",
+     "roughness": {
+      "node": "rough",
+      "component": "r"
+     },
+     "metallic": 0,
+     "height": {
+      "node": "relief",
+      "component": "r"
+     }
+    }
+   }
+  }
+ ]
+}

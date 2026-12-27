@@ -12,10 +12,10 @@ cbuffer Root : register(b0)
     uint2 gOffset;     // tile origin in the atlas (pixels)
     uint gTile;        // tile size (pixels)
     uint gFlags;       // bit i: channel i present (PbrChannel order)
-    float gStrength;   // height to normal tilt per source texel (same as bake_normal)
+    float gStrengthX;  // height to normal tilt per source texel (same as bake_normal)
     float gDefRough;   // absent channels (imported model parts)
     float gDefMetal;
-    float gPad;
+    float gStrengthY;
 };
 
 Texture2D<float4> gBase : register(t0);
@@ -60,7 +60,7 @@ void main(uint3 id : SV_DispatchThreadID)
         float2 dx = float2(1.0 / hw, 0), dy = float2(0, 1.0 / hh);
         float dhdu = (Visual(gHeight, uv + dx, 0.5).r - Visual(gHeight, uv - dx, 0.5).r) * 0.5;
         float dhdv = (Visual(gHeight, uv + dy, 0.5).r - Visual(gHeight, uv - dy, 0.5).r) * 0.5;
-        n = float3(n.xy - float2(dhdu, dhdv) * gStrength * n.z, n.z);
+        n = float3(n.xy - float2(dhdu, dhdv) * float2(gStrengthX, gStrengthY) * n.z, n.z);
     }
     n = normalize(n);
     uint2 o = gOffset + id.xy;

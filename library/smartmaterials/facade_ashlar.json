@@ -1,0 +1,288 @@
+{
+ "id": "facade_ashlar",
+ "name": "Pierre de taille",
+ "family": "facade",
+ "description": "Blocs de calcaire appareillés, joints fins de 5 mm, coulures sombres sous les assises.",
+ "size": {
+  "widthCm": 300,
+  "heightCm": 300
+ },
+ "layers": [
+  {
+   "name": "Pierre de taille",
+   "procedural": {
+    "depthMm": 10,
+    "nodes": [
+     {
+      "id": "blocks",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 60,
+       "heightCm": 33,
+       "jointMm": 5,
+       "lengthVariation": 0.35,
+       "courseVariation": 0.2,
+       "edgeMm": 1.2,
+       "edgeSizeCm": 3,
+       "cornerMm": 3,
+       "bevelMm": 5,
+       "jointDepth": 0.75,
+       "variation": 0.18,
+       "tilt": 0.1,
+       "grainMm": 1.1,
+       "grainSizeCm": 1.6,
+       "seed": 7
+      }
+     },
+     {
+      "id": "detail",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 60,
+       "heightCm": 33,
+       "jointMm": 5,
+       "lengthVariation": 0.35,
+       "courseVariation": 0.2,
+       "edgeMm": 1.2,
+       "edgeSizeCm": 3,
+       "cornerMm": 3,
+       "bevelMm": 5,
+       "jointDepth": 0.75,
+       "variation": 0.18,
+       "tilt": 0.1,
+       "grainMm": 1.1,
+       "grainSizeCm": 1.6,
+       "seed": 7,
+       "packing": 1
+      }
+     },
+     {
+      "id": "clouds",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 90,
+       "octaves": 6,
+       "seed": 3
+      }
+     },
+     {
+      "id": "fine",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 2,
+       "octaves": 5,
+       "seed": 5
+      }
+     },
+     {
+      "id": "tone",
+      "effect": "sx_math",
+      "inputs": [
+       "clouds",
+       "detail"
+      ],
+      "params": {
+       "operation": 8,
+       "componentB": 1,
+       "amount": 0.45
+      }
+     },
+     {
+      "id": "stone",
+      "effect": "sx_colorize",
+      "inputs": [
+       "tone",
+       "blocks"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.3763,
+        0.305,
+        0.2016,
+        1
+       ],
+       "colorB": [
+        0.5457,
+        0.4621,
+        0.314,
+        1
+       ],
+       "colorC": [
+        0.6867,
+        0.6038,
+        0.4452,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0.02,
+       "saturationVariation": 0.12,
+       "valueVariation": 0.2
+      }
+     },
+     {
+      "id": "mortar",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.2747,
+        0.2384,
+        0.1746,
+        1
+       ],
+       "colorB": [
+        0.3763,
+        0.3325,
+        0.2502,
+        1
+       ],
+       "colorC": [
+        0.4851,
+        0.4342,
+        0.3325,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "wall",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "mortar",
+       "stone",
+       "blocks"
+      ],
+      "params": {
+       "component": 1
+      }
+     },
+     {
+      "id": "runs",
+      "effect": "sx_streaks",
+      "params": {
+       "widthCm": 7,
+       "lengthCm": 90,
+       "density": 0.4,
+       "seed": 8
+      }
+     },
+     {
+      "id": "dirt",
+      "effect": "sx_math",
+      "inputs": [
+       "runs",
+       "clouds"
+      ],
+      "params": {
+       "operation": 2
+      }
+     },
+     {
+      "id": "stain",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.0685,
+        0.0578,
+        0.0395,
+        1
+       ],
+       "colorB": [
+        0.1046,
+        0.0887,
+        0.0612,
+        1
+       ],
+       "colorC": [
+        0.147,
+        0.1248,
+        0.0865,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "color",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "wall",
+       "stain",
+       "dirt"
+      ],
+      "params": {
+       "opacity": 0.55
+      }
+     },
+     {
+      "id": "rough_stone",
+      "effect": "sx_levels",
+      "inputs": [
+       "detail"
+      ],
+      "params": {
+       "component": 1,
+       "outLow": 0.72,
+       "outHigh": 0.9
+      }
+     },
+     {
+      "id": "rough_joint",
+      "effect": "sx_levels",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "outLow": 0.88,
+       "outHigh": 0.96
+      }
+     },
+     {
+      "id": "rough",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "rough_joint",
+       "rough_stone",
+       "blocks"
+      ],
+      "params": {
+       "component": 1
+      }
+     }
+    ],
+    "outputs": {
+     "baseColor": "color",
+     "roughness": {
+      "node": "rough",
+      "component": "r"
+     },
+     "metallic": 0,
+     "height": {
+      "node": "blocks",
+      "component": "r"
+     }
+    }
+   }
+  }
+ ]
+}

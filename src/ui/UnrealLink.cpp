@@ -8,6 +8,7 @@
 // writes the requested outputs and result.json, which the plugin reimports. "Direct" sends them
 // by itself a moment after each change (the plugin polls result.json), without saving the project.
 #include "ui/App.h"
+#include "ui/Procedural.h"
 #include "core/AppPaths.h"
 
 #ifdef _WIN32
@@ -353,7 +354,7 @@ void App::SendToUnreal(DocView& v, bool save) {
         };
         gpu::Texture* n = ChannelTexture(v, PbrChannel::Normal);
         gpu::Texture* h = ChannelTexture(v, PbrChannel::Height);
-        gpu::TexturePtr baked = h ? v.renderer.BakeNormal(*ctx, n, h, d.Width(), d.Height()) : nullptr;
+        gpu::TexturePtr baked = h ? v.renderer.BakeNormal(*ctx, n, h, d.Width(), d.Height(), 0, ReliefOf(d).Valid(), ReliefStrength(d, d.Width(), d.Height())) : nullptr;
         for (auto& o : L->outputs) {
             fs::create_directories(Utf8Path(o.file).parent_path(), ec);
             gpu::Texture* t = nullptr;

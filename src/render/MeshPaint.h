@@ -25,7 +25,8 @@ struct MeshMaterial {
     const std::vector<MeshMaterial>* context = nullptr;
     bool sceneRelief = true;            // reads the scene's POM and optics, false: a plain material of the model
     gpu::Texture* pomHeight = nullptr;  // reduced copy of the scene's POM height
-    float bumpScale = 1;                // reduced / original texels, keeps the slope of a reduced height channel
+    // Slope of the height channel against the usual 32 per texel: real size of the relief, reduced / original texels.
+    float2 bumpScale = {1, 1};
     gpu::Texture* tex[(int)PbrChannel::Count] = {};
     gpu::Texture* iceMask = nullptr;
     float4 iceParams{}, iceTint{};

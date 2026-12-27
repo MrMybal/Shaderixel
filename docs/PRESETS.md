@@ -62,6 +62,7 @@ float4 Effect(EffectContext ctx)
 | `//@name Nom affiché` | nom dans les menus et sur le nœud |
 | `//@category Catégorie` | dossier du menu. Catégories existantes : Réglages, Traitements, Dessin, Masques, Flou, Netteté, Déformation, Pixellisation, Esthétiques, Canaux, Composition, Générateurs, Styles de calque, Fusions… (une nouvelle catégorie est créée automatiquement) | Le panneau Effets range les effets par familles ; `//@category Famille/Sous-catégorie` choisit la famille (ex. `Flou/Directionnel`).
 | `//@param id type défaut… "Libellé"` | un paramètre (voir 2.3) |
+| `//@outputs R hauteur, V masque…` | ce que contient chaque composante, pour un effet qui ne rend pas une image. Affiché sous le nœud et renvoyé par `surface.nodes` |
 | `//@group Nom` | les paramètres suivants sont rangés sous ce titre dans Propriétés |
 | `//@input Nom` | une entrée image (jusqu'à 4). Sans `//@input`, l'effet a une entrée `Image`. Une entrée nommée `Masque`, `Mask`, `Alpha`, `R`, `V`, `G`, `B`, `A`, `Hauteur` ou `Height` est un **canal** (broche verte, une valeur par pixel) |
 | `//@generator` | **calque Draw** : aucune entrée, le shader dessine seul |
@@ -85,6 +86,8 @@ float4 Effect(EffectContext ctx)
 | `enum` | `défaut "A|B|C"` | `float` (index) | `//@param mode enum 0 "Doux|Dur|Linéaire" "Mode"` |
 | `curve` | — | courbe de tonalité (éditeur de courbe) | voir `curves.slang` |
 | `lut` | — | LUT 3D `.cube` | voir `color_lookup.slang` |
+
+**Matières à l'échelle réelle.** Un effet qui déclare `//@param tileCm float2 200 200 0.01 1000000 "Taille de la matière (cm)"` ou `//@param depthMm float 12 0.001 100000 "Profondeur du relief (mm)"` reçoit ces deux valeurs du moteur : la taille de la texture en centimètres et la profondeur de la hauteur en millimètres. Exprimez alors vos dimensions en cm et en mm. `shaders/surface_common.hlsli` fournit le bruit, les cellules et les distances qui se répètent sans couture sur `tileCm`. Prenez modèle sur `shaders/effects/sx_masonry.slang`.
 
 Le dernier texte entre guillemets est le libellé. Maximum 32 paramètres.
 

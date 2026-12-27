@@ -41,6 +41,47 @@ run `clean_openings` again on the result for its closed lids. A zone is a built-
 (`eyes`, `brows`, `nose`, `mouth`, `cheeks`, `forehead`, `ears`), a PNG painted on the
 UVs, or `{center, radius}`. Never write photos of people in a repository.
 
+## Procedural materials at real scale
+
+`surface.generate` writes the maps of a material in one call, without a project.
+`paint3d.procedural` makes an editable layer in the active Paint 3D project. Both take
+the same graph and give the same values. Order of work:
+
+1. `surface.recipes`: ready materials with their size and depth. `facade_*`, `roof_slate`
+   and `ground_setts` are in centimetres and millimetres. Pass `id` to read a whole graph.
+2. `surface.nodes`: inputs, parameters with bounds, and what each output component holds.
+3. `surface.generate` with `recipe` or `nodes`, `size` (cm), `depthMm` (mm), `width` and an
+   absolute `folder`. `set` changes a few parameters: `{"bricks": {"jointMm": 12}}`.
+4. Read `stats` (min, max, mean per channel) and look at the files before delivering.
+
+Rules that avoid the usual mistakes:
+
+- With `size` and `depthMm` the normal and the occlusion have the exact slope. Do not add
+  `pbr.intensity` or `pbr.heightRange`. Keep the height on its full range.
+- Give every channel its own source in `outputs`: a number, a color, or
+  `{node, component, low, high, invert}`. Roughness then no longer follows the height.
+- `component` is `r`, `g`, `b`, `a`, `luma` or `color`. Check `outputs` in `surface.nodes`:
+  one pattern gives relief, element mask and random identity in separate components.
+- Inline `code` has the signature `float4 Effect(EffectContext c)`; `c.uv` goes from 0 to 1.
+- `masks` writes any node in 16-bit linear gray. In a project, use `paint3d.export_map`,
+  which only measures when `file` is absent.
+- The `.surface.json` written beside the maps is a recipe: pass its path in `recipe`.
+- Existing files are kept unless `overwrite=true`.
+
+Set the size of a whole project with `paint3d.relief`. `pomScale` is the depth to give to
+the parallax. `paint3d.export_unreal` always delivers `Height` in 16 bits when the project
+has it, and warns when POM is off.
+
+Without an editor (Windows), run `ShaderixelCli --headless invoke surface.generate @file.json`,
+or a chain with `--headless run @steps.json`:
+`{"steps":[{"id":"a","op":"surface.generate","args":{}},{"id":"b","op":"...","args":{"recipe":"$a.recipeFile"}}]}`.
+`--headless list all` names every operation. From Python, use `SDK/python/shaderixel.py`.
+
+Models: `paint3d.check_source` with `expected` names the missing maps, `uvSets` lists the UV
+sets and `paint3d.new` paints on the one given by `uvSet`. `paint3d.vertex_colors` writes
+masks with their role in the vertices, `paint3d.export_gltf` exports them. Use
+`document.save` with `compact=true` to keep recipes without their pixels.
+
 ## Paint 3D in an open editor
 
 For Paint 3D work, call `api.status` before editing. A successful `list` only
@@ -168,14 +209,8 @@ depthCm. Set unitToCm for closed volumes. GPU previews use layered transport.
 The Unreal manifest stores skinProfile and warns about single-profile SSS.
 Bake smart maps before rust, corrosion or curvature. For rain and deposition
 use `direction` towards the source. Preserve separate UV islands for distinct masks.
-Call `paint3d.procedural` with no arguments to create a sample six-channel
-material. Read the graph back with its `material` ID. Send ordered `nodes`
-with unique IDs, library effects or reviewed inline Slang and upstream `inputs`.
-The optional `height` names the output node. Change `pbr` separately to keep the graph.
-The library includes sx_industrial, sx_ridged, sx_distance, sx_flood,
-sx_slope_blur, sx_warp, sx_surface, sx_height_mix, sx_detile and sx_height_pbr.
-Use `pbr.heightRange` to set the height amplitude independently of the normal. Inspect the Unreal delivery report for baked and unsupported
-features. Use `paint3d.export_gltf` for a complete mesh package and
+For procedural materials, read "Procedural materials at real scale" below.
+Inspect the Unreal delivery report for baked and unsupported features. Use `paint3d.export_gltf` for a complete mesh package and
 `paint3d.export` for Unity texture sets. Reproducible recipes, contact sheets
 and Unreal verification are documented in `SDK/examples/Paint3DBatch.md`.
 

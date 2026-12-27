@@ -1,0 +1,233 @@
+{
+ "id": "roof_slate",
+ "name": "Ardoise",
+ "family": "facade",
+ "description": "Ardoises posées à recouvrement, bords éclatés, reflets différents d’une ardoise à l’autre.",
+ "size": {
+  "widthCm": 200,
+  "heightCm": 200
+ },
+ "layers": [
+  {
+   "name": "Ardoise",
+   "procedural": {
+    "depthMm": 14,
+    "nodes": [
+     {
+      "id": "slates",
+      "effect": "sx_shingles",
+      "params": {
+       "shape": 0,
+       "widthCm": 22,
+       "exposedCm": 12,
+       "gapMm": 3,
+       "widthVariation": 0.15,
+       "slip": 0.12,
+       "thickness": 0.6,
+       "variation": 0.25,
+       "edgeMm": 1.8,
+       "edgeSizeCm": 1.6,
+       "grainMm": 0.7,
+       "grainSizeCm": 3,
+       "seed": 17
+      }
+     },
+     {
+      "id": "detail",
+      "effect": "sx_shingles",
+      "params": {
+       "shape": 0,
+       "widthCm": 22,
+       "exposedCm": 12,
+       "gapMm": 3,
+       "widthVariation": 0.15,
+       "slip": 0.12,
+       "thickness": 0.6,
+       "variation": 0.25,
+       "edgeMm": 1.8,
+       "edgeSizeCm": 1.6,
+       "grainMm": 0.7,
+       "grainSizeCm": 3,
+       "seed": 17,
+       "packing": 1
+      }
+     },
+     {
+      "id": "clouds",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 60,
+       "octaves": 6,
+       "seed": 5
+      }
+     },
+     {
+      "id": "fine",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 3,
+       "octaves": 6,
+       "gain": 0.6,
+       "seed": 12
+      }
+     },
+     {
+      "id": "stone",
+      "effect": "sx_colorize",
+      "inputs": [
+       "detail",
+       "slates"
+      ],
+      "params": {
+       "component": 1,
+       "colorA": [
+        0.0252,
+        0.0307,
+        0.0395,
+        1
+       ],
+       "colorB": [
+        0.0529,
+        0.0648,
+        0.0823,
+        1
+       ],
+       "colorC": [
+        0.0999,
+        0.1195,
+        0.147,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0.03,
+       "saturationVariation": 0.15,
+       "valueVariation": 0.4
+      }
+     },
+     {
+      "id": "rank",
+      "effect": "sx_equalize",
+      "inputs": [
+       "clouds"
+      ],
+      "params": {
+       "component": 0
+      }
+     },
+     {
+      "id": "spots",
+      "effect": "sx_threshold",
+      "inputs": [
+       "rank"
+      ],
+      "params": {
+       "coverage": 0.1,
+       "softness": 0.08
+      }
+     },
+     {
+      "id": "growth",
+      "effect": "sx_math",
+      "inputs": [
+       "spots",
+       "fine"
+      ],
+      "params": {
+       "operation": 2
+      }
+     },
+     {
+      "id": "lichen",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.1529,
+        0.1651,
+        0.0976,
+        1
+       ],
+       "colorB": [
+        0.2346,
+        0.2462,
+        0.147,
+        1
+       ],
+       "colorC": [
+        0.3231,
+        0.3278,
+        0.2159,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "color",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "stone",
+       "lichen",
+       "growth"
+      ],
+      "params": {
+       "opacity": 0.7
+      }
+     },
+     {
+      "id": "rough_slate",
+      "effect": "sx_levels",
+      "inputs": [
+       "detail"
+      ],
+      "params": {
+       "component": 1,
+       "outLow": 0.42,
+       "outHigh": 0.66
+      }
+     },
+     {
+      "id": "rough_lichen",
+      "effect": "sx_levels",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "outLow": 0.85,
+       "outHigh": 0.95
+      }
+     },
+     {
+      "id": "rough",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "rough_slate",
+       "rough_lichen",
+       "growth"
+      ]
+     }
+    ],
+    "outputs": {
+     "baseColor": "color",
+     "roughness": {
+      "node": "rough",
+      "component": "r"
+     },
+     "metallic": 0,
+     "height": {
+      "node": "slates",
+      "component": "r"
+     }
+    }
+   }
+  }
+ ]
+}

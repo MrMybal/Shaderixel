@@ -78,6 +78,7 @@ struct DocSnapshot {
 struct PhotoJob;
 struct UvJob;
 struct LinkSession;  // Unreal live link (UnrealLink.cpp)
+namespace procedural { class Evaluation; }
 // Material presets (MaterialLayers.cpp).
 int MaterialPresetCount();
 // Paint simulation presets (Paint3DSim.cpp).
@@ -614,7 +615,8 @@ private:
     void MergeVisible(DocView& v, bool flatten);
     void PollPsdExport();
     void CloseDocument(int index, bool force = false);
-    void SaveDocument(DocView& v, const std::string& path, bool asCopy = false, std::function<void(std::string)> completed = {});
+    void SaveDocument(DocView& v, const std::string& path, bool asCopy = false, std::function<void(std::string)> completed = {},
+                      bool compact = false);  // compact: without the pixels a recipe computes again when the file is opened
     void SaveCurrent(bool saveAs);
     bool LoadSxl(const std::string& path);
     // The document built from a read .sxl / .sx3d (GPU uploads, mesh, 3D view): LoadSxl's second half.
@@ -759,8 +761,6 @@ private:
     void RegisterMaterialInputs();
     void RegisterSurfaceStudio();
     void DrawSurfaceStudio(DocView& view);
-    void RegisterStudioMaterials();
-    bool GenerateProcedural(DocView& v, const Json& graph, Id material);
     void RegisterProjections();
     const char* AutomationPhase() const;
     void RegisterAiParticleOps();
@@ -777,6 +777,8 @@ private:
     bool ChannelsReady(DocView& v);
     u64 ChannelsHash(DocView& v);  // of the channels as evaluated last, 0 while an effect compiles
     AiResult WhenChannelsReady(DocView& v, std::function<AiResult(DocView&)> run);
+    // Runs once `ready` says so, looked at on every frame. NotReady after `seconds`.
+    AiResult WhenReady(DocView& v, std::function<bool(DocView&)> ready, std::function<AiResult(DocView&)> run, int seconds = 60);
     void DrawPartPreview();
     void AddPreviewPart(const std::string& path);
     PartEntry* PartFor(const std::string& path);
@@ -965,6 +967,8 @@ private:
     void SurfaceToolTestTick();
     void RasterizeLayerDemoTick();
     bool testEffects = false;
+    std::string testFilter;  // start of the effect ids to test, or "part/count"
+    int testFailures = 0;
     bool aiTest = false;  // --ai-test: enable the MCP server and the integration fixture
     bool launchMcp = false;
     void RunDemo16k();
@@ -1816,6 +1820,7 @@ private:
         bool resolutionPerTile = false;
         std::string tileResolutions; // optional "UDIM or material name = pixel size", one per line
         int tileMode = 0;     // 0 split overlaps, 1 split all, 2 keep material UVs, 3 skip packing, 4 canonical character
+        int uvSet = 0;        // texture coordinate set of the file
         bool skipPaintLayer = false;  // no "Peinture 1" (the caller adds its layers first)
     } p3dNew;
     struct {
@@ -2223,7 +2228,23 @@ private:
         double checked = -1e9;
     };
     std::map<std::string, ProjectedImage> projImages;  // source -> image, read again when the file changes
+    static Id ProjectionKey(const Document& d, Id surface);
     std::map<Id, std::string> projectionDone;          // layer surface -> settings it was generated with
+    // Procedural materials (ProceduralMaterials.cpp). Large recipes are computed over several frames.
+    std::map<std::pair<u32, Id>, std::shared_ptr<procedural::Evaluation>> proceduralJobs;  // document uid, material
+    std::map<Id, u64> proceduralVersions;              // layer surface -> version of the pixels computed (not painted since)
+    std::string proceduralError;                       // of the last recipe that could not be computed
+    bool GenerateProcedural(DocView& v, const Json& graph, Id material, const std::string& signature);  // false: not finished
+    bool ProceduralPending(const DocView& v) const;
+    void RefreshProcedural(DocView& v);                // once per frame, for the operations waiting for the pixels
+    u64 proceduralFrame = 0;
+    u32 proceduralFrameUid = 0;
+    void FitRelief(Document& d);                       // depth of the Height channel: the deepest material
+    void SetReliefSize(DocView& v, float widthCm, float heightCm, std::optional<float> depthMm);
+    void DrawProceduralEditor(DocView& v, Id material, Json& settings);
+    void RegisterProcedural();
+    void RegisterSurfaceOps();                         // surface.* (SurfaceGenerate.cpp)
+    void RegisterVertexColors();        // masks carried by the vertices (VertexColors.cpp)
     gpu::Texture* ProjectionImage(const std::string& source, bool fresh = false);  // fresh: checks the file now
     Id AddProjectedMaterial(DocView& v, const std::string& source, const std::string& name);
     void UpdateProjections(DocView& v);
@@ -2264,6 +2285,10 @@ private:
         bool atlas = false;
         int preset = 0, depth = 0, size = 0, normal = -1, padding = 8;
         std::string folder, name, pattern = "{nom}_{carte}";
+        // Assistants: names of the maps wanted (empty: all of the preset), data maps of a single value written with one
+        // channel, Height always in 16 bits, extremes and mean of the channels.
+        std::vector<std::string> maps;
+        bool gray = false, deepHeight = false, stats = false;
     } texExport;
     std::vector<texexport::Preset> customExportPresets;
     texexport::Preset exportPresetDraft;
@@ -2273,6 +2298,7 @@ private:
     struct TexExportResult {
         std::string message, errorCode;
         std::vector<std::string> files;
+        Json stats;
     };
     struct TexExportJob {
         TexExportOptions opt;
@@ -2293,6 +2319,15 @@ private:
     std::vector<TexExportJob> texExportJobs;
     void StartTextureExport(DocView& v, std::function<void(TexExportResult)> completed = {}, bool overwrite = true);
     void PollTextureExports();
+    // Preset by name (unreal, unity, unity-urp, gltf, godot, separate, or one of the user's), -1 = unknown.
+    int TextureExportPresetIndex(const std::string& name) const;
+    texexport::Preset TextureExportPreset(int index) const;
+    static std::optional<PbrChannel> TextureExportChannel(const std::string& source);  // read by "R", "N.g"..., none for a constant
+    // Maps of an export: those asked for, taken in the preset, then among the separate textures. Returns the reason of a refusal.
+    std::string PickExportMaps(texexport::Preset& preset, const std::vector<std::string>& maps) const;
+    // Recipe of the library (SurfaceGenerate.cpp): {id, name, family, description, graph, size, ...}, Null when unknown.
+    std::vector<Json> SurfaceRecipes();
+    Json SurfaceRecipe(const std::string& id);
     void DrawTextureExportDialog();
     // Presentation (Marmoset-like): lighting presets, camera bookmarks, focus picking, turntable export.
     struct TurntableState {
@@ -2400,6 +2435,7 @@ private:
         float4 matte = {0, 0, 0, -1};
         std::function<void(std::string)> completed;
         std::future<std::string> writing;  // cropped, encoded and written by a worker
+        bool gray = false;                 // one channel of a project, linear 16-bit gray
         std::string icc;                   // color profile of the image, embedded in the file (empty: sRGB, nothing to say)
     };
     std::vector<PendingExport> exports;

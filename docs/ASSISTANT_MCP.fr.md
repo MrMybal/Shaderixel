@@ -60,21 +60,112 @@ Les opérations suivantes partagent les mêmes paramètres dans le MCP, les SDK 
 
 1. Appelez `paint3d.smart_material` avec `action=list` pour voir la bibliothèque, les pièces, les slots et le nombre de composantes de couleur. `action=apply` ajoute la pile `name` en une seule opération annulable. `action=save` exige un nouveau nom et enregistre remplissages, graphes de surface et masques générés. Les coups de pinceau, les pixels projetés et les corrections manuelles restent dans le projet.
 2. Pour `abrasion`, renseignez `widthCm` et `unitToCm`. La distance à l’arête convexe détermine le masque avant réglage de la couverture et du contraste. La bande est limitée au quart d’une unité du maillage normalisé. Pour `rust`, `corrosion` et `curvature`, lancez `paint3d.bake` avec `kind=smart_masks`, puis attendez la fin de la cuisson. Pour `vertex`, `part` ou `slot`, indiquez `index` à partir de zéro. Une valeur de sommet est interpolée entre les trois sommets. Le réglage initial du masque vertex conserve la valeur du canal. Pour `deposit` et `rain`, `direction` désigne la provenance des dépôts. Cinq rayons testent les obstacles. Les UV superposées partagent leurs masques. Utilisez des îlots séparés pour distinguer les pièces.
-3. Appelez `paint3d.procedural` avec les nœuds dans l’ordre de calcul. Chaque `id` est unique. Une entrée peut viser tout nœud précédent. La dernière sortie alimente les six canaux si `height` est omis. Les effets de la bibliothèque utilisent `effect`. Pour une fonction Slang ou HLSL compatible avec `EffectContext`, utilisez `code` et les annotations de la bibliothèque. Vérifiez le code avant compilation.
+3. Pour une matière procédurale, partez d’une recette ou composez vos nœuds comme décrit ci-dessous.
+
+### Matières procédurales à l’échelle réelle
+
+Une matière procédurale se calcule de deux façons, avec le même graphe et le même résultat :
+
+- `surface.generate` écrit les cartes dans un dossier en un seul appel, sans ouvrir de projet ;
+- `paint3d.procedural` crée un calque modifiable dans le projet Paint 3D actif.
+
+Commencez par `surface.recipes`, qui donne les matières prêtes à l’emploi avec leur taille et leur profondeur. `facade_brick`, `facade_ashlar`, `facade_rubble`, `facade_peeling_render`, `facade_painted_wood`, `roof_slate` et `ground_setts` sont construites en centimètres et en millimètres. Les recettes plus anciennes portent `scale: "relative"`.
 
 ```json
 {
-  "nodes": [
-    {"id":"panneau","effect":"sx_industrial","params":{"pattern":0,"columns":8,"rows":4}},
-    {"id":"bruit","effect":"sx_ridged","params":{"tiles":12,"seed":392}},
-    {"id":"relief","effect":"sx_slope_blur","inputs":["panneau","bruit"],"params":{"radius":2.5}}
-  ],
-  "height":"relief",
-  "pbr":{"low":[0.03,0.04,0.05],"high":[0.38,0.47,0.52],"roughness":0.4,"metallic":0.65,"intensity":3}
+  "recipe": "facade_brick",
+  "folder": "D:/Sortie/Mur",
+  "name": "Mur",
+  "size": {"widthCm": 200, "heightCm": 200},
+  "width": 2048,
+  "set": {"bricks": {"jointMm": 12, "edgeMm": 2.5}},
+  "masks": [{"name": "Joints", "node": "bricks", "component": "g", "invert": true}]
 }
 ```
 
-Le résultat donne `material` et `graph`. Renvoyez uniquement `material` pour le relire, ajoutez `pbr` pour modifier une finition ou renvoyez `nodes` pour remplacer le graphe. Jusqu’à 16 nœuds, 4096 px par axe et 134 217 728 pixels cumulés sur les nœuds. Les sorties sont la couleur de base, la rugosité, le métal, la normale DirectX, l’occlusion et la hauteur. Ces effets sont également disponibles dans l’éditeur de graphes 2D. `sx_distance` calcule un champ signé approximatif, centré sur 0,5. `sx_flood` propage les étiquettes par voisinage à quatre connexions en 16 passes. Vérifiez les îlots longs et sinueux. `sx_warp` et `sx_slope_blur` prennent la source puis la carte de déformation. `sx_height_pbr` convertit une hauteur en un canal.
+L’appel écrit `BaseColor`, `Normal` (DirectX), `ORM`, `Height` en gris 16 bits, les masques demandés et `Mur.surface.json`. Ce dernier fichier contient toute la recette : passez son chemin dans `recipe` pour refaire exactement les mêmes cartes. `stats` donne le minimum, le maximum et la moyenne de chaque canal, et `pomScale` la profondeur à donner au parallax. Un fichier existant est gardé, sauf avec `overwrite`.
+
+#### Composer ses nœuds
+
+`surface.nodes` décrit chaque nœud : entrées, paramètres avec leurs bornes, contenu de chaque composante. Un motif sépare le relief, la couleur et les masques, ce qui permet de régler l’un sans changer l’autre.
+
+| Nœud | Rôle |
+|---|---|
+| `sx_masonry`, `sx_shingles`, `sx_planks`, `sx_cells` | Briques et pierres, ardoises et tuiles, planches, moellons et pavés |
+| `sx_noise`, `sx_streaks` | Nuages, grain et fissures, coulures verticales |
+| `sx_levels`, `sx_threshold`, `sx_equalize`, `sx_math`, `sx_mask_mix` | Niveaux, couverture exacte d’un masque, répartition uniforme, calcul, mélange par masque |
+| `sx_colorize`, `sx_channel` | Couleur depuis un masque et une variation, extraction d’une composante |
+| `sx_height_ao`, `sx_relief_masks` | Occlusion, arêtes et creux déduits du relief en millimètres |
+
+```json
+{
+  "size": 200,
+  "depthMm": 12,
+  "nodes": [
+    {"id": "briques", "effect": "sx_masonry", "params": {"lengthCm": 22, "heightCm": 6.5, "jointMm": 10}},
+    {"id": "nuages", "effect": "sx_noise", "params": {"sizeCm": 40}},
+    {"id": "egal", "effect": "sx_equalize", "inputs": ["nuages"]}
+  ],
+  "height": "briques",
+  "outputs": {
+    "baseColor": "#8a4a35",
+    "roughness": {"node": "egal", "component": "r", "low": 0.75, "high": 0.92},
+    "metallic": 0
+  }
+}
+```
+
+- `size` est la taille réelle de la texture en centimètres, un nombre ou `{widthCm, heightCm}`. `depthMm` est la profondeur entre le noir et le blanc de la hauteur. La normale et l’occlusion en sont déduites avec la pente exacte, quelle que soit la résolution. N’ajoutez alors ni `intensity` ni `heightRange`.
+- `outputs` relie chaque canal à une valeur, à une couleur ou à la composante d’un nœud (`r`, `g`, `b`, `a`, `luma` ou `color`). `low` et `high` sont les valeurs du canal quand le nœud vaut 0 et 1, `invert` les échange. Une rugosité constante ou issue d’un autre nœud ne dépend plus de la hauteur.
+- Un canal sans sortie suit les réglages `pbr`.
+- `code` remplace `effect` pour une fonction Slang ou HLSL de signature `float4 Effect(EffectContext c)`. `c.uv` donne la position de 0 à 1. Sans annotation, les entrées sont celles de `inputs`.
+- Chaque `id` est unique et une entrée vise un nœud précédent. Le graphe accepte 48 nœuds et des côtés de 8192 px, avec au plus 24 nœuds à cette taille. Un graphe trop lourd est refusé avant le calcul.
+
+Dans un projet, le résultat donne `material` et `graph`. Renvoyez uniquement `material` pour relire la matière. Ajoutez `set`, `outputs` ou `nodes` pour la modifier. `paint3d.relief` lit ou règle la taille et la profondeur du projet entier. Dans l’interface, ouvrez **+ Matériau** puis **Surface procédurale PBR** dans Calques 3D. Taille, profondeur, sorties et paramètres de chaque nœud s’y règlent directement.
+
+`paint3d.export_map` mesure ou écrit une seule carte en gris linéaire 16 bits : un canal (`channel`) ou un nœud (`material` et `node`). Sans `file`, il renvoie seulement les mesures, dont les quantiles. Servez-vous-en pour régler la rugosité moyenne d’une famille de matières.
+
+`sx_distance` calcule un champ signé approximatif, centré sur 0,5. `sx_flood` propage les étiquettes par voisinage à quatre connexions en 16 passes. Vérifiez les îlots longs et sinueux. `sx_warp` et `sx_slope_blur` prennent la source puis la carte de déformation.
+
+### Travailler sans ouvrir l’éditeur
+
+Sous Windows, un script peut appeler toutes les opérations sans fenêtre et sans toucher à l’éditeur ouvert. Un Shaderixel privé et caché démarre avec un profil temporaire, puis se ferme.
+
+```powershell
+.\ShaderixelCli.exe --headless invoke surface.generate '@mur.json'
+.\ShaderixelCli.exe --headless run '@etapes.json'
+```
+
+`run` enchaîne plusieurs opérations dans la même session. `$mur.recipeFile` reprend un résultat de l’étape `mur`, et `$$` écrit un vrai signe dollar.
+
+```json
+{"steps": [
+  {"id": "projet", "op": "paint3d.new", "args": {"mesh": "file", "path": "D:/Modeles/Tour.fbx", "uvSet": 1, "resolution": 2048}},
+  {"id": "brique", "op": "paint3d.procedural", "args": {"recipe": "facade_brick"}},
+  {"id": "livraison", "op": "paint3d.export_unreal", "args": {"folder": "D:/Sortie/Tour", "name": "Tour"}}
+]}
+```
+
+`--headless list all` donne toutes les opérations, `--headless describe surface.generate` leurs paramètres. En Python, le module officiel est `SDK/python/shaderixel.py`. Il n’a aucune dépendance :
+
+```python
+from shaderixel import Shaderixel
+
+with Shaderixel() as sx:
+    mur = sx.surface.generate(recipe="facade_brick", folder="D:/Sortie/Mur", width=2048)
+    print(mur["stats"]["roughness"]["mean"])
+```
+
+Une carte graphique reste nécessaire. Sous Linux, `--headless` ne propose que les opérations de personnages.
+
+### Couleurs de sommets, UV et hauteur du modèle
+
+- `paint3d.check_source` lit un modèle sans l’ouvrir. Donnez `expected`, une liste de cartes ou un objet `{matériau: [cartes]}` : `missing` nomme ce qui manque et `complete` vaut faux. `uvSets` donne les noms des jeux d’UV.
+- `paint3d.new` accepte `uvSet`, le numéro du jeu d’UV à peindre à partir de zéro. Le même choix figure dans la fenêtre de création, sous **Canal UV**.
+- `paint3d.vertex_colors` écrit des masques dans les sommets, avec un rôle par composante. Exemple : `{"r": {"source": "convexity", "role": "usure des arêtes"}, "g": {"source": "concavity", "role": "saleté"}}`. Les sources `ao`, `convexity`, `concavity` et `thickness` demandent `paint3d.bake` avec `kind=smart_masks`. `channel:user0` reprend un canal peint. Le masque est aussi fin que le modèle est dense.
+- `paint3d.export_gltf` écrit `COLOR_0` et les rôles dans `extras.vertexColors`. L’export Unreal inscrit les rôles dans la description. Son fichier OBJ ne porte pas les couleurs : prenez-les dans le glTF.
+- `paint3d.export_unreal` livre toujours la hauteur en gris 16 bits quand le projet a ce canal. Si le POM est désactivé, le rapport le signale.
+- `document.save` avec `compact: true` n’enregistre pas les pixels que les matières procédurales savent recalculer. Le fichier garde les recettes et les redonne à l’ouverture.
 
 ### Générer une matière sur le mesh actif
 

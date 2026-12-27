@@ -201,7 +201,7 @@ def phase_fixture(build, test_root, fixture, mock, backend, *, access_profile=No
     config.mkdir(parents=True, exist_ok=True)
     (config / 'shaderixel_settings.json').write_text(json.dumps(settings), encoding='utf-8')
     env = dict(os.environ, SHADERIXEL_MCP_STATE_DIR=str(state), SHADERIXEL_LINK_DISABLE='1',
-               SX_SMARTUSERDIR=str(profile / 'user-materials'))
+               SX_SMARTUSERDIR=str(profile / 'user-materials'), SHADERIXEL_DATA_DIR=str(profile / 'data'))
     if os.name != 'nt':
         env.update(HOME=str(profile / 'home'), XDG_CONFIG_HOME=str(profile / 'config'),
                    XDG_DATA_HOME=str(profile / 'data'), XDG_CACHE_HOME=str(profile / 'cache'),

@@ -6,6 +6,7 @@
 // color group the whole document is the base color. Painting in 3D targets the
 // active layer, so selecting a layer inside "Rugosité" paints roughness.
 #include "ui/App.h"
+#include "ui/Procedural.h"
 #include "ui/IceInspection.h"
 #include "render/MeshPaint.h"
 
@@ -74,6 +75,7 @@ gpu::Texture* App::ChannelTexture(DocView& v, PbrChannel c) {
 MeshMaterial App::GatherMaterial(DocView& v) {
     if (v.mesh) PrepareDecals(v);
     MeshMaterial m;
+    m.bumpScale = ReliefStrength(*v.doc, v.doc->Width(), v.doc->Height()) / kReliefPerTexel;
     const auto& materialInputs = v.doc->S().inputs;
     const auto& finish = materialInputs.sources["finish"];
     m.finish={finish["coat"].F(),finish["coatRoughness"].F(.14f),finish["anisotropy"].F(),finish["iridescence"].F()};
@@ -200,7 +202,7 @@ std::array<gpu::ReadbackPtr,4> App::ReadSetNormals8(DocView& v, const std::vecto
     for (int variant : variants) {
         auto* t = (variant & 1) ? normal : nullptr;
         auto baked = (overrideHeight || (variant & 2)) && height
-            ? v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height(),overrideHeight ? pom.scale : 0.f,repeatUVs) : nullptr;
+            ? v.renderer.BakeNormal(*ctx,t,height,d.Width(),d.Height(),overrideHeight ? pom.scale : 0.f,repeatUVs || ReliefOf(d).Valid(),ReliefStrength(d,d.Width(),d.Height())) : nullptr;
         if (baked) t = baked.get();
         if (t) out[variant] = v.renderer.ExportRGBA8(*ctx,t);
     }

@@ -7,7 +7,9 @@ cbuffer Root : register(b0)
 {
     uint2 gSize;
     uint gFlags;        // 1 normal, 2 height, 4 external linear POM map, 8 repeated UVs
-    float gStrength;
+    float gStrength;    // slope across for a height difference of 1 between two texels (32, or the real size of the relief)
+    float gStrengthY;   // the same down
+    float3 gPad;
 };
 
 Texture2D<float4> gNormal : register(t0);
@@ -46,7 +48,7 @@ void main(uint3 id : SV_DispatchThreadID)
     {
         float dhdu = (Visual(gHeight, p + int2(1, 0), 0.5).r - Visual(gHeight, p - int2(1, 0), 0.5).r) * 0.5;
         float dhdv = (Visual(gHeight, p + int2(0, 1), 0.5).r - Visual(gHeight, p - int2(0, 1), 0.5).r) * 0.5;
-        n = float3(n.xy - float2(dhdu, dhdv) * gStrength * n.z, n.z);
+        n = float3(n.xy - float2(dhdu, dhdv) * float2(gStrength, gStrengthY) * n.z, n.z);
     }
     n = normalize(n);
     gOut[id.xy] = float4(SrgbToLinear(n * 0.5 + 0.5), 1.0);

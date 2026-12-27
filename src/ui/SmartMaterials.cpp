@@ -4,6 +4,7 @@
 // materials whose masks follow the shape of the model.
 #include "ui/App.h"
 #include "ui/SurfaceRecipes.h"
+#include "ui/Procedural.h"
 #include "ui/Theme.h"
 #include "ui/Lang.h"
 #include "render/MeshPaint.h"
@@ -200,7 +201,7 @@ bool App::RefreshMaterials(DocView& v, bool wait) {
     UpdateSmartMasks(v, wait);
     if (clean) d.dirty = false;  // derived pixels: the document says the same thing
     v.materialsFrame = frameCounter;
-    return !MeshMapsPending(v);
+    return !MeshMapsPending(v) && !ProceduralPending(v);
 }
 
 void App::WhenMaterialsReady(DocView& v, const std::string& tag, std::function<void(DocView&)> run) {
@@ -905,11 +906,12 @@ void App::ApplySmartMaterial(DocView& v, const Json& def) {
             doc.SyncGraph();
             change.Commit();
         } else if (l["procedural"].IsObject()) {
-            using C=PbrChannel;
             Json config=Json::Object();
             config["procedural"]=l["procedural"];
             mat=AddProjectedMaterial(v,"",l["name"].S("Surface procédurale"));
-            if (mat) ApplyProjection(v,mat,config,{C::BaseColor,C::Normal,C::Metallic,C::Roughness,C::Occlusion,C::Height});
+            float w=0,h=0;
+            if (mat && def["size"].IsObject() && !ReliefOf(*v.doc).Valid() && procedural::ReadSize(def["size"],w,h).empty()) SetReliefSize(v,w,h,{});
+            if (mat) ApplyProjection(v,mat,config,procedural::ChannelsOf(l["procedural"]));
         } else mat = AddMaterialLayerValues(v, l["name"].S("Couche"), hasC ? &col : nullptr, l.Has("rough") ? &r : nullptr, l.Has("metal") ? &m : nullptr,
                                         l.Has("height") ? &h : nullptr, full);
         if (!mat) continue;

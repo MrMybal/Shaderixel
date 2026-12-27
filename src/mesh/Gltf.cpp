@@ -183,7 +183,7 @@ std::string DecodeUri(const std::string& uri) {
 }
 }  // namespace
 
-bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
+bool LoadGltf(const std::string& path, MeshData& out, std::string* error, int uvSet) {
     auto fail = [&](const std::string& e) { if (error) *error = e; return false; };
     std::vector<u8> bytes;
     if (!ReadWhole(Utf8Path(path), bytes)) return fail("fichier introuvable");
@@ -317,6 +317,8 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     }
     const size_t fileMaterials = out.materials.size();
     std::vector<u8> missingUvs;
+    bool found = false;
+    std::string without;  // parts without the texture coordinate set asked for
     std::function<void(int, const M4&, int)> visit = [&](int ni, const M4& parent, int depth) {
         if (depth > 64) return;  // malformed file with a cycle in the node hierarchy
         const Json& node = g.doc["nodes"].At(ni);
@@ -334,7 +336,14 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
                 std::vector<u32> I;
                 if (!g.Read(at["POSITION"].I(), 3, &P, nullptr)) return;
                 if (at.Has("NORMAL") && !g.Read(at["NORMAL"].I(), 3, &N, nullptr)) return;
-                if (at.Has("TEXCOORD_0") && !g.Read(at["TEXCOORD_0"].I(), 2, &T, nullptr)) return;
+                for (int k = (int)out.uvSets.size(); at.Has("TEXCOORD_" + std::to_string(k)); ++k) out.uvSets.push_back("TEXCOORD_" + std::to_string(k));
+                std::string coordinates = "TEXCOORD_" + std::to_string(uvSet);
+                if (uvSet > 0 && at.Has(coordinates)) found = true;
+                else if (uvSet > 0) {
+                    if (without.find(out.partNames.back()) == std::string::npos) without += (without.empty() ? "" : ", ") + out.partNames.back();
+                    coordinates = "TEXCOORD_0";
+                }
+                if (at.Has(coordinates) && !g.Read(at[coordinates].I(), 2, &T, nullptr)) return;
                 size_t nv = P.size() / 3;
                 if (at.Has("COLOR_0")) {
                     int ci = at["COLOR_0"].I(-1);
@@ -412,6 +421,9 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     }
     if (!g.error.empty()) return fail(g.error);
     if (out.indices.empty()) return fail("aucun triangle");
+    if (uvSet > 0 && !found) return fail(MissingUvSet(out, uvSet));
+    out.uvSet = uvSet;
+    if (!without.empty()) notes.push_back("premier canal UV gardé pour " + without);
     if (out.color0.size() != out.vertices.size()) {
         out.color0.clear();
         if (out.colorComponents) out.colorComponents = -1;
@@ -424,13 +436,24 @@ bool LoadGltf(const std::string& path, MeshData& out, std::string* error) {
     return true;
 }
 
+std::string MissingUvSet(const MeshData& m, int uvSet) {
+    std::string sets;
+    for (size_t i = 0; i < m.uvSets.size(); ++i)
+        sets += (i ? ", " : "") + std::to_string(i) + (m.uvSets[i].empty() ? "" : " " + m.uvSets[i]);
+    return "canal UV " + std::to_string(uvSet) + " absent" + (sets.empty() ? " (aucun canal UV)" : " (canaux du fichier : " + sets + ")");
+}
+
 // A damaged file reports an error: the callers draw the interface and have no handler of their own.
-bool LoadMesh(const std::string& path, MeshData& out, std::string* error) try {
+bool LoadMesh(const std::string& path, MeshData& out, std::string* error, int uvSet) try {
     std::string ext = PathUtf8(Utf8Path(path).extension());
     for (auto& c : ext) c = (char)tolower((unsigned char)c);
-    if (ext == ".gltf" || ext == ".glb") return LoadGltf(path, out, error);
-    if (ext == ".fbx") return LoadFbx(path, out, error);
-    return LoadObj(path, out, error);
+    if (ext == ".gltf" || ext == ".glb") return LoadGltf(path, out, error, uvSet);
+    if (ext == ".fbx") return LoadFbx(path, out, error, uvSet);
+    if (!LoadObj(path, out, error)) return false;
+    if (out.hasUvs) out.uvSets = {"vt"};
+    if (uvSet <= 0) return true;
+    if (error) *error = MissingUvSet(out, uvSet);
+    return false;
 } catch (const std::exception& e) {
     out = MeshData{};
     if (error) *error = std::string("fichier endommagé (") + e.what() + ")";

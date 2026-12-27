@@ -148,6 +148,8 @@ const InstallationPaths& AppPaths() {
     static const auto paths = [] {
         auto out = ReadInstallationPaths(ApplicationDirectory());
 #ifdef _WIN32
+        // Tests: another data folder, as XDG_DATA_HOME on Linux. Neither the library of the user nor the documents to recover.
+        if (const auto* folder = _wgetenv(L"SHADERIXEL_DATA_DIR"); folder && std::filesystem::path(folder).is_absolute()) out.data = folder;
         // A batch worker is launched directly from the installation. Keep
         // preferences, recent files, update checks and IPC out of the user's session.
         if (const auto* folder = _wgetenv(L"SHADERIXEL_BATCH_PROFILE"); folder && *folder) {

@@ -2,6 +2,7 @@
 // small scene (backdrop, primitives, imported meshes, lights, HDRI) on the GPU (any
 // vendor: plain compute shader) or on the CPU, and the "Scène de rendu" panel.
 #include "ui/App.h"
+#include "ui/Procedural.h"
 #include "io/ImageWrite.h"
 #include "ui/IceInspection.h"
 #include "ui/Lang.h"
@@ -602,9 +603,11 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
             r.tiles[i] = {(float)x / size, (float)y / size, (float)tile / size, (float)tile / size};
             gpu::Texture* ch[(int)PbrChannel::Count] = {};
             float defRough = 0.5f, defMetal = 0.0f;
+            float2 slope = {kReliefPerTexel, kReliefPerTexel};
             if (DocView* sv = sets[i].doc) {
                 sv->lastImage = sv->renderer.Evaluate(*sv->doc, *ctx);
                 MeshMaterial m = GatherMaterial(*sv);
+                slope = m.bumpScale * kReliefPerTexel;
                 if (i==0 && sv->mesh) {
                     const auto& mesh=*sv->mesh;
                     auto& pt=r.gpu;
@@ -661,7 +664,7 @@ gpu::Texture* App::UpdateRenderState(DocView& v, PtRenderState& r, u32 w, u32 h)
                 defRough = mi->roughness;
                 defMetal = mi->metallic;
             }
-            r.gpu.PackTile(*ctx, ch, x, y, tile, defRough, defMetal);
+            r.gpu.PackTile(*ctx, ch, x, y, tile, defRough, defMetal, slope);
         }
         for (auto& t : r.setTextures) keep.push_back(t);  // the previous ones may still be in flight this frame
         r.setTextures = std::move(keep);

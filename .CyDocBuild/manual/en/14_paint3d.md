@@ -4,7 +4,7 @@ title: Paint 3D, materials and baking
 description: Create a Paint 3D project from File.
 section: Create / 3D painting
 order: 120
-revision: de3a1eb90456f082
+revision: 1fd876c4582fe9a8
 ---
 
 Create a Paint 3D project from File. Import a supported mesh or choose a primitive. Inspect UVs and texture resolution before detailed painting.
@@ -33,6 +33,20 @@ Open the material project and choose **Try on parts** in the 3D view. Add models
 For models with repeated UVs, use `paint3d.check_source` to inspect the source before importing. If you reproject onto a fresh atlas, export the mesh with the new UVs alongside the textures.
 
 For character work, use `ShaderixelCli --headless list` to find the skin, iris, UV photo and character export operations. Procedural generation works offline. UV photo processing needs local ComfyUI and a compatible checkpoint.
+
+## Procedural materials at real scale {#procedural-materials}
+
+In **3D layers**, open **+ Material** and choose **PBR procedural surface**, or apply one of the façade materials of the smart material library. Set the size of the material in centimetres and the depth of the relief in millimetres first: normals and occlusion follow the exact slope at any resolution. Then pick a node to change its joints, edges, grain or variation.
+
+Each channel has its own source: a value, a color or one component of a node, with the values it takes at 0 and 1. Give roughness a node of its own when it must not follow the height. To check a mask, export it alone in 16-bit gray with `paint3d.export_map`.
+
+To write a complete set of maps without a project, call `surface.generate`. The `.surface.json` file written next to the maps rebuilds them exactly. On Windows, `ShaderixelCli --headless invoke` and the Python module in `SDK/python` run any operation without opening the editor.
+
+## UV sets and vertex colors {#uv-sets-and-vertex-colors}
+
+When a model has several UV sets, choose the one to paint with **UV channel** in the New dialog. `paint3d.check_source` lists them and names the expected maps the model does not have.
+
+`paint3d.vertex_colors` writes wear, dirt or any painted channel in the vertices and keeps the role of each component. Export to glTF to deliver these colors: the OBJ of the Unreal package cannot hold them. The mask is only as fine as the mesh is dense.
 
 ## Channels and materials {#channels-and-materials}
 

@@ -10,6 +10,8 @@
 //@param cavity float 0.75 0 1 "Occlusion"
 //@param heightRange float 1 0 1 "Amplitude de hauteur"
 //@param wrap bool 1 "Répéter"
+//@param roughnessVariation float 0.42 0 1 "Rugosité liée au creux"
+//@param metallicFromHeight bool 1 "Métal selon la hauteur"
 float ht(int2 p,int2 size) { return saturate(Input(0,wrap?((p%size+size)%size):clamp(p,0,size-1)).r); }
 float4 Effect(EffectContext ctx)
 {
@@ -17,8 +19,8 @@ float4 Effect(EffectContext ctx)
     float h=ht(p,s);
     if (channel==0) return float4(lerp(low.rgb,high.rgb,h),1);
     float3 c=h.xxx;
-    if (channel==1) c=saturate(roughness+.42*(1-h)).xxx;
-    if (channel==2) c=(metallic*smoothstep(.03,.52,h)).xxx;
+    if (channel==1) c=saturate(roughness+roughnessVariation*(1-h)).xxx;
+    if (channel==2) c=(metallicFromHeight?metallic*smoothstep(.03,.52,h):metallic).xxx;
     if (channel==3) {
         float dx=ht(p+int2(1,0),s)-ht(p-int2(1,0),s);
         float dy=ht(p+int2(0,1),s)-ht(p-int2(0,1),s);

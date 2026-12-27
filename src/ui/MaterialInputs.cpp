@@ -28,6 +28,10 @@ Json DescribeSource(const MeshData& mesh) {
     Json r=Json::Object();
     r["name"]=mesh.name;
     r["triangles"]=u64(mesh.indices.size()/3);
+    r["uvSets"]=Json::Array();
+    for (const auto& set:mesh.uvSets) r["uvSets"].Push(set);
+    r["uvSet"]=mesh.uvSet;
+    r["color0"]=mesh.colorComponents==4?"rgba":mesh.colorComponents==3?"rgb":mesh.colorComponents==-1?"partial":"missing";
     r["materials"]=Json::Array();
     r["issues"]=Json::Array();
     const auto slots=DescribeSlots(mesh);
@@ -514,7 +518,9 @@ void App::RegisterMaterialInputs() {
         return v && v->mesh && v->doc->kind == 1 && v->doc->Mode() == DocMode::Layers ? v : nullptr;
     };
     RegisterProjections();
-    RegisterStudioMaterials();
+    RegisterProcedural();
+    RegisterSurfaceOps();
+    RegisterVertexColors();
     RegisterSurfaceStudio();
     bridge.Register({"shaderixel.paint3d_features",
         "Analyse sans modification. Candidats par arête et zones planes, dans le repère normalisé. Les plis rentrants peuvent être de simples pliages.",
@@ -1527,17 +1533,51 @@ void App::RegisterMaterialInputs() {
 
     bridge.Register({"shaderixel.paint3d_check_source",
         "Lit un modèle texturé sans l’ouvrir ni créer de projet. Pour chaque matériau : UV, faces répétées, cartes et facteurs présents. "
-        "recommended indique la suite. import_maps conserve les UV, reproject demande une cible autoUv, none explique le blocage dans issues.",
-        Schema({{"path",T("string","Modèle GLB, glTF, OBJ ou FBX, chemin absolu")}},{"path"}),false,{"path"},
+        "recommended indique la suite. import_maps conserve les UV, reproject demande une cible autoUv, none explique le blocage dans issues. "
+        "uvSets liste les canaux UV du fichier. expected annonce les cartes attendues, une liste pour tous les matériaux ou {matériau: [cartes]} : complete et missing disent ce qui manque. "
+        "Un modèle ne transporte jamais la hauteur, à fournir en fichier.",
+        Schema({{"path",T("string","Modèle GLB, glTF, OBJ ou FBX, chemin absolu")},{"uvSet",Range("integer",0,7)},{"expected",Json::Object()}},{"path"}),false,{"path"},
         [](const Json& p,const std::string&) {
             const auto path=Utf8Path(p["path"].S());
             std::error_code ec;
             if (!path.is_absolute() || !std::filesystem::is_regular_file(path,ec)) return AiResult::Fail("FileError","Modèle absent ou chemin non absolu");
-            auto task=std::async(std::launch::async,[file=p["path"].S()] {
+            static const std::set<std::string> roles{"baseColor","normal","orm","ao","emissive","height","opacity","color0"};
+            const Json expected=p["expected"];
+            auto known=[&](const Json& list) {
+                return list.IsArray() && std::ranges::all_of(list.Elements(),[&](const Json& x){return roles.count(x.S())>0;});
+            };
+            bool valid=!p.Has("expected") || known(expected) || expected.IsObject();
+            if (expected.IsObject()) for (const auto& item:expected.Items()) valid&=known(item.second);
+            if (!valid) return AiResult::Fail("InvalidParameters","expected attend baseColor, normal, orm, ao, emissive, height, opacity ou color0");
+            auto task=std::async(std::launch::async,[file=p["path"].S(),set=p["uvSet"].I(),expected] {
                 MeshData mesh;
                 std::string error;
-                if (!LoadMesh(file,mesh,&error)) return AiResult::Fail("FileError","Modèle illisible "+error);
-                return AiResult::Ok(DescribeSource(mesh));
+                if (!LoadMesh(file,mesh,&error,set)) return AiResult::Fail("FileError","Modèle illisible "+error);
+                Json r=DescribeSource(mesh);
+                if (expected.IsNull()) return AiResult::Ok(r);
+                r["missing"]=Json::Array();
+                auto compare=[&](const std::string& slot,const Json* row,const Json& list) {
+                    for (const auto& role:list.Elements()) {
+                        const std::string name=role.S();
+                        const auto state=row?(*row)["maps"][name].S():std::string();
+                        // Height has no place in these formats, a constant factor is not a map.
+                        const bool present=name=="color0"?mesh.colorComponents>=3:state=="embedded" || state=="repeated";
+                        if (present) continue;
+                        Json lack=Json::Object();
+                        lack["material"]=slot; lack["map"]=name;
+                        lack["reason"]=!row?"material absent":name=="height"?"not carried by the file":state=="factor"?"constant value only":"missing";
+                        r["missing"].Push(lack);
+                    }
+                };
+                const Json rows=std::as_const(r)["materials"];
+                if (expected.IsArray()) for (const auto& row:rows.Elements()) compare(row["slot"].S(),&row,expected);
+                else for (const auto& item:expected.Items()) {
+                    const Json* found=nullptr;
+                    for (const auto& row:rows.Elements()) if (row["slot"].S()==item.first) found=&row;
+                    compare(item.first,found,item.second);
+                }
+                r["complete"]=std::as_const(r)["missing"].Size()==0;
+                return AiResult::Ok(r);
             }).share();
             AiResult job;
             job.done=false;

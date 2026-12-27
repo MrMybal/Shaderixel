@@ -632,15 +632,20 @@ gpu::TexturePtr Renderer::ApplyEffect(Document& doc, gpu::CommandContext& ctx, c
 }
 
 gpu::TexturePtr Renderer::ApplyEffectInputs(Document& doc, gpu::CommandContext& ctx, const EffectInstance& fx, std::array<gpu::Texture*, 4> in, u32 refW, u32 refH) {
-    EffectDefPtr def = fx.Def();
     gpu::Texture* first = nullptr;
     for (auto* t : in) if (t && !first) first = t;
-    if (!def || !first) return nullptr;
+    if (!first) return nullptr;
+    return ApplyEffectTo(doc, ctx, fx, in, first->Width(), first->Height(), first->GetFormat(), refW ? refW : doc.Width(), refH ? refH : doc.Height());
+}
+
+gpu::TexturePtr Renderer::ApplyEffectTo(Document& doc, gpu::CommandContext& ctx, const EffectInstance& fx, std::array<gpu::Texture*, 4> in,
+                                        u32 W, u32 H, gpu::Format format, u32 refW, u32 refH) {
+    EffectDefPtr def = fx.Def();
+    if (!def || !W || !H) return nullptr;
     auto prog = ProgramFor(def);
     if (prog->state.load() != gpu::Program::State::Ready) return nullptr;
-    const u32 W = first->Width(), H = first->Height();
-    auto out = gpu::Dev().CreateTexture(W, H, first->GetFormat(), "EffectOut");
-    auto tmp = def->passes > 1 ? gpu::Dev().CreateTexture(W, H, first->GetFormat(), "EffectTmp") : nullptr;
+    auto out = gpu::Dev().CreateTexture(W, H, format, "EffectOut");
+    auto tmp = def->passes > 1 ? gpu::Dev().CreateTexture(W, H, format, "EffectTmp") : nullptr;
     if (!out || (def->passes > 1 && !tmp)) return nullptr;
     auto packed = PackParams(*def, fx.params, &fx.curves, &fx.luts);
     u32 mask = 0;
@@ -655,7 +660,7 @@ gpu::TexturePtr Renderer::ApplyEffectInputs(Document& doc, gpu::CommandContext& 
         d.srv[4] = p > 0 ? prev : nullptr;
         BindLuts(ctx, d, *def, fx);
         d.uav[0] = dst;
-        SetConstants(d, EffectRoot{W, H, 0, 0, refW ? refW : doc.Width(), refH ? refH : doc.Height(), (u32)p, mask, {0, 0, 0, 0, 0, 0, 0, 0}});
+        SetConstants(d, EffectRoot{W, H, 0, 0, refW, refH, (u32)p, mask, {0, 0, 0, 0, 0, 0, 0, 0}});
         d.cbData = packed.data();
         d.cbSize = packed.size() * sizeof(float4);
         Dispatch2D(ctx, d, W, H);

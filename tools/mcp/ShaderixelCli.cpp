@@ -218,7 +218,10 @@ void Help() {
                  "  help | version | instances\n"
                  "  list | describe NAME\n"
                  "  invoke NAME [JSON | @FILE | -]\n"
-                 "  --headless supports list, describe and invoke for character.* without an editor\n"
+                 "  --headless COMMAND works without an open editor: a private hidden Shaderixel is started and stopped (Windows)\n"
+                 "  --headless list gives what needs no graphics card, --headless list all every operation\n"
+                 "  --headless run @FILE runs {\"steps\": [{\"id\", \"op\", \"args\"}]} in one session,\n"
+                 "      \"$id.field.0\" in args takes a value of an earlier result\n"
                  "  resources | read URI | grep TEXT [CURSOR]\n"
                  "  download URI PATH [--overwrite]\n"
                  "Start the local MCP server from the AI Assistant panel or with Shaderixel.exe --mcp.\n";
@@ -258,6 +261,120 @@ Json Headless(const Json& request) {
     throw Error("InvalidArguments","Use --headless list for supported character operations");
 }
 
+#ifdef _WIN32
+// A hidden Shaderixel of our own: temporary profile, its own state directory, stopped with this process.
+class Worker {
+public:
+    Worker() {
+        std::wstring path(32768, L'\0');
+        path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
+        const auto app = fs::path(path).parent_path() / L"Shaderixel.exe";
+        if (!fs::is_regular_file(app)) throw Error("InstanceUnavailable", "Shaderixel.exe is expected beside ShaderixelCli.exe");
+        profile = fs::temp_directory_path() / ("shaderixel-" + cymcp::random_token(16));
+        try { Start(app); }
+        catch (...) { Stop(); throw; }
+    }
+    ~Worker() { Stop(); }
+    Connection connection;
+
+private:
+    fs::path profile;
+    HANDLE process = nullptr, job = nullptr;
+
+    void Start(const fs::path& app) {
+        fs::create_directories(profile / "config");
+        std::ofstream(profile / "batch-worker.json") << "{}";
+        std::ofstream(profile / "config" / "shaderixel_settings.json") << R"({"updates":{"checkAtStartup":false},"ai":{"mcpProfile":"free"}})";
+        const auto state = profile / "state";
+        SetEnvironmentVariableW(L"SHADERIXEL_BATCH_PROFILE", profile.c_str());
+        SetEnvironmentVariableW(L"SHADERIXEL_MCP_STATE_DIR", state.c_str());
+        SetEnvironmentVariableW(L"SHADERIXEL_LINK_DISABLE", L"1");
+        // The worker never outlives this command, even when it is killed.
+        job = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!job || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+            throw Error("InstanceUnavailable", "Could not prepare the private Shaderixel");
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION info{};
+        std::wstring command = L"\"" + app.wstring() + L"\" --mcp";
+        if (!CreateProcessW(app.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, profile.c_str(), &startup, &info))
+            throw Error("InstanceUnavailable", "Could not start the private Shaderixel");
+        process = info.hProcess;
+        const bool owned = AssignProcessToJobObject(job, process);
+        if (owned) ResumeThread(info.hThread);
+        CloseHandle(info.hThread);
+        if (!owned) throw Error("InstanceUnavailable", "Could not own the private Shaderixel");
+        const auto descriptor = state / ("instance-" + std::to_string(info.dwProcessId) + ".json");
+        for (const auto start = std::chrono::steady_clock::now();;) {
+            if (WaitForSingleObject(process, 50) != WAIT_TIMEOUT) throw Error("InstanceUnavailable", "The private Shaderixel stopped at startup");
+            if (std::chrono::steady_clock::now() - start > std::chrono::minutes(3)) throw Error("InstanceUnavailable", "The private Shaderixel did not start");
+            std::error_code ec;
+            if (!fs::exists(descriptor, ec)) continue;
+            try { connection = ReadConnection(descriptor); }
+            catch (const std::exception&) { continue; }  // being written
+            break;
+        }
+        if (!Call(connection, {{"method", "invoke"}, {"name", "api.status"}, {"arguments", Json::object()}}).value("batchWorker", false))
+            throw Error("InstanceUnavailable", "The private Shaderixel does not confirm its isolation");
+    }
+    void Stop() {
+        if (process) {
+            TerminateProcess(process, 0);
+            WaitForSingleObject(process, 20000);
+            CloseHandle(process);
+        }
+        if (job) CloseHandle(job);
+        std::error_code ec;
+        fs::remove_all(profile, ec);
+    }
+};
+
+// "$id.field.0": a value of an earlier result. "$$text" is the text "$text".
+Json Resolve(const Json& value, const Json& results) {
+    if (value.is_array() || value.is_object()) {
+        Json out = value;
+        for (auto& [key, item] : out.items()) item = Resolve(item, results);
+        return out;
+    }
+    if (!value.is_string() || !value.get_ref<const std::string&>().starts_with("$")) return value;
+    const auto text = value.get<std::string>().substr(1);
+    if (text.starts_with("$")) return text;
+    const Json* found = &results;
+    for (std::size_t from = 0; from <= text.size();) {
+        const auto to = std::min(text.find('.', from), text.size());
+        const auto key = text.substr(from, to - from);
+        std::size_t row = 0;
+        const bool number = std::from_chars(key.data(), key.data() + key.size(), row).ptr == key.data() + key.size() && !key.empty();
+        if (found->is_object() && found->contains(key)) found = &(*found)[key];
+        else if (found->is_array() && number && row < found->size()) found = &(*found)[row];
+        else throw Error("InvalidArguments", "Unknown reference $" + text);
+        from = to + 1;
+    }
+    return *found;
+}
+
+Json RunSteps(const Json& script) {
+    const Json& steps = script.is_object() && script.contains("steps") ? script.at("steps") : script;
+    if (!steps.is_array() || steps.empty()) throw Error("InvalidArguments", "Expected {\"steps\": [...]}");
+    for (const auto& step : steps)
+        if (!step.is_object() || !step.contains("op") || !step.at("op").is_string() || !step.value("args", Json::object()).is_object())
+            throw Error("InvalidArguments", "Each step needs op, and args as an object");
+    Worker worker;
+    Json results = Json::object();
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const auto id = steps[i].value("id", std::to_string(i));
+        const auto op = steps[i].at("op").get<std::string>();
+        try {
+            results[id] = Call(worker.connection, {{"method", "invoke"}, {"name", op}, {"arguments", Resolve(steps[i].value("args", Json::object()), results)}});
+        } catch (const Error& error) {
+            throw Error(error.code, "step " + id + " (" + op + "): " + error.what());
+        }
+    }
+    return {{"results", results}};
+}
+#endif
+
 int Run(int argc, char** argv) {
     int index = 1;
     std::optional<unsigned long> pid;
@@ -278,15 +395,26 @@ int Run(int argc, char** argv) {
     }
 
     const auto command = index < argc ? Utf8(argv[index++]) : "help";
-    const int count = argc - index;
+    int count = argc - index;
+    // Without a graphics card, list gives what runs here (character.*). "list all" asks a private Shaderixel.
+    const bool everything = headless && command == "list" && count == 1 && Utf8(argv[index]) == "all";
+    if (everything) count = 0;
     if ((command == "help" || command == "--help" || command == "-h") && count == 0) { Help(); return 0; }
     Json reply;
+#ifdef _WIN32
+    if (headless && command == "run" && count == 1) {
+        std::cout << RunSteps(Arguments(argv[index])).dump() << '\n';
+        return std::cout.good() ? 0 : 1;
+    }
+#endif
     if (headless && command!="list" && command!="describe" && command!="invoke")
-        throw Error("InvalidArguments","Expected --headless list, describe or invoke");
+        throw Error("InvalidArguments","Expected --headless list, describe, invoke or run");
     if (command == "version" && count == 0) {
         reply = {{"version", SX_APP_VERSION}, {"sdkVersion", cymcp::version}, {"sdkRevision", SX_CYMCP_REVISION}};
 #ifdef _WIN32
         reply["paint3dBatch"] = 1;
+        reply["headless"] = 1;
+        reply["surfaceGenerate"] = 1;
         reply["paint3dRecipes"] = 1;
         reply["paint3dGenerate"] = 1;
         reply["paint3dMorphology"] = 1;
@@ -311,6 +439,15 @@ int Run(int argc, char** argv) {
         else if (command == "download" && (count == 2 || (count == 3 && Utf8(argv[index + 2]) == "--overwrite"))) {
             reply = Download(ResolveInstance(pid, descriptor), Utf8(argv[index]), sx::Utf8Path(argv[index + 1]), count == 3);
         } else throw Error("InvalidArguments", "See ShaderixelCli --help");
+#ifdef _WIN32
+        // character.* needs no graphics card: it runs here, without starting an editor.
+        const auto name = request.is_object() ? request.value("name", std::string()) : std::string();
+        if (headless && !request.is_null() && (everything || !name.empty()) && !name.starts_with("character.") && !name.starts_with("shaderixel.character.")) {
+            Worker worker;
+            reply = Call(worker.connection, request);
+            request = {};
+        }
+#endif
         if (!request.is_null()) reply = headless ? Headless(request) : Call(ResolveInstance(pid, descriptor), request);
     }
     std::cout << reply.dump() << '\n';

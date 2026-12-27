@@ -110,5 +110,6 @@ inline Json NativePreset(const Json& maps, float opacity, const PomSettings& pom
     result["pom"] = PomProperties(pom);
     return result;
 }
-bool WriteModel(const fs::path& folder, MeshData& mesh, const Json& maps, float cm, const Json& finish, bool cutout);
+// colors: roles of the vertex colors to write as COLOR_0, null = none.
+bool WriteModel(const fs::path& folder, MeshData& mesh, const Json& maps, float cm, const Json& finish, bool cutout, const Json* colors = nullptr);
 }  // namespace sx::decalio

@@ -1,4 +1,5 @@
 #include "ui/App.h"
+#include "ui/Procedural.h"
 #include "ai/Comfy.h"
 #include "io/UAsset.h"
 #include "ui/Filter.h"
@@ -113,6 +114,7 @@ bool App::Working() {
     if (bridge.NeedsFrame() || !aiJobs.empty() || inpaint.busy || genBusy || projectLoad || baker.running || mapsBake.running ||
         !saves.empty() || !exports.empty() || !packJobs.empty() || !texExportJobs.empty() || !waitingExports.empty() || psdExport || dumpRb ||
         LinkBusy() || !exportUnrealDir.empty() || autoQuit) return true;
+    for (const auto& v : docs) if (ProceduralPending(*v)) return true;
     return false;
 }
 
@@ -212,7 +214,7 @@ int App::Run() {
         }
     }
     Shutdown();
-    return uiErrorCount ? 1 : 0;
+    return uiErrorCount || testFailures ? 1 : 0;
 }
 
 void App::ParseCommandLine() {
@@ -220,7 +222,11 @@ void App::ParseCommandLine() {
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     for (int i = 1; i < argc; ++i) {
         std::string a = Narrow(argv[i]);
-        if (a == "--test-effects") testEffects = true;
+        if (a == "--test-effects") {
+            // --test-effects [start of an id | part/count]: a few effects, or one share of the whole library.
+            testEffects = true;
+            if (i + 1 < argc && Narrow(argv[i + 1]).rfind("--", 0) != 0) testFilter = Narrow(argv[++i]);
+        }
         else if (a == "--ai-test") aiTest = true;
         else if (a == "--mcp") launchMcp = true;
         else if (a == "--canvas") meshDebugCanvas = true;
@@ -336,20 +342,31 @@ bool App::Init() {
     if (testEffects) {
         // SX_TEST_ONLY=hlsl: only the HLSL import samples (quick iteration).
         const bool onlyHlsl = GetEnvironmentVariableA("SX_TEST_ONLY", nullptr, 0) > 0;
+        int part = 0, parts = 0;
+        if (sscanf(testFilter.c_str(), "%d/%d", &part, &parts) != 2 || parts < 1 || part < 1 || part > parts) part = parts = 0;
+        const bool byName = !testFilter.empty() && !parts;
+        auto mine = [&](size_t index, const std::string& id) {
+            return parts ? (int)(index % parts) == part - 1 : !byName || id.rfind(testFilter, 0) == 0;
+        };
+        size_t index = 0, tested = 0;
         int ok = 0;
         for (auto& e : Effects().All()) {
             if (onlyHlsl) break;
+            if (!mine(index++, e->id)) continue;
+            ++tested;
             auto p = gpu::Shaders().CompileNow(e->name, BuildEffectSource(*e));
             bool good = p->state.load() == gpu::Program::State::Ready;
             ok += good;
             Log("[test-effects] %-24s %s%s", e->id.c_str(), good ? "OK" : "FAILED: ", good ? "" : p->errors.c_str());
         }
-        Log("[test-effects] %d / %zu effects compiled", ok, Effects().All().size());
+        Log("[test-effects] %d / %zu effects compiled", ok, tested);
+        testFailures += (int)tested - ok;
         // Visual graphs carried by library effects (//@graph): compiled as a copy would be.
         int okg = 0, ng = 0;
+        index = 0;
         for (auto& e : Effects().All()) {
             if (onlyHlsl) break;
-            if (e->graph.empty()) continue;
+            if (e->graph.empty() || !mine(index++, e->id)) continue;
             ++ng;
             EffectGraph g;
             std::string why;
@@ -366,12 +383,15 @@ bool App::Init() {
             if (!why.empty()) Log("[test-graphs] %-24s FAILED: %s", e->id.c_str(), why.c_str());
         }
         Log("[test-graphs] %d / %d effect graphs compiled", okg, ng);
+        testFailures += ng - okg;
         // Every node of the effect graphs, alone on the output (its pins with their defaults).
         int oko = 0, no = 0;
+        index = 0;
         for (auto& od : EffectGraphOps()) {
-            if (onlyHlsl) break;
+            if (onlyHlsl || byName) break;
             const std::string op = od.op;
             if (op == "output" || op == "custom" || op == "texture" || op == "function" || !OpAllowed(od, EGKind::Effect)) continue;  // a texture only feeds HLSL nodes
+            if (!mine(index++, op)) continue;
             ++no;
             EffectGraph g = EffectGraph::Default();
             EGNode n;
@@ -478,6 +498,7 @@ bool App::Init() {
             else Log("[test-ops] %-14s FAILED: %s", "nested func", why.c_str());
         }
         Log("[test-ops] %d / %d graph nodes compiled", oko, no);
+        testFailures += no - oko;
         // HLSL import: function with annotations, out parameters, body only, blend.
         const char* samples[] = {
             "//@name Vignette\n//@in Amount float 0.6 0 1 \"Intensité\" \"Réglages\"\n//@in Tint color 0 0 0 1 \"Couleur\" \"Couleur\"\n"
@@ -492,8 +513,10 @@ bool App::Init() {
             "float4 Mix(Texture2D A, Texture2D B, Texture2D M, float2 UV, float Opacity)\n"
             "{ float4 a = A.Sample(s, UV), b = B.Sample(s, UV); float k = b.a * Opacity * M.Sample(s, UV).r; return float4(lerp(a.rgb, a.rgb * b.rgb, k), max(a.a, k)); }\n",
         };
-        int okh = 0;
+        int okh = 0, nh = 0;
         for (const char* src : samples) {
+            if (byName || part > 1) break;
+            ++nh;
             EffectGraph g;
             std::string why;
             if (GraphFromHlsl(src, g, &why)) {
@@ -509,7 +532,8 @@ bool App::Init() {
             okh += why.empty();
             if (!why.empty()) Log("[test-hlsl] FAILED: %s", why.c_str());
         }
-        Log("[test-hlsl] %d / %zu HLSL imports compiled", okh, std::size(samples));
+        Log("[test-hlsl] %d / %d HLSL imports compiled", okh, nh);
+        testFailures += nh - okh;
         int okb = 0;
         for (auto& b : Brushes().All()) {
             if (onlyHlsl) break;
@@ -1119,7 +1143,8 @@ void App::Frame() {
         }
         const bool same = std::any_of(exports.begin(), exports.begin() + i, [&](const auto& other) { return other.path == e.path; });
         if (encoding < 3 && !same && (!e.rb || e.rb->ready)) {
-            e.writing = std::async(std::launch::async, [path = e.path, rb = e.rb, crop = e.crop, trim = e.trim, matte = e.matte, quality = e.quality, icc = e.icc] {
+            e.writing = std::async(std::launch::async, [path = e.path, rb = e.rb, crop = e.crop, trim = e.trim, matte = e.matte, quality = e.quality, icc = e.icc, gray = e.gray] {
+                if (rb && gray) return procedural::WriteChannelGray(path, *rb);
                 return rb ? EncodeExport(path, rb, crop, trim, matte, quality, icc) : "Lecture des pixels GPU impossible : " + path;
             });
             e.rb.reset();
@@ -2956,7 +2981,7 @@ void App::SaveCurrent(bool saveAs) {
     SaveDocument(*v, path);
 }
 
-void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::function<void(std::string)> completed) try {
+void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::function<void(std::string)> completed, bool compact) try {
     if (sim.view == &v) FinishParticles(true);
     if (fluidRun.active && fluidRun.view == &v) FluidFinish(true);
     Document& d = *v.doc;
@@ -3000,7 +3025,21 @@ void App::SaveDocument(DocView& v, const std::string& path, bool asCopy, std::fu
             throw std::runtime_error("préparation des pixels inachevée");
         if (view) { SyncTextLayers(*view); SyncSmartLayers(*view); }
         Json meta = SerializeDocument(source, &images);
-        for (Id id : ReferencedSurfaces(source)) snapshot(source.GetSurface(id)->tex.get(), id, scope);
+        std::set<Id> computed;  // layers of a recipe, not painted since: the file is opened with their recipe only
+        if (compact && view && view->mesh) {
+            for (const auto& l : source.S().layers) {
+                if (l.projection.find("\"procedural\"") == std::string::npos || !l.surface) continue;
+                const auto* surface = source.GetSurface(l.surface);
+                const auto known = proceduralVersions.find(ProjectionKey(source, l.surface));
+                if (surface && known != proceduralVersions.end() && known->second == surface->version) computed.insert(l.surface);
+            }
+            for (const auto& l : source.S().layers) {
+                computed.erase(l.mask);
+                if (l.projection.find("\"procedural\"") == std::string::npos) computed.erase(l.surface);
+            }
+            if (!computed.empty()) meta["compact"] = true;
+        }
+        for (Id id : ReferencedSurfaces(source)) if (!computed.count(id)) snapshot(source.GetSurface(id)->tex.get(), id, scope);
         std::set<Id> used;
         for (const auto& l : source.S().layers) if (l.kind == LayerKind::Smart) used.insert(l.smart);
         auto findSmart = [&](auto&& visit, const Graph& graph) -> void {

@@ -20,7 +20,7 @@ using decalio::WriteJson;
 
 // glTF uses metres, Y up, a right-handed frame and a top-left UV origin.
 bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, const SurfaceDecal& decal,
-               const Json& maps, float cm, const Json* finish = nullptr, bool cutout = false) {
+               const Json& maps, float cm, const Json* finish = nullptr, bool cutout = false, const Json* colors = nullptr) {
     float3 lo{1e30f,1e30f,1e30f}, hi{-1e30f,-1e30f,-1e30f};
     for (auto& vertex : mesh.vertices) {
         auto& p = vertex.pos;
@@ -38,9 +38,12 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
     }
     const auto vb = mesh.vertices.size() * sizeof(MeshVertex);
     const auto ib = mesh.indices.size() * sizeof(u32);
+    if (mesh.color0.size() != mesh.vertices.size() || mesh.colorComponents < 3) colors = nullptr;
+    const auto cb = colors ? mesh.color0.size() * sizeof(float4) : 0;
     std::ofstream binary(folder / (base + ".bin"), std::ios::binary);
     binary.write(reinterpret_cast<const char*>(mesh.vertices.data()), vb);
     binary.write(reinterpret_cast<const char*>(mesh.indices.data()), ib);
+    if (colors) binary.write(reinterpret_cast<const char*>(mesh.color0.data()), cb);
     binary.close();
     if (!binary) return false;
     Json g = Json::Object();
@@ -48,7 +51,7 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
     g["asset"]["generator"] = "Shaderixel";
     Json buffer = Json::Object();
     buffer["uri"] = base + ".bin";
-    buffer["byteLength"] = u64(vb + ib);
+    buffer["byteLength"] = u64(vb + ib + cb);
     g["buffers"].Push(buffer);
     for (int i = 0; i < 2; ++i) {
         Json v = Json::Object();
@@ -67,6 +70,20 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
         acc["count"] = u64(i == 3 ? mesh.indices.size() : mesh.vertices.size());
         acc["type"] = i < 2 ? "VEC3" : i == 2 ? "VEC2" : "SCALAR";
         if (!i) { acc["min"] = Vec(lo); acc["max"] = Vec(hi); }
+        g["accessors"].Push(acc);
+    }
+    if (colors) {
+        Json view = Json::Object(), acc = Json::Object();
+        view["buffer"] = 0;
+        view["byteOffset"] = u64(vb + ib);
+        view["byteLength"] = u64(cb);
+        view["byteStride"] = int(sizeof(float4));
+        view["target"] = 34962;
+        g["bufferViews"].Push(view);
+        acc["bufferView"] = 2;
+        acc["componentType"] = 5126;
+        acc["count"] = u64(mesh.color0.size());
+        acc["type"] = mesh.colorComponents == 4 ? "VEC4" : "VEC3";
         g["accessors"].Push(acc);
     }
     Json sampler = Json::Object(), mat = Json::Object();
@@ -134,9 +151,11 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
     primitive["attributes"]["POSITION"] = 0;
     primitive["attributes"]["NORMAL"] = 1;
     primitive["attributes"]["TEXCOORD_0"] = 2;
+    if (colors) primitive["attributes"]["COLOR_0"] = 4;
     primitive["indices"] = 3;
     primitive["material"] = 0;
     object["primitives"].Push(primitive);
+    if (colors && colors->IsObject()) object["extras"]["vertexColors"] = *colors;
     g["meshes"].Push(object);
     node["mesh"] = 0;
     node["name"] = base;
@@ -148,8 +167,8 @@ bool WriteGltf(const fs::path& folder, const std::string& base, MeshData& mesh, 
 }
 }  // namespace
 
-bool decalio::WriteModel(const fs::path& folder, MeshData& mesh, const Json& maps, float cm, const Json& finish, bool cutout) {
-    return WriteGltf(folder,"Model",mesh,SurfaceDecal{},maps,cm,&finish,cutout);
+bool decalio::WriteModel(const fs::path& folder, MeshData& mesh, const Json& maps, float cm, const Json& finish, bool cutout, const Json* colors) {
+    return WriteGltf(folder,"Model",mesh,SurfaceDecal{},maps,cm,&finish,cutout,colors);
 }
 
 AiResult App::ExportDecals(DocView& view, const std::string& folder) {

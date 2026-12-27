@@ -1,0 +1,272 @@
+{
+ "id": "facade_brick",
+ "name": "Brique de façade",
+ "family": "facade",
+ "description": "Briques de terre cuite, joints de 1 cm, teinte et relief propres à chaque brique, salissures dans les creux.",
+ "size": {
+  "widthCm": 200,
+  "heightCm": 200
+ },
+ "layers": [
+  {
+   "name": "Brique de façade",
+   "procedural": {
+    "depthMm": 12,
+    "nodes": [
+     {
+      "id": "bricks",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 22,
+       "heightCm": 6.5,
+       "jointMm": 10,
+       "edgeMm": 1.6,
+       "edgeSizeCm": 1.8,
+       "cornerMm": 4,
+       "bevelMm": 3,
+       "jointDepth": 0.7,
+       "variation": 0.28,
+       "tilt": 0.2,
+       "grainMm": 0.9,
+       "grainSizeCm": 0.7,
+       "seed": 21
+      }
+     },
+     {
+      "id": "detail",
+      "effect": "sx_masonry",
+      "params": {
+       "bond": 0,
+       "lengthCm": 22,
+       "heightCm": 6.5,
+       "jointMm": 10,
+       "edgeMm": 1.6,
+       "edgeSizeCm": 1.8,
+       "cornerMm": 4,
+       "bevelMm": 3,
+       "jointDepth": 0.7,
+       "variation": 0.28,
+       "tilt": 0.2,
+       "grainMm": 0.9,
+       "grainSizeCm": 0.7,
+       "seed": 21,
+       "packing": 1
+      }
+     },
+     {
+      "id": "clouds",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 70,
+       "octaves": 5,
+       "seed": 4
+      }
+     },
+     {
+      "id": "fine",
+      "effect": "sx_noise",
+      "params": {
+       "sizeCm": 1.2,
+       "octaves": 4,
+       "seed": 9
+      }
+     },
+     {
+      "id": "clay",
+      "effect": "sx_colorize",
+      "inputs": [
+       "detail",
+       "bricks"
+      ],
+      "params": {
+       "component": 1,
+       "colorA": [
+        0.1441,
+        0.0423,
+        0.0252,
+        1
+       ],
+       "colorB": [
+        0.2747,
+        0.0844,
+        0.0513,
+        1
+       ],
+       "colorC": [
+        0.3916,
+        0.147,
+        0.0908,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0.035,
+       "saturationVariation": 0.1,
+       "valueVariation": 0.34
+      }
+     },
+     {
+      "id": "mortar",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.2542,
+        0.2232,
+        0.1845,
+        1
+       ],
+       "colorB": [
+        0.3663,
+        0.3231,
+        0.2664,
+        1
+       ],
+       "colorC": [
+        0.4793,
+        0.4287,
+        0.3564,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "wall",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "mortar",
+       "clay",
+       "bricks"
+      ],
+      "params": {
+       "component": 1
+      }
+     },
+     {
+      "id": "hollows",
+      "effect": "sx_relief_masks",
+      "inputs": [
+       "bricks"
+      ],
+      "params": {
+       "radiusMm": 9
+      }
+     },
+     {
+      "id": "grime",
+      "effect": "sx_math",
+      "inputs": [
+       "hollows",
+       "clouds"
+      ],
+      "params": {
+       "operation": 2,
+       "componentA": 1
+      }
+     },
+     {
+      "id": "soot",
+      "effect": "sx_colorize",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "component": 0,
+       "colorA": [
+        0.0252,
+        0.0203,
+        0.0168,
+        1
+       ],
+       "colorB": [
+        0.0382,
+        0.0307,
+        0.0242,
+        1
+       ],
+       "colorC": [
+        0.0595,
+        0.0482,
+        0.0369,
+        1
+       ],
+       "middle": 0.5,
+       "idComponent": 2,
+       "hueVariation": 0,
+       "saturationVariation": 0,
+       "valueVariation": 0
+      }
+     },
+     {
+      "id": "color",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "wall",
+       "soot",
+       "grime"
+      ],
+      "params": {
+       "opacity": 0.7
+      }
+     },
+     {
+      "id": "rough_clay",
+      "effect": "sx_levels",
+      "inputs": [
+       "detail"
+      ],
+      "params": {
+       "component": 1,
+       "outLow": 0.74,
+       "outHigh": 0.92
+      }
+     },
+     {
+      "id": "rough_mortar",
+      "effect": "sx_levels",
+      "inputs": [
+       "fine"
+      ],
+      "params": {
+       "outLow": 0.88,
+       "outHigh": 0.97
+      }
+     },
+     {
+      "id": "rough",
+      "effect": "sx_mask_mix",
+      "inputs": [
+       "rough_mortar",
+       "rough_clay",
+       "bricks"
+      ],
+      "params": {
+       "component": 1
+      }
+     }
+    ],
+    "outputs": {
+     "baseColor": "color",
+     "roughness": {
+      "node": "rough",
+      "component": "r"
+     },
+     "metallic": 0,
+     "height": {
+      "node": "bricks",
+      "component": "r"
+     }
+    }
+   }
+  }
+ ]
+}
