@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.md)
 
+## 0.3.0 · Materials at real scale and more reliable editing
+
+- Build a tiled wall, roof or pavement with 15 new nodes and seven material recipes. Set the repeat size in centimetres and the relief depth in millimetres. Color, height and roughness can each use a different source.
+- Run `surface.generate` to write the maps, a 16-bit height image and a reusable `.surface.json` recipe. On Windows, use `ShaderixelCli --headless list all` or the [Python module](sdk/python/shaderixel.py) with a compatible GPU. Linux headless mode still covers character operations only.
+- Choose the UV set to paint on import. Use glTF to transfer masks as vertex colors. The Unreal package includes height even when parallax is off.
+- Automatic UVs on the default sphere, deep layer stacks and Merge Down with clipping or partial opacity have been fixed. Photos open in their EXIF orientation. PNG, JPEG and TIFF exports preserve the document color profile.
+- **Keep an editable copy before transforming the entire image.** Rotating, stretching or mirroring text this way can turn it into pixels. Bake margins now stop at neighboring triangles, so rebaked edges can change slightly.
+
+[Downloads and SHA-256 checksums](https://github.com/MrMybal/Shaderixel/releases/tag/v0.3.0)
+
 ## 0.2.0 · Text on the canvas and character skin from photos
 
 - Choose **Text** (T) and click on the image to type or edit a text layer. Double-click to select a word and triple-click to select a line.

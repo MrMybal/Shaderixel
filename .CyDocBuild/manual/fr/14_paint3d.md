@@ -4,7 +4,7 @@ title: Paint 3D, matériaux et cuisson
 description: 1.
 section: Créer / Peinture 3D
 order: 120
-sourceRevision: 1fd876c4582fe9a8
+sourceRevision: af642e9717a3d747
 ---
 
 ```image
@@ -41,6 +41,14 @@ Dans **Calques 3D**, ouvrez **+ Matériau** puis choisissez **Surface procédura
 Chaque canal a sa propre source : une valeur, une couleur ou une composante de nœud, avec les valeurs prises à 0 et à 1. Donnez à la rugosité son propre nœud quand elle ne doit pas suivre la hauteur. Pour contrôler un masque, exportez-le seul en gris 16 bits avec `paint3d.export_map`.
 
 Pour écrire un jeu de cartes complet sans projet, appelez `surface.generate`. Le fichier `.surface.json` écrit à côté des cartes les reconstruit à l’identique. Sous Windows, `ShaderixelCli --headless invoke` et le module Python de `SDK/python` lancent toutes les opérations sans ouvrir l’éditeur.
+
+Essayez de créer un mur carré de deux mètres de côté sous Windows. Enregistrez ces réglages dans un fichier `wall.json` et remplacez le chemin de sortie par un nouveau dossier accessible en écriture.
+
+```json
+{"recipe":"facade_brick","size":200,"width":1024,"name":"Wall","folder":"D:/Out/Wall","set":{"bricks":{"jointMm":12}}}
+```
+
+Dans PowerShell, depuis le dossier de l’application, lancez `.\ShaderixelCli.exe --headless invoke surface.generate '@D:/Out/wall.json'` en adaptant le chemin du fichier. Vérifiez les cartes BaseColor, Normal, ORM et Height en 16 bits pour la hauteur. Pour un second export, donnez à `recipe` le chemin de `Wall.surface.json`, passez `width` à 2048 et choisissez un autre dossier de sortie. Comparez la largeur des joints à la même échelle physique. Le calcul utilise toujours le GPU même si la fenêtre de l’éditeur est masquée.
 
 ## Jeux d’UV et couleurs de sommets {#uv-sets-and-vertex-colors}
 

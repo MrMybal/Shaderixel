@@ -6,7 +6,7 @@ section: Livrer
 order: 200
 previous: tutorials
 next: delivery
-sourceRevision: 1d81da314fcf2b2e
+sourceRevision: 7a5600431c90406e
 ---
 
 Enregistrez d'abord le projet natif. Une image de livraison stocke généralement le rendu ; le document natif conserve l'édition.
@@ -16,6 +16,8 @@ Enregistrez d'abord le projet natif. Une image de livraison stocke généralemen
 Fichier > Exporter propose l'export direct. Exporter sous offre format, transparence et variantes : PNG, JPEG, TIFF 16 bits, TGA et BMP.
 
 PNG conserve l'alpha ; JPEG non, choisissez son fond. Les outils d'export PNG du graphe écrivent en 8 bits quelle que soit la précision du document.
+
+Les exports PNG, JPEG et TIFF 16 bits conservent le profil colorimétrique incorporé au document. Pour vérifier le résultat, rouvrez le fichier dans une visionneuse qui gère les couleurs et comparez-le à l’original. Pour un traitement par lot, choisissez un dossier de sortie distinct et vérifiez un fichier avant de traiter toute la série.
 
 Contrôlez dimensions, transparence, encodage et zone. Le zoom n'agit pas sur la taille exportée. Exporter sous peut produire des variantes de calques ou de régions selon ses réglages.
 

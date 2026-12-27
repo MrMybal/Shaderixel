@@ -2,6 +2,16 @@
 
 [English](VERSION.md) · [Français](VERSION.fr.md) · [README](README.fr.md)
 
+## 0.3.0 · Matières à l’échelle réelle et corrections de l’éditeur
+
+- Composez un mur, une toiture ou un pavage avec 15 nouveaux nœuds et sept recettes de matières. Réglez la taille du motif en centimètres et la profondeur du relief en millimètres. La couleur, la hauteur et la rugosité peuvent chacune avoir leur propre source.
+- Lancez `surface.generate` pour écrire les cartes, une hauteur en 16 bits et une recette `.surface.json` réutilisable. Sous Windows, utilisez `ShaderixelCli --headless list all` ou le [module Python](sdk/python/shaderixel.py) avec un GPU compatible. Sous Linux, le mode sans fenêtre reste limité aux opérations sur les personnages.
+- Choisissez le jeu d’UV à peindre à l’import. Utilisez glTF pour transmettre des masques en couleurs de sommets. Le paquet Unreal inclut la hauteur même si la parallaxe est désactivée.
+- Les UV automatiques de la sphère par défaut, les longues piles de calques et la fusion vers le bas avec écrêtage ou opacité réduite ont été corrigés. Les photos suivent leur orientation EXIF. Les exports PNG, JPEG et TIFF conservent le profil colorimétrique du document.
+- **Gardez une copie modifiable avant de transformer toute l’image.** Une rotation, un étirement ou une symétrie peut alors convertir le texte en pixels. Les marges de cuisson s’arrêtent désormais aux triangles voisins, ce qui peut légèrement modifier les bords après un nouveau calcul.
+
+[Téléchargements et empreintes SHA-256](https://github.com/MrMybal/Shaderixel/releases/tag/v0.3.0)
+
 ## 0.2.0 · Texte sur l’image et peau de personnage à partir de photos
 
 - Choisissez **Texte** (T) et cliquez dans l’image pour écrire ou modifier un calque de texte. Un double-clic sélectionne un mot et un triple clic sélectionne une ligne.

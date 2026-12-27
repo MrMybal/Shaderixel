@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.3.0] - 2026-12-27
+<!-- cyinstaller: severity=recommended -->
+### Added
+- Build materials at real scale with 15 surface nodes and seven recipes for masonry, painted wood, slate and paving.
+- Export PBR maps, 16-bit height and a reusable recipe with surface.generate. Run scripts in a private Windows session with ShaderixelCli or the Python SDK.
+- Choose a UV set for painting, read FBX vertex colors and export masks as glTF vertex colors.
+### Fixed
+- Prevent a crash when unwrapping the default sphere. Keep bottom layers in deep stacks and preserve opacity and clipping when merging down.
+- Respect EXIF orientation on import and embed the document color profile in PNG, JPEG and TIFF exports.
+- Keep text, shapes, paths, guides and artboards aligned when resizing or transforming an image. Protect the original photo during batch export.
+- Fix seams in repeating patterns on Vulkan and keep bake margins off neighboring triangles.
+### Compatibility
+- Save a layered copy before rotating, stretching or mirroring an entire image. These operations can rasterize text.
+- The Linux headless CLI remains limited to character operations. Use a running editor for other operations on Linux.
+
 ## [0.2.0] - 2026-12-25
 <!-- cyinstaller: severity=recommended -->
 ### Added

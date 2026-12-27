@@ -4,7 +4,7 @@ title: Paint 3D, materials and baking
 description: Create a Paint 3D project from File.
 section: Create / 3D painting
 order: 120
-revision: 1fd876c4582fe9a8
+revision: af642e9717a3d747
 ---
 
 Create a Paint 3D project from File. Import a supported mesh or choose a primitive. Inspect UVs and texture resolution before detailed painting.
@@ -41,6 +41,14 @@ In **3D layers**, open **+ Material** and choose **PBR procedural surface**, or 
 Each channel has its own source: a value, a color or one component of a node, with the values it takes at 0 and 1. Give roughness a node of its own when it must not follow the height. To check a mask, export it alone in 16-bit gray with `paint3d.export_map`.
 
 To write a complete set of maps without a project, call `surface.generate`. The `.surface.json` file written next to the maps rebuilds them exactly. On Windows, `ShaderixelCli --headless invoke` and the Python module in `SDK/python` run any operation without opening the editor.
+
+Try a two-metre square wall on Windows. Save the following settings as `wall.json` in a writable folder and replace the output path with a new folder on your machine.
+
+```json
+{"recipe":"facade_brick","size":200,"width":1024,"name":"Wall","folder":"D:/Out/Wall","set":{"bricks":{"jointMm":12}}}
+```
+
+From PowerShell in the application folder, run `.\ShaderixelCli.exe --headless invoke surface.generate '@D:/Out/wall.json'` with the path to your file. Check BaseColor, Normal, ORM and the 16-bit Height map. For a second export, set `recipe` to the path of `Wall.surface.json`, change `width` to 2048 and choose a different output folder. Compare the joint width at the same physical scale. The GPU still renders the maps even when the editor window is hidden.
 
 ## UV sets and vertex colors {#uv-sets-and-vertex-colors}
 

@@ -6,7 +6,7 @@ section: Deliver
 order: 200
 previous: tutorials
 next: delivery
-revision: 1d81da314fcf2b2e
+revision: 7a5600431c90406e
 ---
 
 Save the native project first. A delivery image generally stores rendered output, whereas native files preserve the editing structure.
@@ -16,6 +16,8 @@ Save the native project first. A delivery image generally stores rendered output
 File > Export provides direct export. Export As offers format, transparency and delivery options, including PNG, JPEG, TIFF 16-bit, TGA and BMP.
 
 PNG supports alpha; JPEG does not, so choose the intended matte/background. Graph PNG export tools use 8-bit PNG regardless of document precision.
+
+PNG, JPEG and 16-bit TIFF exports preserve the document’s embedded color profile. To check a delivery, reopen it in a color-managed viewer and compare it with the original. For batch exports, choose a separate output folder and check one file before processing the full set.
 
 Check dimensions, transparency, encoding and export area. Zoom does not affect output size. Export As can produce variants from layers or selected areas according to its settings.
 

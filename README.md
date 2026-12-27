@@ -12,8 +12,8 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Application license</sub><br><a href="LICENSE"><strong>GPL-3.0-or-later</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.2.0</strong></a></p>
-      <p><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-win-x64-setup.exe"><strong>Windows x64 installer</strong></a><br><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-win-x64-portable.zip">Portable ZIP</a></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.3.0</strong></a></p>
+      <p><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.3.0/Shaderixel-0.3.0-win-x64-setup.exe"><strong>Windows x64 installer</strong></a><br><a href="https://github.com/MrMybal/Shaderixel/releases/download/v0.3.0/Shaderixel-0.3.0-win-x64-portable.zip">Portable ZIP</a></p>
     </td>
   </tr>
 </table>
@@ -25,7 +25,7 @@ creators. Paint and composite with editable layers, assemble image operations
 in a node graph, or create your own HLSL/Slang effects. Paint 3D and PBR tools
 extend the workflow from an image to a material on a mesh.
 
-> **Shaderixel 0.2.0**
+> **Shaderixel 0.3.0**
 >
 > Features and project formats
 > may change. Keep editable copies of important work and read the
@@ -55,6 +55,12 @@ Paint material channels on a mesh, organize fills and masks, unwrap UVs and bake
 mesh maps. Inspect base color, roughness, metalness, normals and other channels
 before exporting a PBR texture set. Photo-to-PBR tools estimate maps from an
 image; they do not measure the original surface.
+
+In **3D layers > + Material > PBR procedural surface**, set the size of one
+repeat in centimetres and the relief depth in millimetres. Try a brick façade,
+change the joint width, then preview the same wall at a higher resolution.
+The normal map keeps the same slope. Use `surface.generate` to export the maps
+and a reusable recipe. See the [scripting guide](docs/AI_GUIDE.md).
 
 [![The supplied mug example with a gold rim, blue decoration and material controls](website/media/material-en.webp)](website/media/material-en.webp)
 
@@ -127,7 +133,7 @@ Windows 10 version 2004 or later is required. Use a GPU and driver compatible
 with Direct3D 12 for `Shaderixel.exe`, or Vulkan for `ShaderixelVk.exe`.
 Native Linux x64 packages target Ubuntu 24.04 or a compatible distribution. No macOS package is published.
 
-1. [Download the installer](https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-win-x64-setup.exe).
+1. [Download the installer](https://github.com/MrMybal/Shaderixel/releases/download/v0.3.0/Shaderixel-0.3.0-win-x64-setup.exe).
 2. Run the setup wizard. It installs for your Windows account, without
    administrator rights, and adds the main Start menu shortcut; ShaderixelVk.exe is also included.
 3. Start Shaderixel and open an image or one of the supplied examples.
@@ -142,18 +148,18 @@ is not required. Existing installations keep their recorded location. See the
 [supported folder change procedure](docs/CYINSTALLER.md#installation-location)
 before moving an installed copy; do not rename its folder manually.
 
-Alternatively, [download the portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-win-x64-portable.zip),
+Alternatively, [download the portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.3.0/Shaderixel-0.3.0-win-x64-portable.zip),
 extract the complete archive into a writable folder and run either executable.
 Keep the supplied directories together. Managed portable copies store settings, libraries, cache and logs in **UserData/** and include their own **CyInstallerUpdate.exe**. Each copy can update and move independently.
-[Release notes and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.2.0)
+[Release notes and SHA-256 files](https://github.com/MrMybal/Shaderixel/releases/tag/v0.3.0)
 accompany both downloads. Uninstall through **Windows Settings > Apps**;
 user-created files and settings are retained.
 
 ### Linux x64
 
-Use the [offline .run setup](https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-linux-x64-setup.run),
-[Debian/Ubuntu .deb](https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-linux-x64.deb) or
-[managed portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.2.0/Shaderixel-0.2.0-linux-x64-portable.zip).
+Use the [offline .run setup](https://github.com/MrMybal/Shaderixel/releases/download/v0.3.0/Shaderixel-0.3.0-linux-x64-setup.run),
+[Debian/Ubuntu .deb](https://github.com/MrMybal/Shaderixel/releases/download/v0.3.0/Shaderixel-0.3.0-linux-x64.deb) or
+[managed portable ZIP](https://github.com/MrMybal/Shaderixel/releases/download/v0.3.0/Shaderixel-0.3.0-linux-x64-portable.zip).
 The native application uses Vulkan; a compatible driver is required. Ubuntu 24.04
 or a compatible glibc 2.39+ system is the build target. The `.deb` uses the normal
 per-user XDG data paths and installs under `/opt/mrmybal.shaderixel`; `.run` and
@@ -166,6 +172,11 @@ Portable Linux copies keep **UserData/** beside `Shaderixel` and include
 keep the complete directory together. See the [Linux guide](docs/LINUX.md).
 
 ### Updates
+
+**Updating from 0.2.0** — Save your work, choose **Help > Check for updates...**
+and select **Open CyInstaller**. After restart, check **About Shaderixel** for
+version 0.3.0. For a fresh portable copy, choose the ZIP ending in
+`-portable.zip`. CyInstaller uses `-portable-payload.zip` internally.
 
 CyInstaller handles checking, downloads, SHA-256 verification, installation and rollback. This release explicitly uses **GitHub mode**: the configured public repository and HTTPS are the trust source; no Ed25519 signature or private signing key is used.
 **Help > Check for updates...** uses the installed engine. Migrating from Inno Setup
@@ -269,8 +280,8 @@ Lensfun XML profiles are supplied separately. Place them under
 New installers are built locally with the published, SHA-256-verified CyInstaller engine and explicit `signing.mode: github`, without a signing key:
 
 ```bat
-python tools/package.py --source-only-unreal --name Shaderixel-0.2.0-windows-x64
-python tools/build_cyinstaller.py --package dist/Shaderixel-0.2.0-windows-x64
+python tools/package.py --source-only-unreal --name Shaderixel-0.3.0-windows-x64
+python tools/build_cyinstaller.py --package dist/Shaderixel-0.3.0-windows-x64
 ```
 
 See the [CyInstaller guide](docs/CYINSTALLER.md) for complete assets, GitHub verification,
